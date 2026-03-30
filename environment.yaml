@@ -15,6 +15,7 @@ dependencies:
 - multiprocess=0.70.19
 - mypy=2.5.0
 - nodejs=26.15.1
+- opentelemetry-api=1.45.0
 - pandas=3.1.2
 - pillow=13.0.0
 - pip=26.3.1
@@ -44,9 +45,13 @@ dependencies:
   - dataclasses-json==0.6.7
   - domain-utils==0.8.0
   - jsonschema==4.26.0
+  - opentelemetry-exporter-otlp-proto-http==1.45.0
+  - opentelemetry-sdk==1.45.0
   - pytest-split==0.11.0
+  - testcontainers==4.15.0
   - tranco==0.8.1
   - types-pyyaml==6.0.12.20261223
   - types-redis==4.6.0.20241004
+  - types-requests==2.33.0.20260906
   - types-tabulate==0.10.0.20261223
 name: openwpm
