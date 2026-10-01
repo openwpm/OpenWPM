@@ -183,6 +183,8 @@ Replaced by `storage_changes` (see `openwpm/storage/schema.sql`), from which `op
 
 Every complete visit includes a navigation to `about:blank` by OpenWPM, in the tab it opens at the end.
 
+Older Parquet files have `time_stamp` instead of `committed_time_stamp`: when reading them together with newer ones, pass `schema=PQ_SCHEMAS["navigations"]`, otherwise the new column can be dropped.
+
 | Column Name                   | Type   | nullable | Description |
 | ----------------------------- | ------ | -------- | ----------- |
 | incognito                     | int32  |          |             |
@@ -209,7 +211,7 @@ Every complete visit includes a navigation to `about:blank` by OpenWPM, in the t
 | before_navigate_event_ordinal | int64  |          |             |
 | before_navigate_time_stamp    | string |          |             |
 | committed_event_ordinal       | int64  |          |             |
-| time_stamp                    | string |          |
+| committed_time_stamp          | string |          |
 
 ## callstacks
 
