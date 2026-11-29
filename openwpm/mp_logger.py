@@ -207,12 +207,12 @@ class MPLogger(object):
         )
         self._event_handler = EventHandler(level=self._log_level_sentry_event)
         sentry_sdk.init(dsn=self._sentry_dsn, before_send=self._sentry_before_send)
-        with sentry_sdk.configure_scope() as scope:
-            if self._crawl_reference:
-                scope.set_tag(
-                    "CRAWL_REFERENCE",
-                    self._crawl_reference,
-                )
+        scope = sentry_sdk.get_isolation_scope()
+        if self._crawl_reference:
+            scope.set_tag(
+                "CRAWL_REFERENCE",
+                self._crawl_reference,
+            )
 
     def _start_listener(self):
         """Start listening socket for remote logs from extension"""

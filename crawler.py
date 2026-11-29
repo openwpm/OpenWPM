@@ -117,31 +117,31 @@ manager = TaskManager(
 # At this point, Sentry should be initiated
 if SENTRY_DSN:
     # Add crawler.py-specific context
-    with sentry_sdk.configure_scope() as scope:
-        # tags generate breakdown charts and search filters
-        scope.set_tag("CRAWL_DIRECTORY", CRAWL_DIRECTORY)
-        scope.set_tag("GCS_BUCKET", GCS_BUCKET)
-        scope.set_tag("DISPLAY_MODE", DISPLAY_MODE)
-        scope.set_tag("HTTP_INSTRUMENT", HTTP_INSTRUMENT)
-        scope.set_tag("COOKIE_INSTRUMENT", COOKIE_INSTRUMENT)
-        scope.set_tag("NAVIGATION_INSTRUMENT", NAVIGATION_INSTRUMENT)
-        scope.set_tag("JS_INSTRUMENT", JS_INSTRUMENT)
-        scope.set_tag("JS_INSTRUMENT_SETTINGS", JS_INSTRUMENT_SETTINGS)
-        scope.set_tag("CALLSTACK_INSTRUMENT", CALLSTACK_INSTRUMENT)
-        scope.set_tag("SAVE_CONTENT", SAVE_CONTENT)
-        scope.set_tag("DWELL_TIME", DWELL_TIME)
-        scope.set_tag("TIMEOUT", TIMEOUT)
-        scope.set_tag("MAX_JOB_RETRIES", MAX_JOB_RETRIES)
-        scope.set_tag("CRAWL_REFERENCE", "%s/%s" % (GCS_BUCKET, CRAWL_DIRECTORY))
-        # context adds addition information that may be of interest
-        if PREFS:
-            scope.set_context("PREFS", json.loads(PREFS))
-        scope.set_context(
-            "crawl_config",
-            {
-                "REDIS_QUEUE_NAME": REDIS_QUEUE_NAME,
-            },
-        )
+    scope = sentry_sdk.get_isolation_scope()
+    # tags generate breakdown charts and search filters
+    scope.set_tag("CRAWL_DIRECTORY", CRAWL_DIRECTORY)
+    scope.set_tag("GCS_BUCKET", GCS_BUCKET)
+    scope.set_tag("DISPLAY_MODE", DISPLAY_MODE)
+    scope.set_tag("HTTP_INSTRUMENT", HTTP_INSTRUMENT)
+    scope.set_tag("COOKIE_INSTRUMENT", COOKIE_INSTRUMENT)
+    scope.set_tag("NAVIGATION_INSTRUMENT", NAVIGATION_INSTRUMENT)
+    scope.set_tag("JS_INSTRUMENT", JS_INSTRUMENT)
+    scope.set_tag("JS_INSTRUMENT_SETTINGS", JS_INSTRUMENT_SETTINGS)
+    scope.set_tag("CALLSTACK_INSTRUMENT", CALLSTACK_INSTRUMENT)
+    scope.set_tag("SAVE_CONTENT", SAVE_CONTENT)
+    scope.set_tag("DWELL_TIME", DWELL_TIME)
+    scope.set_tag("TIMEOUT", TIMEOUT)
+    scope.set_tag("MAX_JOB_RETRIES", MAX_JOB_RETRIES)
+    scope.set_tag("CRAWL_REFERENCE", "%s/%s" % (GCS_BUCKET, CRAWL_DIRECTORY))
+    # context adds addition information that may be of interest
+    if PREFS:
+        scope.set_context("PREFS", json.loads(PREFS))
+    scope.set_context(
+        "crawl_config",
+        {
+            "REDIS_QUEUE_NAME": REDIS_QUEUE_NAME,
+        },
+    )
     # Send a sentry error message (temporarily - to easily be able
     # to compare error frequencies to crawl worker instance count)
     sentry_sdk.capture_message("Crawl worker started")
