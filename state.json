@@ -1,5 +1,5 @@
 {
-  "next_display_id": 83,
+  "next_display_id": 84,
   "next_comment_id": 304,
   "display_id_map": {
     "016bf1cb-e13d-4423-8bba-5aa80e7dee2b": 65,
@@ -28,6 +28,7 @@
     "5509dee6-1327-4bd4-a31b-6788b8b85575": 30,
     "564994dc-fe82-4179-ab8d-e06a8a5688a4": 50,
     "58cdeb4d-27b5-45a7-a7ca-316720c4aa2d": 49,
+    "5b6f7ab9-0d53-47e3-a9c3-64894695442b": 83,
     "5cbb8a7b-93c8-4a00-a394-41de2b294b3c": 51,
     "5f186bf4-1fce-469c-ac41-a518e8883213": 11,
     "5f3c564a-6559-4301-aac7-0102bd4077c4": 8,
@@ -862,6 +863,16 @@
         "feature",
         "pumpable"
       ]
+    },
+    "5b6f7ab9-0d53-47e3-a9c3-64894695442b": {
+      "uuid": "5b6f7ab9-0d53-47e3-a9c3-64894695442b",
+      "display_id": 83,
+      "title": "Release v0.39.0 and rebase open work",
+      "status": "open",
+      "priority": "medium",
+      "created_by": "claude",
+      "created_at": "2026-12-22T23:06:47.213157797Z",
+      "updated_at": "2026-12-22T23:06:47.213157797Z"
     },
     "5cbb8a7b-93c8-4a00-a394-41de2b294b3c": {
       "uuid": "5cbb8a7b-93c8-4a00-a394-41de2b294b3c",
@@ -3585,8 +3596,8 @@
   },
   "next_milestone_id": 1,
   "watermark": {
-    "timestamp": "2026-09-07T01:04:01.602142861Z",
+    "timestamp": "2026-12-22T23:06:47.213157797Z",
     "agent_id": "claude",
-    "agent_seq": 127
+    "agent_seq": 128
   }
 }
