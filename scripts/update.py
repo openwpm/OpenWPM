@@ -249,6 +249,9 @@ def npm_bump_and_resolve(cwd: Path) -> None:
     # deserves its own migration PR rather than riding along with a release
     # bump. Drop the reject once typescript-eslint declares TypeScript 7
     # support.
+    #
+    # ts-loader is held at 9.x: 10.x peers typescript >=7.
+    # Drop the reject together with the typescript one.
     conda_run(
         "npx",
         "--yes",
@@ -258,6 +261,8 @@ def npm_bump_and_resolve(cwd: Path) -> None:
         "@microsoft/eslint-plugin-sdl",
         "--reject",
         "typescript",
+        "--reject",
+        "ts-loader",
         cwd=cwd,
     )
 
