@@ -10,7 +10,7 @@ set -e
 # remove the existing Firefox in the OpenWPM directory
 
 # OpenWPM tracks the latest available stable Firefox release.
-TAG='8eb25af4acf031ab1e06abf1a912275083c820ed' # FIREFOX_157_0_RELEASE
+TAG='b9752a64d66f3a56ba7c6ae2811da23650f41a50' # FIREFOX_162_0_2_RELEASE
 
 case "$(uname -s)" in
 Darwin)
