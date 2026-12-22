@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.39.0 - 2026-12-23
+
+Bump to Firefox 162
+
+### Fixes & improvements
+
+- Crawler: replace the `sentry_sdk.configure_scope` calls, removed in sentry-sdk 3, with `get_isolation_scope`
+- Docs: switch the Sphinx theme to furo, render Mermaid diagrams and add buttons to collapse the sidebars
+
 ## v0.38.0 - 2026-10-04
 
 Bump to Firefox 157

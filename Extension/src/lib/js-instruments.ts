@@ -495,11 +495,8 @@ export function getInstrumentJS(
     } catch {
       return false;
     }
-    if (property === null) {
-      // null is type "object"
-      return false;
-    }
-    return typeof property === "object";
+    // null is type "object"
+    return property !== null && typeof property === "object";
   }
 
   // Log calls to a given function
