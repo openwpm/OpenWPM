@@ -466,11 +466,10 @@ DETECTABILITY_REQUIREMENTS: List[DetectabilityRequirement] = [
     # (getPrototypeByDepth / getPropertyNamesPerDepth / findPropertyInChain on
     # Object.prototype, getPropertyDescriptor on Object) live in the
     # instrument's sandbox compartment, NOT on the page's Object. A page probing
-    # its own Object must not observe them. legacy_detectable=None: legacy does not
-    # define these helpers either, so this asserts only the stealth direction —
-    # locking in the compartment isolation that keeps the helpers undetectable.
+    # its own Object must not observe them. Legacy defines
+    # Object.getPropertyDescriptor on the page's Object (lib/js-instruments.ts).
     DetectabilityRequirement(
-        "D9-no-instrument-helpers", "no_instrument_helpers_leaked", None
+        "D9-no-instrument-helpers", "no_instrument_helpers_leaked", True
     ),
     # D10: the members a page-scope layer would hook to learn of new frames
     # (appendChild, document.write, window.open, the iframe contentWindow
