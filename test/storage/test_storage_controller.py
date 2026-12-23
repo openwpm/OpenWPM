@@ -4,7 +4,6 @@ import pandas as pd
 import pytest
 from pandas.testing import assert_frame_equal
 
-from openwpm.mp_logger import MPLogger
 from openwpm.storage.in_memory_storage import (
     MemoryArrowProvider,
     MemoryStructuredProvider,
@@ -21,13 +20,12 @@ from openwpm.utilities import db_utils
 from test.storage.fixtures import dt_test_values
 
 
-def test_startup_and_shutdown(mp_logger: MPLogger, test_values: dt_test_values) -> None:
+def test_startup_and_shutdown(mp_logger,test_values: dt_test_values) -> None:
     test_table, visit_ids = test_values
     structured = MemoryStructuredProvider()
     controller_handle = StorageControllerHandle(structured, None)
     controller_handle.launch()
-    assert controller_handle.listener_address is not None
-    cs = DataSocket(controller_handle.listener_address, "Test")
+    cs = DataSocket(controller_handle.data_queue)
     for table, data in test_table.items():
         visit_id = data["visit_id"]
         cs.store_record(
@@ -47,14 +45,12 @@ def test_startup_and_shutdown(mp_logger: MPLogger, test_values: dt_test_values) 
         assert handle.storage[table] == [data]
 
 
-def test_arrow_provider(mp_logger: MPLogger, test_values: dt_test_values) -> None:
+def test_arrow_provider(mp_logger,test_values: dt_test_values) -> None:
     test_table, visit_ids = test_values
     structured = MemoryArrowProvider()
     controller_handle = StorageControllerHandle(structured, None)
     controller_handle.launch()
-
-    assert controller_handle.listener_address is not None
-    cs = DataSocket(controller_handle.listener_address, "Test")
+    cs = DataSocket(controller_handle.data_queue)
 
     for table, data in test_table.items():
         visit_id = data["visit_id"]
@@ -77,14 +73,13 @@ def test_arrow_provider(mp_logger: MPLogger, test_values: dt_test_values) -> Non
 
 
 @pytest.mark.pyonly
-def test_unencodable_string_is_stored(mp_logger: MPLogger, tmp_path: Path) -> None:
+def test_unencodable_string_is_stored(mp_logger, tmp_path: Path) -> None:
     """A lone surrogate (e.g. from a page-chosen JS string) cannot be encoded as
     UTF-8. It must not drop the producer's connection, losing later records."""
     db = tmp_path / "crawl-data.sqlite"
     controller_handle = StorageControllerHandle(SQLiteStorageProvider(db), None)
     controller_handle.launch()
-    assert controller_handle.listener_address is not None
-    cs = DataSocket(controller_handle.listener_address, "Test")
+    cs = DataSocket(controller_handle.data_queue)
     for visit_id, call_stack in [(1, "lone\ud800name"), (2, "after")]:
         cs.store_record(
             TableName("callstacks"),
