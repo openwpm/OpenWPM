@@ -1,6 +1,6 @@
 {
   "next_display_id": 84,
-  "next_comment_id": 304,
+  "next_comment_id": 306,
   "display_id_map": {
     "016bf1cb-e13d-4423-8bba-5aa80e7dee2b": 65,
     "03499c50-2d5f-4bf0-a686-ff614d17a088": 20,
@@ -118,10 +118,6 @@
     "82": {
       "agent_id": "claude",
       "claimed_at": "2026-09-06T23:33:01.114438410Z"
-    },
-    "83": {
-      "agent_id": "claude",
-      "claimed_at": "2026-12-22T23:07:04.586760519Z"
     }
   },
   "issues": {
@@ -876,10 +872,30 @@
       "priority": "medium",
       "created_by": "claude",
       "created_at": "2026-12-22T23:06:47.213157797Z",
-      "updated_at": "2026-12-22T23:06:54.211648696Z",
+      "updated_at": "2026-12-23T11:48:04.399178759Z",
       "labels": [
         "release"
-      ]
+      ],
+      "comments": {
+        "74b05823-e921-4693-8380-d27f9b8bacec": {
+          "display_id": 305,
+          "author": "claude",
+          "content": "Session auto-ended (stale after 765 minutes). No handoff notes provided.",
+          "created_at": "2026-12-23T11:48:04.394577546Z",
+          "kind": "handoff",
+          "signed_by": "SHA256:s7/xSWzYQxlilryCkQ+87ei/Tb4h7UF7S3hGGeMOxBg",
+          "signature": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgxYoY2+ykEqIdJITiF+QWTxSzAQrzXLyHaApd+5sgGJAAAAARY3Jvc3NsaW5rLWNvbW1lbnQAAAAAAAAABnNoYTUxMgAAAFMAAAALc3NoLWVkMjU1MTkAAABA/DDdKL/QPXVxza/DNfLVh+fXUJqeCOUpd33EFdJSfBjaPeqFvTGLOMBAQEZMhUhwTojvVA3FliHmleOhX6PfDQ=="
+        },
+        "c9273ff2-271f-468f-9bda-17e62a6943ee": {
+          "display_id": 304,
+          "author": "claude",
+          "content": "Session auto-ended (stale after 765 minutes). No handoff notes provided.",
+          "created_at": "2026-12-23T11:47:57.810197262Z",
+          "kind": "handoff",
+          "signed_by": "SHA256:s7/xSWzYQxlilryCkQ+87ei/Tb4h7UF7S3hGGeMOxBg",
+          "signature": "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgxYoY2+ykEqIdJITiF+QWTxSzAQrzXLyHaApd+5sgGJAAAAARY3Jvc3NsaW5rLWNvbW1lbnQAAAAAAAAABnNoYTUxMgAAAFMAAAALc3NoLWVkMjU1MTkAAABA/DDdKL/QPXVxza/DNfLVh+fXUJqeCOUpd33EFdJSfBjaPeqFvTGLOMBAQEZMhUhwTojvVA3FliHmleOhX6PfDQ=="
+        }
+      }
     },
     "5cbb8a7b-93c8-4a00-a394-41de2b294b3c": {
       "uuid": "5cbb8a7b-93c8-4a00-a394-41de2b294b3c",
@@ -3603,8 +3619,8 @@
   },
   "next_milestone_id": 1,
   "watermark": {
-    "timestamp": "2026-12-22T23:07:04.586760519Z",
+    "timestamp": "2026-12-23T11:48:04.399178759Z",
     "agent_id": "claude",
-    "agent_seq": 130
+    "agent_seq": 133
   }
 }
