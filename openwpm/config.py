@@ -335,8 +335,8 @@ def validate_browser_params(browser_params: BrowserParams) -> None:
                 if not configured_types.issubset(ALL_RESOURCE_TYPES):
                     diff = configured_types.difference(ALL_RESOURCE_TYPES)
                     raise ConfigError(
-                        "Unrecognized resource types provided ",
-                        "in browser_params.save_content (%s)" % diff,
+                        "Unrecognized resource types provided "
+                        "in browser_params.save_content (%s)" % diff
                     )
 
     except ConfigError:

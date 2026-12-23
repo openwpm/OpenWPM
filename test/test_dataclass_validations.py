@@ -55,8 +55,12 @@ def test_save_content_type():
         validate_browser_params(browser_params)
 
     browser_params.save_content = "something unsupported"
-    with pytest.raises(ConfigError):
+    with pytest.raises(ConfigError) as info:
         validate_browser_params(browser_params)
+    assert str(info.value) == (
+        "Unrecognized resource types provided "
+        "in browser_params.save_content ({'something unsupported'})"
+    )
 
     browser_params.save_content = False
     validate_browser_params(browser_params)
