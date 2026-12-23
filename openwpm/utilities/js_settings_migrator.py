@@ -216,8 +216,8 @@ def _launch_browser(firefox_binary: Union[str, Path]) -> webdriver.Firefox:
     """Launch a lightweight headless Firefox for the walk.
 
     No extension is loaded — the walk only inspects the native object graph of a
-    clean ``about:blank`` page, which is exactly the surface the legacy instrument
-    descends at ``document_start``. Privileged parent-process access is requested
+    clean page, which is exactly the surface the legacy instrument descends at
+    ``document_start``. Privileged parent-process access is requested
     the same way ``deploy_browsers`` does it: via geckodriver's
     ``--allow-system-access`` command-line flag. It must not be passed as
     Firefox's ``-remote-allow-system-access`` argument, because geckodriver
@@ -246,6 +246,11 @@ def _launch_browser(firefox_binary: Union[str, Path]) -> webdriver.Firefox:
         ),
     )
 
+
+# Visited for the walk. It must be a secure context: ``about:blank`` is not, so
+# members exposed only there (``navigator.mediaDevices``, ``storage``, ...) would
+# be missing from the migrated settings.
+_WALK_URL = "https://example.com/"
 
 # Legacy logSettings fields the stealth schema does not have.
 _LEGACY_ONLY_LOG_SETTINGS = ("preventSets", "recursive", "depth")
@@ -489,7 +494,7 @@ def legacy_settings_to_stealth(
     # Step B/C: drive a clean Firefox and replay the legacy descent.
     driver = _launch_browser(firefox_binary)
     try:
-        driver.get("about:blank")
+        driver.get(_WALK_URL)
         raw = driver.execute_script(_WALKER_JS, cleaned)
     finally:
         driver.quit()
