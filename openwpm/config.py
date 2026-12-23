@@ -306,6 +306,18 @@ def validate_browser_params(browser_params: BrowserParams) -> None:
                 "js_instrument for legacy instrumentation, but not both."
             )
 
+        # Without Fission, pages can load into a content process that started
+        # before the extension was installed, where the stealth actor never runs.
+        if (
+            browser_params.stealth_js_instrument
+            and browser_params.prefs.get("fission.autostart", True) is False
+        ):
+            raise ConfigError(
+                "stealth_js_instrument requires Fission: with "
+                "fission.autostart=False, pages loaded into a content process "
+                "started before the extension was installed record no JS calls."
+            )
+
         if not isinstance(browser_params.save_content, bool) and not isinstance(
             browser_params.save_content, str
         ):

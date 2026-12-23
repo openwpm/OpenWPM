@@ -119,3 +119,13 @@ def test_stealth_and_legacy_instrument_mutual_exclusion():
     browser_params.js_instrument = True
     with pytest.raises(ConfigError):
         validate_browser_params(browser_params)
+
+
+def test_stealth_requires_fission():
+    browser_params = BrowserParams()
+    browser_params.stealth_js_instrument = True
+    browser_params.prefs = {"fission.autostart": False}
+    with pytest.raises(ConfigError, match="Fission"):
+        validate_browser_params(browser_params)
+    browser_params.prefs = {"fission.autostart": True}
+    validate_browser_params(browser_params)
