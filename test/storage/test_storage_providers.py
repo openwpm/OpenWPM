@@ -1,4 +1,5 @@
 import asyncio
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -6,6 +7,7 @@ from pandas import DataFrame
 from pyarrow.parquet import ParquetDataset
 
 from openwpm.storage.local_storage import LocalArrowProvider
+from openwpm.storage.sql_provider import SQLiteStorageProvider
 from openwpm.storage.storage_controller import INVALID_VISIT_ID
 from openwpm.storage.storage_providers import (
     StructuredStorageProvider,
@@ -75,3 +77,24 @@ async def test_basic_unstructured_storing(
     await unstructured_provider.store_blob("test", blob)
     await unstructured_provider.flush_cache()
     await unstructured_provider.shutdown()
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+async def test_sqlite_adds_receiver_to_old_database(tmp_path: Path) -> None:
+    db_path = tmp_path / "crawl-data.sqlite"
+    con = sqlite3.connect(db_path)
+    con.execute("CREATE TABLE javascript(id INTEGER PRIMARY KEY, symbol TEXT)")
+    con.close()
+    provider = SQLiteStorageProvider(db_path)
+    await provider.init()
+    await provider.store_record(
+        TableName("javascript"),
+        VisitId(1),
+        {"symbol": "AudioNode.connect", "receiver": "GainNode"},
+    )
+    await provider.shutdown()
+    con = sqlite3.connect(db_path)
+    rows = con.execute("SELECT symbol, receiver FROM javascript").fetchall()
+    con.close()
+    assert rows == [("AudioNode.connect", "GainNode")]

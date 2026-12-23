@@ -40,6 +40,11 @@ class SQLiteStorageProvider(StructuredStorageProvider):
         """Create tables (if this is a new database)"""
         with open(SCHEMA_FILE, "r") as f:
             self.db.executescript(f.read())
+        # CREATE TABLE IF NOT EXISTS leaves a database created before v0.40.0
+        # without this column, and every stealth record would fail to insert.
+        columns = {row[1] for row in self.db.execute("PRAGMA table_info(javascript)")}
+        if "receiver" not in columns:
+            self.db.execute("ALTER TABLE javascript ADD COLUMN receiver TEXT")
         self.db.commit()
 
     async def flush_cache(self) -> None:
