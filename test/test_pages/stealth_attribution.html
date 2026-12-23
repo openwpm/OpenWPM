@@ -29,6 +29,11 @@
         return middleCall();
     }
     outerCall();
+    // The native converts the argument mid-call: the page's toString calls back
+    // into toDataURL, so the instrument's frames sit between page frames.
+    document.getElementById("canvas").toDataURL({
+        toString() { innerCall(); return "image/png"; },
+    });
     document.title = "attribution-done";
     </script>
 </body>

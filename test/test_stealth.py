@@ -1401,11 +1401,15 @@ class TestStealthDisruption:
             "stealth recorded an EMPTY call_stack despite logCallStack=True in "
             "the custom settings — the per-object logCallStack flag is ignored"
         )
+        # The page's second toDataURL interleaves the instrument's frames.
+        assert len(rows) == 3, rows
         for _, call_stack in rows:
-            assert "moz-extension://" not in (call_stack or ""), (
-                "stealth leaked a moz-extension:// frame into call_stack — "
-                "the recorded stack is polluted with extension frames"
-            )
+            # The instrument's own frames are resource://openwpm/ (actor.ts).
+            for scheme in ("moz-extension://", "resource://openwpm/"):
+                assert scheme not in (call_stack or ""), (
+                    f"stealth leaked a {scheme} frame into call_stack — "
+                    "the recorded stack is polluted with extension frames"
+                )
 
     def test_attribution_legacy_records_page_script(
         self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls
