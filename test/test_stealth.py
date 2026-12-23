@@ -2013,6 +2013,7 @@ class TestStealthDefaultSurface:
         expected = {
             ("AudioNode.connect", "call", "GainNode"),
             ("AudioNode.channelCount", "set", "GainNode"),
+            ("AudioScheduledSourceNode.start", "call", "ConstantSourceNode"),
             (
                 "[AudioContext|OfflineAudioContext].sampleRate",
                 "get",
