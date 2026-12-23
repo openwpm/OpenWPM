@@ -11,6 +11,7 @@
     const gain = ac.createGain();
     gain.channelCount = 1;
     gain.connect(ac.destination);
+    ac.createConstantSource().start();
     document.title = "receiver-done:" + ac.sampleRate;
     </script>
 </body>

@@ -64,7 +64,24 @@ export const jsInstrumentationSettings: StealthJSInstrumentSettings = [
   {
     object: "OscillatorNode",
     instrumentedName: "OscillatorNode",
-    depth: 1,
+    depth: 0,
+    logSettings: {
+      propertiesToInstrument: [],
+      nonExistingPropertiesToInstrument: [],
+      excludedProperties: [],
+      overwrittenProperties: [],
+      logCallStack: false,
+      logFunctionsAsStrings: false,
+      logFunctionGets: false,
+    },
+  },
+
+  // start/stop/onended, shared with AudioBufferSourceNode and
+  // ConstantSourceNode.
+  {
+    object: "AudioScheduledSourceNode",
+    instrumentedName: "AudioScheduledSourceNode",
+    depth: 0,
     logSettings: {
       propertiesToInstrument: [],
       nonExistingPropertiesToInstrument: [],
