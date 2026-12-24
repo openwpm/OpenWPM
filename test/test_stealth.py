@@ -84,6 +84,7 @@ CANVAS_READBACK_PAGE = "/stealth_canvas_readback.html"
 RECORD_INTEGRITY_PAGE = "/stealth_record_integrity.html"
 POPUP_PAGE = "/stealth_popup.html"
 RECEIVER_PAGE = "/stealth_receiver.html"
+RECEIVER_ACCESSORS_PAGE = "/stealth_receiver_accessors.html"
 FRAME_OWNERSHIP_PAGE = "/stealth_frame_ownership.html"
 FIRST_LOAD_PAGE = "/stealth_first_load.html"
 DEAD_REALM_PAGE = "/stealth_dead_realm.html"
@@ -3396,6 +3397,84 @@ class TestStealthSharedPrototypeCapture:
             ("EventTarget.addEventListener", NON_TARGETED_INTERFACE),
         }
         assert expected <= pairs, sorted(pairs)
+
+
+# One filtered and one unfiltered accessor of the same prototype.
+RECEIVER_ACCESSORS_STEALTH_SETTINGS: List[Dict] = [
+    {
+        "object": "Element",
+        "instrumentedName": "Element",
+        "depth": 0,
+        "logSettings": _log_settings(
+            propertiesToInstrument=["id"], receiverInterfaces=["HTMLCanvasElement"]
+        ),
+    },
+    {
+        "object": "Element",
+        "instrumentedName": "Element",
+        "depth": 0,
+        "logSettings": _log_settings(propertiesToInstrument=["slot"]),
+    },
+]
+
+
+@pytest.mark.usefixtures("xpi", "server")
+class TestStealthReceiverFilteredAccessors:
+    """receiverInterfaces filters gets and sets as it does calls."""
+
+    @pytest.fixture(scope="class")
+    def crawl(
+        self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls
+    ) -> Tuple[Dict, Path]:
+        """The probe page's self-report and the crawl database."""
+        data_dir = tmp_path_factory.mktemp("receiver_accessors")
+        results = _collect_results(
+            _params_with(data_dir, RECEIVER_ACCESSORS_STEALTH_SETTINGS),
+            _page_url(server, RECEIVER_ACCESSORS_PAGE),
+        )
+        return results, data_dir / "crawl-data.sqlite"
+
+    @staticmethod
+    def _rows(db_path: Path, symbol: str) -> List[Any]:
+        return db_utils.query_db(
+            db_path,
+            "SELECT operation, receiver, value FROM javascript "
+            "WHERE symbol = ? ORDER BY event_ordinal",
+            (symbol,),
+            as_tuple=True,
+        )
+
+    def test_only_listed_interfaces_are_recorded(
+        self, crawl: Tuple[Dict, Path]
+    ) -> None:
+        """The dropped div accesses do not count towards the record cap either."""
+        assert self._rows(crawl[1], "Element.id") == [
+            ("set", "HTMLCanvasElement", "canvas"),
+            ("get", "HTMLCanvasElement", "canvas"),
+        ]
+
+    def test_unfiltered_entry_records_every_receiver(
+        self, crawl: Tuple[Dict, Path]
+    ) -> None:
+        assert self._rows(crawl[1], "Element.slot") == [
+            ("set", "HTMLDivElement", "div"),
+            ("get", "HTMLDivElement", "div"),
+            ("set", "HTMLCanvasElement", "canvas"),
+            ("get", "HTMLCanvasElement", "canvas"),
+        ]
+
+    def test_page_observes_an_uninstrumented_firefox(
+        self,
+        crawl: Tuple[Dict, Path],
+        tmp_path_factory: pytest.TempPathFactory,
+        server: ServerUrls,
+    ) -> None:
+        clean = _collect_results(
+            _uninstrumented_params(tmp_path_factory.mktemp("accessors_clean")),
+            _page_url(server, RECEIVER_ACCESSORS_PAGE),
+        )
+        assert clean, "the probe did not report"
+        assert crawl[0] == clean
 
 
 # Multiple inherited methods of ONE shared prototype, instrumented together. All

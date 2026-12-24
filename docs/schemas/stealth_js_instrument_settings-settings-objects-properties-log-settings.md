@@ -211,7 +211,7 @@ false
 
 ## receiverInterfaces
 
-For a method hooked once on a shared prototype (e.g. `addEventListener` on `EventTarget`): the receiver interfaces whose calls are recorded; when absent, every call is. `symbol` stays `<owner>.<method>`. The `receiver` column holds the receiver's interface for every record either way, read from its `constructor.name` through the Xray, so the page cannot spoof it.
+For members hooked once on a shared prototype (e.g. `addEventListener` on `EventTarget`): the receiver interfaces whose calls, gets and sets are recorded; when absent, all are. `symbol` stays `<owner>.<member>`. The `receiver` column holds the receiver's interface for every record either way, read from its `constructor.name` through the Xray, so the page cannot spoof it.
 
 `receiverInterfaces`
 
