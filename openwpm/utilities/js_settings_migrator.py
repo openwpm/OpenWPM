@@ -7,7 +7,7 @@ page-observable (see ``docs/developers/Stealth-Instrumentation.rst``), so its
 settings have no ``recursive`` field.
 
 Given a researcher's legacy settings list — including ``recursive`` entries —
-this module launches a lightweight Firefox, replays **exactly** the legacy descent
+this module launches a lightweight Firefox, replays the legacy descent
 (``instrumentObject`` in ``Extension/src/lib/js-instruments.ts``) over the live
 object graph, and emits a flat list of stealth entries that cover the same API
 surface without recursion.
@@ -143,6 +143,36 @@ logger = logging.getLogger("openwpm")
 # to hook (unlike in ``UNIVERSAL_PROTOTYPE_CONSTRUCTORS``).
 UNTRANSLATABLE_CONSTRUCTORS = {"Object", "Array"}
 
+# Builtins are just as page-wide when legacy recurses into an instance
+# (``document.fonts.ready`` is a Promise). An entry naming the builtin itself is
+# still translated.
+JS_BUILTIN_CONSTRUCTORS = {
+    "ArrayBuffer",
+    "BigInt64Array",
+    "BigUint64Array",
+    "DataView",
+    "Date",
+    "Error",
+    "Float16Array",
+    "Float32Array",
+    "Float64Array",
+    "Int16Array",
+    "Int32Array",
+    "Int8Array",
+    "Iterator",
+    "Map",
+    "Promise",
+    "RegExp",
+    "Set",
+    "Uint16Array",
+    "Uint32Array",
+    "Uint8Array",
+    "Uint8ClampedArray",
+    "WeakMap",
+    "WeakRef",
+    "WeakSet",
+}
+
 # ``constructor.name`` values of the UNIVERSAL prototypes every object inherits
 # from (``Object``/``Function``/``Array``.prototype). Members owned by these
 # (``toString``, ``valueOf``, ``hasOwnProperty``, ``call``, ``bind``, …) are, by
@@ -184,14 +214,15 @@ class UntranslatedEntry:
 
 # The walker is a self-contained JavaScript program executed in a clean page via
 # ``execute_script``. It mirrors the LEGACY descent in
-# ``Extension/src/lib/js-instruments.ts`` exactly:
+# ``Extension/src/lib/js-instruments.ts``:
 #
 #   * ``getPropertyNames`` (lib/js-instruments.ts ~74-86): own + ENTIRE
 #     prototype-chain property names. Used when ``propertiesToInstrument`` is
 #     empty, matching ``instrumentObject`` (~668-674).
 #   * ``isObject`` (lib/js-instruments.ts ~418-430): ``typeof object[prop] ===
 #     "object"`` and not null, guarded against throwing getters.
-#   * The recursion gate (lib/js-instruments.ts ~681-696):
+#   * The recursion gate (lib/js-instruments.ts ~681-696), except that each
+#     object is visited once (see ``walk``):
 #     ``recursive && depth > 0 && isObject(object, prop) && prop !== "__proto__"``
 #     recurses into ``object[prop]`` with ``depth - 1``, ``propertiesToInstrument
 #     = []`` (→ all names), and ``instrumentedName = `${name}.${prop}` ``.
@@ -536,6 +567,18 @@ def legacy_settings_to_stealth(
     for node in result["reached"]:
         name = node["instrumentedName"]
         ctor = node["constructorName"]
+        if name not in cleaned_by_name and ctor in JS_BUILTIN_CONSTRUCTORS:
+            untranslated.append(
+                UntranslatedEntry(
+                    path=name,
+                    reason=(
+                        f"a {ctor} reached by recursion; stealth can only hook "
+                        f"{ctor}.prototype, which would record every {ctor} on "
+                        "the page"
+                    ),
+                )
+            )
+            continue
         if not ctor or ctor in UNTRANSLATABLE_CONSTRUCTORS:
             # The whole node has no global interface prototype to hook.
             untranslated.append(
@@ -754,6 +797,17 @@ def legacy_settings_to_stealth(
         )
     )
     stealth_settings = _drop_duplicate_members(stealth_settings, untranslated)
+    for alias in result.get("aliases", []):
+        untranslated.append(
+            UntranslatedEntry(
+                path=alias["path"],
+                reason=(
+                    f"the same object as {alias['sameAs']}, or another of the same "
+                    "interface; stealth hooks an interface once, so it is recorded "
+                    f"as {alias['sameAs']}"
+                ),
+            )
+        )
 
     if untranslated:
         # One-line summary for library callers; the full per-path detail is the
