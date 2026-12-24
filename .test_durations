@@ -249,7 +249,7 @@
   "test/test_stealth.py::TestStealthRecordIntegrity::test_reused_window_call_recorded_once": 0.0,
   "test/test_stealth.py::TestStealthRecordIntegrity::test_send_beacon_not_instrumented": 0.0,
   "test/test_stealth.py::TestStealthRecordIntegrity::test_typed_array_argument_is_previewed": 0.0,
-  "test/test_stealth.py::TestStealthRecursiveSweepParity::test_generated_stealth_covers_legacy_surface": 48.44,
+  "test/test_stealth.py::TestStealthRecursiveSweepParity::test_migrated_config_records_what_legacy_records": 48.44,
   "test/test_stealth.py::TestStealthRecursiveSweepParity::test_sweep_reports_inherited_chain_members_as_untranslated": 2.59,
   "test/test_stealth.py::TestStealthRecursiveSweepParity::test_sweep_reports_plain_array_node_as_untranslatable": 2.17,
   "test/test_stealth.py::TestStealthRecursiveSweepParity::test_untranslated_entry_str_pairs_path_and_reason": 0.0,

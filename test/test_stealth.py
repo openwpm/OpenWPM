@@ -110,7 +110,7 @@ SYMBOL_PROBE_PAGE = "/stealth_symbol_probe.html"
 # Touches navigator AND a slice of its nested interface objects (permissions,
 # geolocation, mediaCapabilities, …) so a recursive legacy config and the flat
 # stealth config the sweep generates from it can be diffed for surface parity.
-RECURSIVE_NAV_PROBE_PAGE = "/stealth_recursive_navigator_probe.html"
+SWEEP_PARITY_PAGE = "/stealth_sweep_parity.html"
 # Calls EventTarget.prototype.addEventListener on two different receiver
 # interfaces (HTMLDivElement and XMLHttpRequest), each tampering with its own
 # `constructor`, to exercise interface-attributed shared-prototype capture: the
@@ -2804,12 +2804,9 @@ class TestStealthLogFunctionsAsStrings:
 # Recursive instrumentation is rejected under stealth, but the sweep utility
 # mechanically expands a legacy recursive config into an equivalent FLAT,
 # non-recursive stealth config by replaying the legacy descent over a live
-# object graph. This test is the correctness proof: it runs a recursive config
-# under LEGACY (set A of distinct symbols), runs the SAME config through the
-# sweep, runs the generated flat config under STEALTH (set B), and asserts B
-# covers A modulo the documented untranslated entries (plain Object/Array nodes the sweep
-# reports as untranslatable, plus their recursed subtrees, which have no global
-# interface prototype for stealth to hook).
+# object graph. This test is the correctness proof: the same probe page must
+# yield the same (symbol, operation) pairs under the legacy config and under the
+# migrated one, apart from what the sweep reports as untranslated.
 # --------------------------------------------------------------------------- #
 
 # A legacy recursive surface over navigator reaching one level of nested
@@ -2817,6 +2814,15 @@ class TestStealthLogFunctionsAsStrings:
 # descent is bounded and deterministic.
 RECURSIVE_NAV_LEGACY_SETTINGS: List = [
     {"window.navigator": {"propertiesToInstrument": [], "recursive": True, "depth": 1}},
+]
+
+# Plus interfaces, one of them a base of others, whose members are mostly
+# inherited.
+SWEEP_PARITY_LEGACY_SETTINGS: List = RECURSIVE_NAV_LEGACY_SETTINGS + [
+    "HTMLCanvasElement",
+    {"HTMLMediaElement": ["id", "volume", "addEventListener"]},
+    {"window.document": ["title", "nodeName", "addEventListener"]},
+    "GainNode",
 ]
 
 
@@ -2831,108 +2837,94 @@ def _legacy_params_with(
 @pytest.mark.usefixtures("xpi", "server")
 class TestStealthRecursiveSweepParity:
     """The sweep turns a legacy recursive config into a flat stealth config that
-    covers the same API surface (modulo untranslatable plain-object nodes)."""
+    records the same accesses (modulo what it reports as untranslated)."""
 
-    def test_generated_stealth_covers_legacy_surface(
+    @staticmethod
+    def _normalise(symbol: str) -> str:
+        """Name a member by receiver interface. Legacy names it after what was
+        requested instead: an instance path, or a base of the receiver."""
+        owner, _, member = symbol.rpartition(".")
+        owner = {
+            "window.document": "HTMLDocument",
+            "HTMLMediaElement": "HTMLVideoElement",
+        }.get(owner, owner)
+        return f"{owner}.{member}"
+
+    def test_migrated_config_records_what_legacy_records(
         self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls
     ) -> None:
-        """Set B (stealth, swept config) covers set A (legacy, recursive config).
-
-        A and B are the distinct ``symbol`` sets recorded by the SAME probe page
-        under the two modes. The only symbols allowed to be in A but not B are
-        those rooted at a node the sweep flagged untranslatable (a plain
-        Object/Array with no global interface prototype to hook) — the documented,
-        narrow set of untranslated entries.
-        """
-        url = _page_url(server, RECURSIVE_NAV_PROBE_PAGE)
-
-        # Set A: legacy with the recursive config.
+        url = _page_url(server, SWEEP_PARITY_PAGE)
         legacy_db = _run_page(
             _legacy_params_with(
-                tmp_path_factory.mktemp("sweep_legacy"),
-                RECURSIVE_NAV_LEGACY_SETTINGS,
+                tmp_path_factory.mktemp("sweep_legacy"), SWEEP_PARITY_LEGACY_SETTINGS
             ),
             url,
         )
-        legacy_syms = _distinct_symbols(legacy_db)
-        assert legacy_syms, "legacy recursive probe recorded no symbols"
-
-        # Run the sweep on the SAME config to generate the flat stealth config.
-        stealth_settings, untranslated = legacy_settings_to_stealth(
-            RECURSIVE_NAV_LEGACY_SETTINGS
+        settings, untranslated = legacy_settings_to_stealth(
+            SWEEP_PARITY_LEGACY_SETTINGS
         )
-        assert stealth_settings, "sweep produced no stealth entries"
-        clean_stealth_js_instrumentation_settings(stealth_settings)
-
-        # Set B: stealth with the generated flat config.
         stealth_db = _run_page(
-            _params_with(tmp_path_factory.mktemp("sweep_stealth"), stealth_settings),
-            url,
+            _params_with(tmp_path_factory.mktemp("sweep_stealth"), settings), url
         )
-        stealth_syms = _distinct_symbols(stealth_db)
-        assert stealth_syms, "stealth swept probe recorded no symbols"
-
-        # Drop every legacy symbol the sweep flagged as untranslated: untranslatable
-        # plain-Object/Array nodes (and their recursed subtree), AND inherited
-        # prototype-chain members the depth-0 stealth entry does not cover. These
-        # are the documented, HONESTLY-REPORTED gaps — they are precisely the
-        # symbols that may be in legacy set A but not stealth set B.
-        untranslated_paths = {r.path for r in untranslated}
-
-        def _is_untranslated(symbol: str) -> bool:
-            for path in untranslated_paths:
-                if symbol == path or symbol.startswith(path + "."):
-                    return True
-            return False
-
-        legacy_core = {s for s in legacy_syms if not _is_untranslated(s)}
-
-        # Every translated legacy symbol must be emitted under stealth too.
-        missing_under_stealth = legacy_core - stealth_syms
-        assert not missing_under_stealth, (
-            "the swept stealth config does NOT cover these legacy symbols "
-            "(surface parity broken outside the documented, reported untranslated entries "
-            f"{sorted(untranslated_paths)}): {sorted(missing_under_stealth)}"
-        )
-
-        # CRITICAL honesty guard (regression test for the silent-drop defect):
-        # every legacy symbol stealth does NOT cover MUST appear in the reported
-        # untranslated list. A symbol that is missing-AND-unreported is the exact defect
-        # this test guards against — legacy instruments an inherited member that
-        # the depth-0 stealth entry drops without surfacing it.
-        unreported_drops = (legacy_syms - stealth_syms) - {
-            s for s in legacy_syms if _is_untranslated(s)
+        query = "SELECT DISTINCT symbol, operation, receiver FROM javascript"
+        legacy = {
+            (self._normalise(symbol), operation)
+            for symbol, operation, _ in db_utils.query_db(
+                legacy_db, query, as_tuple=True
+            )
         }
-        assert not unreported_drops, (
-            "these legacy symbols are NOT covered by the swept stealth config AND "
-            "are NOT reported as untranslated (silent drop): "
-            f"{sorted(unreported_drops)}"
-        )
-
-        # Sanity: legacy actually descended into a NESTED interface object and
-        # recorded a property of it (so set A is non-trivial and the parity
-        # assertion above is not vacuous). Legacy suppresses the plain get of an
-        # object-valued property under recursion (it returns the recursed child
-        # without a get row — see instrumentObject in lib/js-instruments.ts), so
-        # the observable evidence of the descent is a SCALAR child property like
-        # ``window.navigator.mimeTypes.length``, which the probe reads.
-        nested_child_syms = {
-            s
-            for s in legacy_core
-            if s.startswith("window.navigator.")
-            and s.count(".") >= 3  # window.navigator.<obj>.<prop>
+        rows = db_utils.query_db(stealth_db, query, as_tuple=True)
+        stealth = {
+            (self._normalise(db_utils.legacy_symbol(symbol, receiver)), operation)
+            for symbol, operation, receiver in rows
         }
-        assert nested_child_syms, (
-            "legacy recorded no nested navigator child property — the recursive "
-            "descent the sweep is meant to flatten did not happen, so the parity "
-            f"check would be vacuous. legacy symbols: {sorted(legacy_core)}"
-        )
-        # Each such nested child symbol legacy recorded must be present under
-        # stealth too (this is the core drop-in guarantee, restated narrowly).
-        assert nested_child_syms <= stealth_syms, (
-            "stealth did not record these nested navigator child properties that "
-            f"legacy recorded: {sorted(nested_child_syms - stealth_syms)}"
-        )
+
+        # Only what no stealth config could record may be missing.
+        assert legacy - stealth == {("window.navigator.permissions.toString", "call")}
+        assert "window.navigator.permissions.toString" in {
+            u.path for u in untranslated if u.category == "universal"
+        }
+        # Recursing legacy drops the get of the object it descends into.
+        assert stealth - legacy == {
+            (f"window.navigator.{name}", "get")
+            for name in (
+                "geolocation",
+                "mediaCapabilities",
+                "mediaSession",
+                "mimeTypes",
+                "permissions",
+                "plugins",
+                "userActivation",
+            )
+        }
+
+        # Pinned, so that equality cannot hold because both recorded too little.
+        assert {
+            ("window.navigator.mimeTypes.length", "get"),
+            ("HTMLCanvasElement.id", "get"),
+            ("HTMLCanvasElement.id", "set"),
+            ("HTMLCanvasElement.className", "set"),
+            ("HTMLCanvasElement.title", "set"),
+            ("HTMLCanvasElement.style", "get"),
+            ("HTMLCanvasElement.parentNode", "get"),
+            ("HTMLCanvasElement.addEventListener", "call"),
+            ("HTMLVideoElement.id", "set"),
+            ("HTMLVideoElement.volume", "set"),
+            ("HTMLVideoElement.addEventListener", "call"),
+            ("HTMLDocument.title", "get"),
+            ("HTMLDocument.title", "set"),
+            ("HTMLDocument.nodeName", "get"),
+            ("HTMLDocument.addEventListener", "call"),
+            ("GainNode.channelCount", "get"),
+            ("GainNode.channelCount", "set"),
+        } <= stealth
+        # The page touches the same members on these.
+        assert not {receiver for _, _, receiver in rows} & {
+            "HTMLDivElement",
+            "HTMLImageElement",
+            "OscillatorNode",
+            "XMLDocument",
+        }
 
     def test_sweep_reports_plain_array_node_as_untranslatable(
         self, tmp_path_factory: pytest.TempPathFactory
