@@ -5075,6 +5075,25 @@ def test_migration_reports_unhookable_members(monkeypatch: pytest.MonkeyPatch) -
     ]
 
 
+def test_migration_of_namespace_objects() -> None:
+    settings, untranslated = legacy_settings_to_stealth(
+        [{"window.console": ["log", "toString"]}, "window.Intl"]
+    )
+    assert [
+        (e["object"], e["instrumentedName"], e["logSettings"]["propertiesToInstrument"])
+        for e in settings
+    ] == [
+        ("console", "window.console", ["log"]),
+        ("Intl", "window.Intl", ["getCanonicalLocales", "supportedValuesOf"]),
+    ]
+    assert [u.path for u in untranslated if u.action_required] == [
+        "window.console.toString"
+    ]
+    assert {u.category for u in untranslated if u.path == "window.Intl.valueOf"} == {
+        "universal"
+    }
+
+
 def test_migration_of_function_entries() -> None:
     """A function is requested as a member of its parent, never as the page's
     Function.prototype; a constructor and a function's members are reported."""
