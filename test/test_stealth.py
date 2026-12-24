@@ -4379,11 +4379,14 @@ class TestStealthSweepDropsPreventSets:
             }
         ]
         with caplog.at_level(logging.WARNING, logger="openwpm"):
-            stealth_settings_out, _ = legacy_settings_to_stealth(
+            stealth_settings_out, untranslated = legacy_settings_to_stealth(
                 legacy, firefox_binary="unused"
             )
 
         assert stealth_settings_out
+        assert [(u.category, u.action_required) for u in untranslated] == [
+            ("preventSets", True)
+        ]
         clean_stealth_js_instrumentation_settings(stealth_settings_out)
 
         # The drop is surfaced, naming the requesting legacy path.
@@ -4492,6 +4495,8 @@ _GOLDEN_UNTRANSLATABLE_EXPECTED_UNTRANSLATED = [
             "prototype for stealth to hook, so the node cannot be expressed as a "
             "stealth entry"
         ),
+        category="container",
+        action_required=True,
     )
 ]
 
@@ -4573,6 +4578,7 @@ _GOLDEN_UNION_EXPECTED_UNTRANSLATED = [
             "recover exactly the members you requested, filter the results by "
             "(symbol, receiver) in post-processing."
         ),
+        category="over-capture",
     )
 ]
 
@@ -4715,10 +4721,9 @@ class TestStealthSweepDisjointSharedPrototypeUnion:
         assert "needsWrapper" not in reason, reason
         assert "receiverInterfaces" not in reason, reason
 
-        # And the library-side one-line warning fires (untranslated is non-empty).
-        assert any("NOT representable" in rec.message for rec in caplog.records), [
-            rec.message for rec in caplog.records
-        ]
+        # Nothing requested is lost, so there is nothing to warn about.
+        assert not note.action_required
+        assert not caplog.records
 
     @pytest.mark.pyonly
     def test_union_golden_output(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -4951,6 +4956,69 @@ def test_migration_emits_only_hookable_window_members() -> None:
 
 
 @pytest.mark.pyonly
+@pytest.mark.parametrize(
+    "legacy, exit_code",
+    [
+        (["Screen"], 0),
+        ([{"Screen": ["width"]}], 0),
+        ([{"Screen": ["width", "toString"]}], 1),
+        ([{"Screen": {"propertiesToInstrument": ["width"], "preventSets": True}}], 1),
+    ],
+    ids=["whole-object", "translated", "lost-by-name", "prevent-sets"],
+)
+def test_migrator_exits_non_zero_only_for_requested_losses(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+    legacy: List[Any],
+    exit_code: int,
+) -> None:
+    requested = ["width", "toString", "valueOf"]
+    if isinstance(legacy[0], dict):
+        value = legacy[0]["Screen"]
+        requested = (
+            value if isinstance(value, list) else value["propertiesToInstrument"]
+        )
+    walk = {
+        "errors": [],
+        "reached": [
+            {
+                "instrumentedName": "Screen",
+                "constructorName": "Screen",
+                "stealthOwnNames": ["width"],
+                "propertyNames": requested,
+                "inheritedOwners": [
+                    {
+                        "member": member,
+                        "owner": "Object",
+                        "realInterface": True,
+                        "isFunction": True,
+                    }
+                    for member in ("toString", "valueOf")
+                ],
+            }
+        ],
+    }
+    monkeypatch.setattr(
+        js_settings_migrator, "_launch_browser", lambda _binary: _FakeWalkDriver(walk)
+    )
+    config, output = tmp_path / "legacy.json", tmp_path / "stealth.json"
+    config.write_text(json.dumps(legacy))
+    with caplog.at_level(logging.INFO, logger="openwpm"):
+        status = js_settings_migrator._main(
+            [str(config), "--output", str(output), "--firefox-binary", "unused"]
+        )
+    assert status == exit_code
+    clean_stealth_js_instrumentation_settings(json.loads(output.read_text()))
+    warnings = [r.message for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == exit_code
+    if legacy == ["Screen"]:
+        # Grouped: one line for both members.
+        assert "2 universal" in caplog.text
+        assert "Screen.valueOf" not in caplog.text
+
+
+@pytest.mark.pyonly
 def test_migration_reports_unhookable_members(monkeypatch: pytest.MonkeyPatch) -> None:
     walk = {
         "errors": [],
@@ -5170,6 +5238,7 @@ def test_migration_never_widens_an_emptied_member_list(
         for e in settings
     ] == expected
     assert [u.path for u in untranslated] == expected_untranslated
+    caplog.clear()  # of the migrator's own report
     with caplog.at_level(logging.WARNING, logger="openwpm"):
         assert clean_stealth_js_instrumentation_settings(settings) == settings
     assert "sendBeacon" not in caplog.text
