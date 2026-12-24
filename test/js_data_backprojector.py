@@ -37,9 +37,6 @@ fabricate or hide rows:
   ``symbol = "<owner>.<member>"`` with the leaf interface in ``receiver``; the
   legacy leaf path cannot be rebuilt from that pair.
 * Extra flat ``get`` rows where legacy recursion descended instead.
-* Shared-prototype over-capture when the migrator unions
-  ``receiverInterfaces`` across leaves; filter by ``(symbol, receiver)`` in
-  post-processing.
 """
 
 from typing import Any, Dict, Iterable, List, Mapping

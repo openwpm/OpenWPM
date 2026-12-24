@@ -3645,7 +3645,7 @@ class TestStealthSharedPrototypeMultiMember:
 @pytest.mark.usefixtures("xpi", "server")
 class TestStealthSweepSharedPrototype:
     """The sweep emits interface-attributed shared-prototype entries for inherited
-    METHODS owned by a real interface, and leaves the rest untranslated."""
+    members owned by a real interface, and leaves the rest untranslated."""
 
     def test_sweep_emits_shared_prototype_entry_for_inherited_method(
         self, tmp_path_factory: pytest.TempPathFactory
@@ -3724,11 +3724,11 @@ class TestStealthSweepSharedPrototype:
             "interface-attributed shared-prototype entry (double-counted)"
         )
 
-    def test_sweep_translates_only_inherited_members_that_are_not_page_wide(
+    def test_sweep_translates_inherited_accessors(
         self, tmp_path_factory: pytest.TempPathFactory
     ) -> None:
-        """Accessors of ``Document.prototype`` are hooked there; those every node
-        inherits, constants and universal-prototype members are reported."""
+        """Inherited accessors are hooked on their owner for the document only;
+        constants and universal-prototype members are reported."""
         legacy = [
             {
                 "window.document": {
@@ -3749,18 +3749,20 @@ class TestStealthSweepSharedPrototype:
             "universal" in untranslated_by_path["window.document.toString"].lower()
         ), untranslated_by_path["window.document.toString"]
 
-        document = [
-            e
+        inherited = {
+            (e["object"], member): e["logSettings"]["receiverInterfaces"]
             for e in settings
-            if e["object"] == "Document" and e["instrumentedName"] == "window.document"
-        ]
-        assert len(document) == 1
-        members = set(document[0]["logSettings"]["propertiesToInstrument"])
-        assert {"URL", "cookie", "referrer"} <= members
-        assert not members & {"textContent", "ELEMENT_NODE", "toString"}
-
-        assert "non-method" in untranslated_by_path["window.document.textContent"]
-        assert "'Node'" in untranslated_by_path["window.document.textContent"]
+            if e["instrumentedName"] == "window.document"
+            and "receiverInterfaces" in e["logSettings"]
+            for member in e["logSettings"]["propertiesToInstrument"]
+        }
+        for key in [
+            ("Document", "URL"),
+            ("Document", "cookie"),
+            ("Node", "textContent"),
+        ]:
+            assert inherited[key] == ["HTMLDocument"]
+        assert ("Node", "ELEMENT_NODE") not in inherited
         assert "constant" in untranslated_by_path["window.document.ELEMENT_NODE"]
 
     @pytest.mark.usefixtures("xpi")
@@ -3801,7 +3803,7 @@ class TestStealthSweepUniversalPrototypeCapture:
     routes those universal METHODS into the same interface-attributed
     shared-prototype path used for real interfaces (a single
     ``{object: "Object", …}`` entry with ``receiverInterfaces``), and they are no
-    longer untranslated. Non-method universal members (accessors) stay untranslated
+    longer untranslated. The universal accessor ``__proto__`` stays untranslated
     regardless.
     """
 
@@ -3850,8 +3852,7 @@ class TestStealthSweepUniversalPrototypeCapture:
           * carry ``receiverInterfaces`` covering the leaf interfaces the recursive
             surface reached (Navigator, Permissions, …),
           * NOT report those universal methods as untranslated any more, and
-          * still leave the universal ACCESSOR ``__proto__`` untranslated (only
-            methods are interface-attributable).
+          * still leave the universal ACCESSOR ``__proto__`` untranslated.
 
         With the flag OFF (the companion test above) these members are
         untranslated and there is no Object entry; with the flag ON they are
@@ -3894,11 +3895,9 @@ class TestStealthSweepUniversalPrototypeCapture:
                 f"untranslated (it is now captured); untranslated paths: {sorted(untranslated_paths)}"
             )
 
-        # Non-method universal members (accessors) stay untranslated regardless of the
-        # flag — the receiver-interface filter only applies to methods at call time.
         assert "window.navigator.__proto__" in untranslated_paths, (
             "the universal ACCESSOR __proto__ must stay untranslated even with the flag "
-            f"ON (only methods are interface-attributable); untranslated paths: "
+            f"ON (it covers methods); untranslated paths: "
             f"{sorted(untranslated_paths)}"
         )
 
@@ -4129,91 +4128,27 @@ class TestStealthSweepUniversalPrototypeCapture:
         )
 
 
-# --------------------------------------------------------------------------- #
-# Regression: a narrow legacy config requesting DIFFERENT members on two
-# receivers that share one prototype (e.g. addEventListener on document,
-# dispatchEvent on body — both inherit EventTarget) once tripped a bogus
-# "impossible under inheritance" RuntimeError in _shared_prototype_entries,
-# because the sweep records only the REQUESTED members (not the owner's full
-# inherited set), so the per-owner receiver-interface sets legitimately differ
-# per member. The consolidation now unions the per-member receiver sets; this
-# config must translate cleanly into one shared-prototype entry for the shared
-# owner that carries every requested member, with receiverInterfaces covering
-# each member's own reaching interface(s) — and never crash.
-# --------------------------------------------------------------------------- #
-NARROW_DISJOINT_SHARED_LEGACY_SETTINGS: List[Dict] = [
-    {"window.document": ["addEventListener"]},
-    {"window.document.body": ["dispatchEvent"]},
-]
-
-
-class TestStealthSweepNarrowSharedPrototype:
-    """The sweep must not crash on a narrow config whose two receivers share a
-    prototype but request disjoint members (the false "impossible" invariant).
-
-    This drives a headless Firefox via ``legacy_settings_to_stealth`` (no built
-    ``xpi`` or local ``server`` involved), so it deliberately carries no
-    ``usefixtures`` — adding them would needlessly serialize it behind the
-    session-scoped server.
-    """
-
-    def test_disjoint_narrow_members_consolidate_without_crash(self) -> None:
-        stealth_settings, untranslated = legacy_settings_to_stealth(
-            NARROW_DISJOINT_SHARED_LEGACY_SETTINGS,
-            get_firefox_binary_path(),
-        )
-        # One shared-prototype entry for the EventTarget owner, carrying BOTH
-        # requested members, with receiverInterfaces covering the leaf
-        # interfaces that reached each member.
-        event_target_entries = [
-            e
-            for e in stealth_settings
-            if e.get("object") == "EventTarget"
-            and e.get("logSettings", {}).get("receiverInterfaces")
+def test_narrow_shared_members_keep_their_own_receivers() -> None:
+    """Different members of one prototype, requested on different interfaces,
+    are each recorded for the interface that asked for them only."""
+    settings, untranslated = legacy_settings_to_stealth(
+        [
+            {"window.document": ["addEventListener"]},
+            {"window.document.body": ["dispatchEvent"]},
         ]
-        assert event_target_entries, (
-            "sweep produced no EventTarget shared-prototype entry for the narrow "
-            "disjoint config (it must not crash and must consolidate the owner)"
+    )
+    assert [
+        (
+            e["object"],
+            e["logSettings"]["propertiesToInstrument"],
+            e["logSettings"]["receiverInterfaces"],
         )
-        members: set = set()
-        receivers: set = set()
-        for e in event_target_entries:
-            members.update(e["logSettings"]["propertiesToInstrument"])
-            receivers.update(e["logSettings"]["receiverInterfaces"])
-        assert {"addEventListener", "dispatchEvent"} <= members, (
-            "the consolidated EventTarget entry must union BOTH narrowly "
-            f"requested members; got {sorted(members)}"
-        )
-        # HTMLDocument reached addEventListener, an HTMLBodyElement reached
-        # dispatchEvent — both must appear as receiver interfaces.
-        assert {"HTMLDocument", "HTMLBodyElement"} <= receivers, (
-            "receiverInterfaces must cover each requested member's reaching "
-            f"interface; got {sorted(receivers)}"
-        )
-
-        # union-and-NOTE, not just union-and-no-crash: the interface-level
-        # over-capture (addEventListener now also fires on HTMLBodyElement, and
-        # dispatchEvent on HTMLDocument) MUST be honestly recorded as an
-        # untranslated note keyed ``<owner>.<shared-prototype>``, not silently
-        # swallowed. A future refactor that drops the note would otherwise keep this
-        # test green; assert against the real untranslated shape emitted by
-        # ``_shared_prototype_entries`` (path + per-member reaching-set reason).
-        note = next(
-            (r for r in untranslated if r.path == "EventTarget.<shared-prototype>"),
-            None,
-        )
-        assert note is not None, (
-            "the disjoint-narrow union must emit an "
-            "'EventTarget.<shared-prototype>' over-capture untranslated note; got "
-            f"untranslated paths {sorted(r.path for r in untranslated)}"
-        )
-        assert "over-capture" in note.reason.lower(), note.reason
-        # The reason must name each member's own reaching receiver set, so a
-        # researcher can see exactly which (symbol, receiver) pairs were widened.
-        assert "addEventListener->" in note.reason, note.reason
-        assert "dispatchEvent->" in note.reason, note.reason
-        assert "HTMLDocument" in note.reason, note.reason
-        assert "HTMLBodyElement" in note.reason, note.reason
+        for e in settings
+    ] == [
+        ("EventTarget", ["addEventListener"], ["HTMLDocument"]),
+        ("EventTarget", ["dispatchEvent"], ["HTMLBodyElement"]),
+    ]
+    assert untranslated == []
 
 
 # A synthetic walk result: ONE reached node on a real, non-universal interface
@@ -4501,14 +4436,9 @@ _GOLDEN_UNTRANSLATABLE_EXPECTED_UNTRANSLATED = [
 ]
 
 
-# The disjoint-members-on-shared-prototype UNION / over-capture case: two leaves
-# (HTMLDocument, HTMLBodyElement) that each request a DIFFERENT inherited method of
-# the SAME shared owner prototype (EventTarget). The sweep must consolidate them
-# into ONE EventTarget shared-prototype entry whose receiverInterfaces UNIONS both
-# leaves, AND emit an honest over-capture UntranslatedEntry note. The two leaf
-# entries carry empty propertiesToInstrument (the requested members are inherited,
-# not the leaf's own names).
-_GOLDEN_UNION_WALK = {
+# Two leaves that each request a DIFFERENT inherited method of the SAME owner:
+# one entry per receiver set.
+_GOLDEN_DISJOINT_WALK = {
     "errors": [],
     "reached": [
         {
@@ -4541,45 +4471,32 @@ _GOLDEN_UNION_WALK = {
         },
     ],
 }
-_GOLDEN_UNION_LEGACY: List[Any] = [
+_GOLDEN_DISJOINT_LEGACY: List[Any] = [
     {"window.document": ["addEventListener"]},
     {"window.document.body": ["dispatchEvent"]},
 ]
 
 
-_GOLDEN_UNION_EXPECTED_SETTINGS: List[Dict[str, Any]] = [
+_GOLDEN_DISJOINT_EXPECTED_SETTINGS: List[Dict[str, Any]] = [
     {
         "object": "EventTarget",
         "instrumentedName": "EventTarget",
         "depth": 0,
         "logSettings": {
-            "propertiesToInstrument": ["addEventListener", "dispatchEvent"],
+            "propertiesToInstrument": [member],
             "nonExistingPropertiesToInstrument": [],
             "excludedProperties": [],
             "overwrittenProperties": [],
             "logCallStack": False,
             "logFunctionsAsStrings": False,
             "logFunctionGets": False,
-            "receiverInterfaces": ["HTMLBodyElement", "HTMLDocument"],
+            "receiverInterfaces": [interface],
         },
-    },
-]
-_GOLDEN_UNION_EXPECTED_UNTRANSLATED = [
-    UntranslatedEntry(
-        path="EventTarget.<shared-prototype>",
-        reason=(
-            "Your legacy config asked to instrument different members on objects "
-            "that share the EventTarget prototype (addEventListener->"
-            "['HTMLDocument'], dispatchEvent->['HTMLBodyElement']). The stealth "
-            "instrument can't instrument them separately, so it instruments all of "
-            "them together (['HTMLBodyElement', 'HTMLDocument']). Every member you "
-            "asked for is still captured — but some calls may also be recorded "
-            "under an interface that only another member needed (over-capture). To "
-            "recover exactly the members you requested, filter the results by "
-            "(symbol, receiver) in post-processing."
-        ),
-        category="over-capture",
-    )
+    }
+    for member, interface in [
+        ("addEventListener", "HTMLDocument"),
+        ("dispatchEvent", "HTMLBodyElement"),
+    ]
 ]
 
 
@@ -4664,77 +4581,6 @@ class TestStealthSweepInstanceOwnGlobalMember:
         ), f"an unwanted Window.prototype leaf entry was emitted: {settings}"
 
 
-class TestStealthSweepDisjointSharedPrototypeUnion:
-    """The disjoint-members-on-shared-prototype UNION / over-capture path.
-
-    A narrow legacy config asks two receivers that share ONE prototype
-    (``HTMLDocument`` and ``HTMLBodyElement``, both inheriting ``EventTarget``) to
-    instrument DIFFERENT inherited members. One entry per prototype carries one
-    receiver filter, so the sweep must UNION the members' receiver sets into one
-    ``EventTarget`` entry — capturing everything requested —
-    and emit the over-capture warning. Driven by a synthetic walk (no browser).
-    """
-
-    @pytest.mark.pyonly
-    def test_union_consolidates_and_warns(
-        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        with caplog.at_level(logging.WARNING, logger="openwpm"):
-            settings, untranslated = _run_sweep_with_walk(
-                monkeypatch, _GOLDEN_UNION_WALK, _GOLDEN_UNION_LEGACY
-            )
-
-        # UNION behaviour: exactly one EventTarget shared-prototype entry carrying
-        # BOTH requested members and BOTH reaching interfaces (the union).
-        event_target = [e for e in settings if e["object"] == "EventTarget"]
-        assert len(event_target) == 1, (
-            "the two disjoint requests on a shared prototype must consolidate into "
-            f"exactly ONE EventTarget entry; got {event_target}"
-        )
-        ls = event_target[0]["logSettings"]
-        assert ls["propertiesToInstrument"] == ["addEventListener", "dispatchEvent"]
-        assert ls["receiverInterfaces"] == ["HTMLBodyElement", "HTMLDocument"], (
-            "receiverInterfaces must UNION both leaves' interfaces; got "
-            f"{ls['receiverInterfaces']}"
-        )
-
-        # The over-capture warning fires as an UntranslatedEntry note.
-        note = next(
-            (r for r in untranslated if r.path == "EventTarget.<shared-prototype>"),
-            None,
-        )
-        assert note is not None, (
-            "the union must emit an 'EventTarget.<shared-prototype>' over-capture "
-            f"note; got {sorted(r.path for r in untranslated)}"
-        )
-        # Plain-language wording (not the old needsWrapper/receiverInterfaces
-        # jargon): researcher-readable, names the over-capture and the post-process
-        # recovery, and interpolates the per-member reaching sets ({detail}) and the
-        # unioned leaf set ({leaves}).
-        reason = note.reason
-        assert "over-capture" in reason.lower(), reason
-        assert "share the EventTarget prototype" in reason, reason
-        assert "filter the results by (symbol, receiver)" in reason, reason
-        assert "addEventListener->['HTMLDocument']" in reason, reason
-        assert "dispatchEvent->['HTMLBodyElement']" in reason, reason
-        # The dropped insider terms must NOT reappear in the reworded warning.
-        assert "needsWrapper" not in reason, reason
-        assert "receiverInterfaces" not in reason, reason
-
-        # Nothing requested is lost, so there is nothing to warn about.
-        assert not note.action_required
-        assert not caplog.records
-
-    @pytest.mark.pyonly
-    def test_union_golden_output(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Pin the EXACT emitted settings + untranslated list for the union case."""
-        settings, untranslated = _run_sweep_with_walk(
-            monkeypatch, _GOLDEN_UNION_WALK, _GOLDEN_UNION_LEGACY
-        )
-        assert settings == _GOLDEN_UNION_EXPECTED_SETTINGS
-        assert untranslated == _GOLDEN_UNION_EXPECTED_UNTRANSLATED
-
-
 @pytest.mark.parametrize(
     "walk, legacy, expected_settings, expected_untranslated",
     [
@@ -4753,11 +4599,11 @@ class TestStealthSweepDisjointSharedPrototypeUnion:
             id="untranslatable-plain-object",
         ),
         pytest.param(
-            _GOLDEN_UNION_WALK,
-            _GOLDEN_UNION_LEGACY,
-            _GOLDEN_UNION_EXPECTED_SETTINGS,
-            _GOLDEN_UNION_EXPECTED_UNTRANSLATED,
-            id="disjoint-shared-prototype-union",
+            _GOLDEN_DISJOINT_WALK,
+            _GOLDEN_DISJOINT_LEGACY,
+            _GOLDEN_DISJOINT_EXPECTED_SETTINGS,
+            [],
+            id="disjoint-shared-prototype",
         ),
         pytest.param(
             _GOLDEN_INSTANCE_OWN_WALK,
@@ -4825,7 +4671,8 @@ def _inheriting_node(path: str, ctor: str, *accessors: Tuple[str, str]) -> Dict:
 @pytest.mark.pyonly
 def test_migration_of_inherited_accessors(monkeypatch: pytest.MonkeyPatch) -> None:
     """An accessor keeps the only instance path reaching it as its label, and
-    otherwise takes its owner's name; page-wide ones are reported."""
+    otherwise takes its owner's name. Members share an entry only when their
+    receivers and flags are the same."""
     walk = {
         "errors": [],
         "reached": [
@@ -4836,6 +4683,7 @@ def test_migration_of_inherited_accessors(monkeypatch: pytest.MonkeyPatch) -> No
                 "OfflineAudioContext",
                 "OfflineAudioContext",
                 ("BaseAudioContext", "sampleRate"),
+                ("BaseAudioContext", "currentTime"),
             ),
             _inheriting_node(
                 "window.document",
@@ -4850,7 +4698,7 @@ def test_migration_of_inherited_accessors(monkeypatch: pytest.MonkeyPatch) -> No
         walk,
         [
             "AudioContext",
-            "OfflineAudioContext",
+            {"OfflineAudioContext": {"logFunctionGets": True}},
             {
                 "window.document": {
                     "propertiesToInstrument": ["cookie", "textContent"],
@@ -4860,20 +4708,46 @@ def test_migration_of_inherited_accessors(monkeypatch: pytest.MonkeyPatch) -> No
         ],
     )
     assert clean_stealth_js_instrumentation_settings(settings) == settings
+    assert untranslated == []
     assert [
         (
             e["object"],
             e["instrumentedName"],
             e["logSettings"]["propertiesToInstrument"],
-            e["logSettings"]["logCallStack"],
+            e["logSettings"]["receiverInterfaces"],
+            [f for f, on in e["logSettings"].items() if on is True],
         )
         for e in settings
     ] == [
-        ("BaseAudioContext", "BaseAudioContext", ["sampleRate"], False),
-        ("Document", "window.document", ["cookie"], True),
+        (
+            "BaseAudioContext",
+            "BaseAudioContext",
+            ["sampleRate"],
+            ["AudioContext", "OfflineAudioContext"],
+            ["logFunctionGets"],
+        ),
+        (
+            "BaseAudioContext",
+            "BaseAudioContext",
+            ["currentTime"],
+            ["OfflineAudioContext"],
+            ["logFunctionGets"],
+        ),
+        (
+            "Document",
+            "window.document",
+            ["cookie"],
+            ["HTMLDocument"],
+            ["logCallStack"],
+        ),
+        (
+            "Node",
+            "window.document",
+            ["textContent"],
+            ["HTMLDocument"],
+            ["logCallStack"],
+        ),
     ]
-    assert [u.path for u in untranslated] == ["window.document.textContent"]
-    assert "object 'Node'" in untranslated[0].reason
 
 
 def test_recursion_over_document_terminates() -> None:
