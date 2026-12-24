@@ -4591,6 +4591,63 @@ def test_migration_golden_table(
     assert clean_stealth_js_instrumentation_settings(settings) == settings
 
 
+def test_recursion_over_document_terminates() -> None:
+    """The document graph is cyclic: each object is walked once, and a repeated
+    path is reported as recorded under the first one."""
+    settings, untranslated = legacy_settings_to_stealth(
+        [{"window.document": {"recursive": True}}]
+    )
+    assert clean_stealth_js_instrumentation_settings(settings) == settings
+    labels = {e["instrumentedName"] for e in settings}
+    assert {
+        "window.document.documentElement",
+        "window.document.defaultView.navigator",
+    } <= labels
+    assert "Promise" not in {e["object"] for e in settings}
+    window = [e for e in settings if e["object"] == "window"]
+    assert len(window) == 1
+    assert "fetch" in window[0]["logSettings"]["propertiesToInstrument"]
+    reasons = {u.path: u.reason for u in untranslated}
+    assert "window.document" in reasons["window.document.defaultView.document"]
+    assert "Promise" in reasons["window.document.fonts.ready"]
+
+
+_ALIAS_WALK = {
+    "errors": [],
+    "aliases": [{"path": "window.navigator.self", "sameAs": "window.navigator"}],
+    "reached": [
+        {
+            "instrumentedName": "window.navigator",
+            "constructorName": "Navigator",
+            "stealthOwnNames": ["userAgent"],
+            "propertyNames": ["userAgent"],
+            "inheritedOwners": [],
+        },
+        {
+            "instrumentedName": "window.navigator.ready",
+            "constructorName": "Promise",
+            "stealthOwnNames": ["then"],
+            "propertyNames": ["then"],
+            "inheritedOwners": [],
+        },
+    ],
+}
+
+
+@pytest.mark.pyonly
+def test_migration_reports_aliases_and_nested_builtins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings, untranslated = _run_sweep_with_walk(
+        monkeypatch, _ALIAS_WALK, [{"window.navigator": {"recursive": True}}]
+    )
+    assert [e["object"] for e in settings] == ["Navigator"]
+    assert [u.path for u in untranslated] == [
+        "window.navigator.ready",
+        "window.navigator.self",
+    ]
+
+
 # Two legacy paths reaching the same prototype: ``window.screen`` and ``Screen``
 # both resolve to Screen.prototype and both request ``width``.
 _SAME_PROTOTYPE_WALK = {
