@@ -219,6 +219,32 @@ function inheritedOwners(object, leafOwnSet) {
   return out;
 }
 
+// Every global interface with a prototype: [name the instrument reads off a
+// receiver, prototype].
+const interfaces = Object.getOwnPropertyNames(window).flatMap((name) => {
+  if (pageGlobals.has(name)) {
+    return [];
+  }
+  try {
+    const proto = typeof window[name] === "function" && window[name].prototype;
+    return proto ? [[proto.constructor.name, proto]] : [];
+  } catch (e) {
+    return [];
+  }
+});
+
+// The interfaces whose objects legacy records a member of ``object`` for. A
+// member redefined on a prototype is also reached by the interfaces below it.
+function receiversOf(object, ctor) {
+  const receivers = new Set([ctor]);
+  for (const [name, proto] of interfaces) {
+    if (Object.prototype.isPrototypeOf.call(object, proto)) {
+      receivers.add(name);
+    }
+  }
+  return [...receivers];
+}
+
 // Why the stealth instrument cannot hook ``holder``'s own ``name``, or null.
 // ``target`` is the object legacy redefines the member on.
 function unhookableKind(holder, name, target) {
@@ -292,6 +318,7 @@ function recordNode(
       // The legacy entry whose logSettings apply.
       settingsName: settingsName || instrumentedName,
       constructorName: ctor,
+      receivers: receiversOf(object, ctor),
       // The names legacy instruments at this node: own + the ENTIRE prototype
       // chain (getPropertyNames), minus excluded — recorded in propertyNames.
       propertyNames: [],

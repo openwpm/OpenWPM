@@ -749,6 +749,7 @@ def legacy_settings_to_stealth(
         instance_own_names = set(node.get("instanceOwnNames") or [])
         instance_object_name = node.get("instanceObjectName")
         instance_captured: List[str] = []
+        receivers = node.get("receivers", [ctor])
         for (
             member,
             owner,
@@ -777,7 +778,7 @@ def legacy_settings_to_stealth(
                 if key not in shared:
                     shared[key] = set()
                     shared_order.append(key)
-                shared[key].add(ctor)
+                shared[key].update(receivers)
             elif (
                 capture_universal_prototype_members
                 and is_universal
@@ -809,7 +810,7 @@ def legacy_settings_to_stealth(
                 if key not in shared:
                     shared[key] = set()
                     shared_order.append(key)
-                shared[key].add(ctor)
+                shared[key].update(receivers)
             elif real_interface and owner and not is_universal:
                 if not is_accessor:
                     category = "data"
