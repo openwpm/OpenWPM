@@ -85,6 +85,7 @@ RECORD_INTEGRITY_PAGE = "/stealth_record_integrity.html"
 POPUP_PAGE = "/stealth_popup.html"
 RECEIVER_PAGE = "/stealth_receiver.html"
 RECEIVER_ACCESSORS_PAGE = "/stealth_receiver_accessors.html"
+ACCESSOR_PARITY_PAGE = "/stealth_accessor_parity.html"
 FRAME_OWNERSHIP_PAGE = "/stealth_frame_ownership.html"
 FIRST_LOAD_PAGE = "/stealth_first_load.html"
 DEAD_REALM_PAGE = "/stealth_dead_realm.html"
@@ -3475,6 +3476,85 @@ class TestStealthReceiverFilteredAccessors:
         )
         assert clean, "the probe did not report"
         assert crawl[0] == clean
+
+
+# Members each interface inherits, by the prototype that owns them.
+ACCESSOR_PARITY_LEGACY_SETTINGS: List = [
+    {"HTMLCanvasElement": ["id", "className", "style", "parentNode"]},
+    {"HTMLDocument": ["title"]},
+    {"GainNode": ["channelCount"]},
+]
+ACCESSOR_PARITY_STEALTH_SETTINGS: List[Dict] = [
+    {
+        "object": owner,
+        "instrumentedName": owner,
+        "depth": 0,
+        "logSettings": _log_settings(
+            propertiesToInstrument=members, receiverInterfaces=[interface]
+        ),
+    }
+    for owner, members, interface in [
+        ("Element", ["id", "className"], "HTMLCanvasElement"),
+        ("HTMLElement", ["style"], "HTMLCanvasElement"),
+        ("Node", ["parentNode"], "HTMLCanvasElement"),
+        ("Document", ["title"], "HTMLDocument"),
+        ("AudioNode", ["channelCount"], "GainNode"),
+    ]
+]
+
+
+@pytest.mark.usefixtures("xpi", "server")
+class TestStealthInheritedAccessorParity:
+    """A receiver-filtered shared accessor records what legacy records for the
+    listed interface: nothing less and nothing more."""
+
+    def test_records_exactly_what_legacy_records(
+        self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls
+    ) -> None:
+        url = _page_url(server, ACCESSOR_PARITY_PAGE)
+        legacy_db = _run_page(
+            _legacy_params_with(
+                tmp_path_factory.mktemp("accessor_parity_legacy"),
+                ACCESSOR_PARITY_LEGACY_SETTINGS,
+            ),
+            url,
+        )
+        stealth_db = _run_page(
+            _params_with(
+                tmp_path_factory.mktemp("accessor_parity_stealth"),
+                ACCESSOR_PARITY_STEALTH_SETTINGS,
+            ),
+            url,
+        )
+        query = "SELECT DISTINCT symbol, operation, receiver FROM javascript"
+        legacy = {
+            (symbol, operation)
+            for symbol, operation, _ in db_utils.query_db(
+                legacy_db, query, as_tuple=True
+            )
+        }
+        rows = db_utils.query_db(stealth_db, query, as_tuple=True)
+        stealth = {
+            (db_utils.legacy_symbol(symbol, receiver), operation)
+            for symbol, operation, receiver in rows
+        }
+        # Pinned, so that equality cannot hold because both recorded too little.
+        assert legacy == {
+            ("HTMLCanvasElement.id", "get"),
+            ("HTMLCanvasElement.id", "set"),
+            ("HTMLCanvasElement.className", "get"),
+            ("HTMLCanvasElement.className", "set"),
+            ("HTMLCanvasElement.style", "get"),
+            ("HTMLCanvasElement.style", "set"),
+            ("HTMLCanvasElement.parentNode", "get"),
+            ("HTMLDocument.title", "get"),
+            ("HTMLDocument.title", "set"),
+            ("GainNode.channelCount", "get"),
+            ("GainNode.channelCount", "set"),
+        }
+        assert stealth == legacy
+        receivers = {receiver for _, _, receiver in rows}
+        assert not receivers & {"HTMLDivElement", "HTMLImageElement"}
 
 
 # Multiple inherited methods of ONE shared prototype, instrumented together. All

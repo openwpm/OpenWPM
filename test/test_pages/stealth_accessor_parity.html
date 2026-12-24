@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>OpenWPM Stealth — inherited accessor parity probe</title>
+</head>
+<body>
+<script>
+// Gets and sets inherited accessors on listed and unlisted interfaces.
+for (const tag of ["canvas", "div", "img"]) {
+    const element = document.createElement(tag);
+    document.body.appendChild(element);
+    element.id = tag;
+    void element.id;
+    element.className = tag;
+    void element.className;
+    element.style = "color: red";
+    void element.style;
+    void element.parentNode;
+}
+document.title = document.title;
+const xmlDocument = document.implementation.createDocument(null, "root");
+xmlDocument.title = xmlDocument.title;
+const audio = new OfflineAudioContext(1, 128, 44100);
+for (const node of [audio.createGain(), audio.createOscillator()]) {
+    node.channelCount = 1;
+    void node.channelCount;
+}
+</script>
+</body>
+</html>
