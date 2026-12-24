@@ -300,6 +300,20 @@ def _stealth_log_settings(log_settings: Dict[str, Any]) -> Dict[str, Any]:
     return {k: v for k, v in log_settings.items() if k not in _LEGACY_ONLY_LOG_SETTINGS}
 
 
+# Why a member the walk marks ``unhookable`` (``walker.js``) is left out.
+_UNHOOKABLE_REASONS = {
+    "constructor": (
+        "a constructor, which stealth never wraps: the page could no longer use it "
+        "with `new` or compare it. To record what its objects do, request the "
+        "interface by its bare name"
+    ),
+    "data": "a plain value; there is no method or accessor for stealth to hook",
+    "unforgeable": (
+        "not redefinable (non-configurable), so legacy could not record it either"
+    ),
+}
+
+
 def _stealth_entry_from_node(
     node: Dict[str, Any], log_settings: Dict[str, Any]
 ) -> Dict[str, Any]:
@@ -351,7 +365,7 @@ def _stealth_entry_from_node(
     # yields every own name. stealthOwnNames is None only when the constructor did
     # not resolve to a hookable prototype; such nodes are surfaced as
     # untranslatable by the caller and never reach here, but guard defensively.
-    own_names = set(node.get("stealthOwnNames") or [])
+    own_names = set(node.get("stealthOwnNames") or []) - set(node.get("unhookable", {}))
     requested_own = sorted(own_names.intersection(node.get("propertyNames", [])))
     flat_log_settings["propertiesToInstrument"] = requested_own
     flat_log_settings.setdefault("overwrittenProperties", [])
@@ -607,6 +621,26 @@ def legacy_settings_to_stealth(
                 )
             )
             continue
+        if node["stealthOwnNames"] is None:
+            untranslated.append(
+                UntranslatedEntry(
+                    path=name,
+                    reason=(
+                        f"no global exposes its interface {ctor!r}, so stealth "
+                        "cannot resolve it"
+                    ),
+                )
+            )
+            continue
+        unhookable = node.get("unhookable", {})
+        for member in node["propertyNames"]:
+            if member in unhookable:
+                untranslated.append(
+                    UntranslatedEntry(
+                        path=f"{name}.{member}",
+                        reason=_UNHOOKABLE_REASONS[unhookable[member]],
+                    )
+                )
         # Inherit the logSettings of the root entry whose path is the prefix of
         # this node's path (the longest matching root). The walker prefixes child
         # paths with the root's instrumentedName.
@@ -675,6 +709,8 @@ def legacy_settings_to_stealth(
             is_function,
             is_accessor,
         ) in _inherited_members_of_node(node):
+            if member in unhookable:
+                continue
             is_universal = owner in UNIVERSAL_PROTOTYPE_CONSTRUCTORS
             if owner is None and member in non_existing_props:
                 # Intentionally instrumented as a non-existing property despite
@@ -766,6 +802,16 @@ def legacy_settings_to_stealth(
                 # default does for window.name/localStorage. Collect it for a
                 # single instance-resolved entry emitted after the loop.
                 instance_captured.append(member)
+            elif owner is None and member in instance_own_names:
+                untranslated.append(
+                    UntranslatedEntry(
+                        path=f"{name}.{member}",
+                        reason=(
+                            "belongs to this one object, not to its interface, and "
+                            "stealth resolves no object but globals"
+                        ),
+                    )
+                )
             elif owner is None:
                 # The member was requested by legacy but could not be located on
                 # the object's live prototype chain (no owning prototype found in
