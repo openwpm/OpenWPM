@@ -5019,6 +5019,30 @@ def test_migrator_exits_non_zero_only_for_requested_losses(
 
 
 @pytest.mark.pyonly
+@pytest.mark.parametrize(
+    "config, message",
+    [
+        ('{"collection_fingerprinting": true}', "must be a list"),
+        ('[{"collection_fingerprinting": true}]', "must be a list or a dictionary"),
+        ('[{"Screen": {"logCallstack": true}}]', "logCallstack"),
+        ("[", "Expecting value"),
+    ],
+    ids=["dict", "dict-in-list", "unknown-field", "not-json"],
+)
+def test_migrator_rejects_invalid_settings(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path, config: str, message: str
+) -> None:
+    path = tmp_path / "legacy.json"
+    path.write_text(config)
+    with pytest.raises(SystemExit) as info:
+        js_settings_migrator._main([str(path)])
+    assert info.value.code == 2
+    error = " ".join(capsys.readouterr().err.split())
+    assert str(path) in error
+    assert message in error
+
+
+@pytest.mark.pyonly
 def test_migration_reports_unhookable_members(monkeypatch: pytest.MonkeyPatch) -> None:
     walk = {
         "errors": [],

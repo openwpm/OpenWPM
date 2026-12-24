@@ -112,10 +112,11 @@ shorthand/collection forms ``clean_js_instrumentation_settings`` accepts). The
 generated stealth list is printed to stdout (or written to ``--output``) and is
 ready to assign to ``browser_params.stealth_js_instrument_settings``. The CLI
 exits 1 only if something the legacy settings ask for by name is not translated
-(``UntranslatedEntry.action_required``).
+(``UntranslatedEntry.action_required``), and 2 if they are invalid.
 """
 
 import argparse
+import copy
 import importlib.resources
 import json
 import logging
@@ -125,10 +126,12 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
+import jsonschema
 from selenium import webdriver
 from selenium.webdriver.firefox.options import Options
 from selenium.webdriver.firefox.service import Service
 
+from ..errors import ConfigError
 from ..js_instrumentation import (
     STEALTH_UNWRAPPED_MEMBERS,
     clean_js_instrumentation_settings,
@@ -1400,7 +1403,14 @@ def _main(argv: Optional[List[str]] = None) -> int:
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 
-    legacy_settings = json.loads(args.config.read_text())
+    try:
+        legacy_settings = json.loads(args.config.read_text())
+        # On a copy: it extends the caller's lists.
+        clean_js_instrumentation_settings(copy.deepcopy(legacy_settings))
+    except jsonschema.ValidationError as err:
+        parser.error(f"{args.config}: {err.json_path}: {err.message}")
+    except (OSError, TypeError, ValueError, RuntimeError, ConfigError) as err:
+        parser.error(f"{args.config}: {' '.join(str(err).split())}")
     stealth_settings, untranslated = legacy_settings_to_stealth(
         legacy_settings,
         args.firefox_binary,
