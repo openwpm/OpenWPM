@@ -50,7 +50,7 @@ classes:
 
 3. **Resolution failures** — a legacy ``object`` string that does not ``eval``
    to a live node (``undefined``/``null``/throws) is surfaced as an
-   :class:`UntranslatedEntry` too, and makes the CLI exit non-zero.
+   :class:`UntranslatedEntry` too.
 
 4. **Unwrapped by design** — members the stealth default deliberately leaves
    unwrapped (``Navigator.sendBeacon``, ``STEALTH_UNWRAPPED_MEMBERS``) are left
@@ -110,7 +110,9 @@ CLI::
 as it would be assigned to ``browser_params.js_instrument_settings`` (the same
 shorthand/collection forms ``clean_js_instrumentation_settings`` accepts). The
 generated stealth list is printed to stdout (or written to ``--output``) and is
-ready to assign to ``browser_params.stealth_js_instrument_settings``.
+ready to assign to ``browser_params.stealth_js_instrument_settings``. The CLI
+exits 1 only if something the legacy settings ask for by name is not translated
+(``UntranslatedEntry.action_required``).
 """
 
 import argparse
@@ -119,7 +121,7 @@ import json
 import logging
 import shutil
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -200,6 +202,30 @@ UNIVERSAL_PROTOTYPE_CONSTRUCTORS = {"Object", "Function", "Array"}
 PAGE_WIDE_ACCESSOR_OWNERS = {"EventTarget", "Node", "Element", "HTMLElement"}
 
 
+# ``UntranslatedEntry.category``, with what the summary says about it.
+CATEGORIES = {
+    "unresolved": "names no object in this Firefox",
+    "preventSets": "stealth has no counterpart",
+    "function": "function objects, whose members stealth cannot address",
+    "absent": "missing from the object in this Firefox, so legacy records none either",
+    "instance": "own members of an object that is not a global",
+    "container": "plain JavaScript objects; reading them is recorded, their members are not",
+    "unwrapped": "left unwrapped by design",
+    "page-wide": (
+        "accessors every node or element inherits, which stealth cannot record for "
+        "one interface only; the bundled stealth default omits them too"
+    ),
+    "universal": "inherited by every JavaScript object",
+    "constructor": "constructors, which stealth never wraps",
+    "data": "constants and other plain values",
+    "unforgeable": "not redefinable, so not recorded by legacy either",
+    "renamed": "recorded, under another requested name",
+    "over-capture": "recorded, for more interfaces than requested",
+}
+# Reported for information even when requested by name: nothing is lost.
+_LOSSLESS_CATEGORIES = {"absent", "unforgeable", "renamed", "over-capture"}
+
+
 @dataclass(frozen=True)
 class UntranslatedEntry:
     """One legacy symbol path the swept stealth config does NOT cover.
@@ -212,10 +238,17 @@ class UntranslatedEntry:
     These are the second element of ``legacy_settings_to_stealth``'s return
     tuple. Every legacy member not representable in the swept stealth config is
     surfaced here — nothing is dropped silently.
+
+    ``action_required`` is set when the legacy config asks for ``path`` by name
+    and stealth will not record it, as opposed to a member legacy only reached
+    by instrumenting a whole object.
     """
 
     path: str
     reason: str
+    # A key of CATEGORIES.
+    category: str = ""
+    action_required: bool = False
 
     def __str__(self) -> str:
         return f"{self.path} — {self.reason}"
@@ -390,6 +423,7 @@ def _drop_unwrapped_members(
             dropped.append(
                 UntranslatedEntry(
                     path=f"{path}.{member}",
+                    category="unwrapped",
                     reason=(
                         f"left unwrapped under stealth: {reason}; to wrap it "
                         "anyway, list it in a custom "
@@ -520,25 +554,6 @@ def legacy_settings_to_stealth(
     # {object, instrumentedName, logSettings}.
     cleaned = clean_js_instrumentation_settings(legacy_settings)
 
-    # Stealth has no ``preventSets``: it never protects a stealth wrapper (a page
-    # reaches a native only through the forwarder, so replacing a member hides no
-    # call) and only drops native setter calls, which changes page behaviour and
-    # is page-observable. The sweep drops it (``_stealth_log_settings``) and warns
-    # once, naming the legacy paths that requested it.
-    prevent_sets_paths = sorted(
-        entry["instrumentedName"]
-        for entry in cleaned
-        if entry.get("logSettings", {}).get("preventSets")
-    )
-    if prevent_sets_paths:
-        logger.warning(
-            "stealth sweep: dropping preventSets, which stealth does not have, "
-            "requested by %d legacy path(s): %s. It would only drop native "
-            "setter calls, which changes page behaviour and is page-observable.",
-            len(prevent_sets_paths),
-            ", ".join(prevent_sets_paths),
-        )
-
     # Map instrumentedName -> the legacy logSettings of the TOP-LEVEL entry that
     # reached it, so non-recursively-reached children inherit their parent's flags
     # (logCallStack, logFunctionsAsStrings, ...). The walker keys nodes by
@@ -560,18 +575,36 @@ def legacy_settings_to_stealth(
     untranslated: List[UntranslatedEntry] = []
 
     # Resolution failures: a legacy object string that did not eval to a live
-    # node. Surfaced as untranslated (symmetric with the other classes) so the
-    # caller — and the CLI exit code — can see the translation was not complete.
+    # node.
     for err in result["errors"]:
         untranslated.append(
             UntranslatedEntry(
                 path=err["object"],
+                category="unresolved",
                 reason=(
                     "could not be resolved (eval of the legacy object string "
-                    f"failed: {err['error']}); not instrumented under stealth"
+                    f"failed: {err['error']}); not instrumented under stealth. "
+                    "Remove the entry if this Firefox lacks the interface; an "
+                    'object or function of the window is written "window.<name>"'
                 ),
             )
         )
+
+    # ``preventSets`` never protects a stealth wrapper: a page reaches a native
+    # only through the forwarder, so replacing a member hides no call.
+    for entry in cleaned:
+        if entry["logSettings"].get("preventSets"):
+            untranslated.append(
+                UntranslatedEntry(
+                    path=f"{entry['instrumentedName']} (preventSets)",
+                    category="preventSets",
+                    reason=(
+                        "dropped: under stealth it would only discard the page's "
+                        "own sets, which the page can observe. Remove it from the "
+                        "legacy settings to accept that sets take effect"
+                    ),
+                )
+            )
 
     for function in result.get("functions", []):
         untranslated.extend(_untranslated_function(function))
@@ -600,6 +633,7 @@ def legacy_settings_to_stealth(
             untranslated.append(
                 UntranslatedEntry(
                     path=name,
+                    category="container",
                     reason=(
                         f"a {ctor} reached by recursion; stealth can only hook "
                         f"{ctor}.prototype, which would record every {ctor} on "
@@ -613,6 +647,7 @@ def legacy_settings_to_stealth(
             untranslated.append(
                 UntranslatedEntry(
                     path=name,
+                    category="container",
                     reason=(
                         f"constructor is {ctor!r} (Object/Array/unknown); no "
                         "global interface prototype for stealth to hook, so the "
@@ -625,6 +660,7 @@ def legacy_settings_to_stealth(
             untranslated.append(
                 UntranslatedEntry(
                     path=name,
+                    category="container",
                     reason=(
                         f"no global exposes its interface {ctor!r}, so stealth "
                         "cannot resolve it"
@@ -638,6 +674,7 @@ def legacy_settings_to_stealth(
                 untranslated.append(
                     UntranslatedEntry(
                         path=f"{name}.{member}",
+                        category=unhookable[member],
                         reason=_UNHOOKABLE_REASONS[unhookable[member]],
                     )
                 )
@@ -765,11 +802,13 @@ def legacy_settings_to_stealth(
                 shared[key].add(ctor)
             elif real_interface and owner and not is_universal:
                 if not is_accessor:
+                    category = "data"
                     reason = (
                         f"constant of {owner!r}.prototype; there is no method or "
                         "accessor for stealth to hook, and its value never changes"
                     )
                 elif owner in PAGE_WIDE_ACCESSOR_OWNERS:
+                    category = "page-wide"
                     reason = (
                         f"inherited (non-method) member of {owner!r}.prototype, "
                         "shared by every element or node; stealth filters by "
@@ -785,7 +824,11 @@ def legacy_settings_to_stealth(
                     )
                     continue
                 untranslated.append(
-                    UntranslatedEntry(path=f"{name}.{member}", reason=reason)
+                    UntranslatedEntry(
+                        path=f"{name}.{member}",
+                        category=category,
+                        reason=reason,
+                    )
                 )
             elif (
                 owner is None and instance_object_name and member in instance_own_names
@@ -806,6 +849,7 @@ def legacy_settings_to_stealth(
                 untranslated.append(
                     UntranslatedEntry(
                         path=f"{name}.{member}",
+                        category="instance",
                         reason=(
                             "belongs to this one object, not to its interface, and "
                             "stealth resolves no object but globals"
@@ -822,6 +866,7 @@ def legacy_settings_to_stealth(
                 untranslated.append(
                     UntranslatedEntry(
                         path=f"{name}.{member}",
+                        category="absent",
                         reason=(
                             "not present on the live object's prototype chain "
                             "(no owning prototype found in the walk); the member "
@@ -834,6 +879,7 @@ def legacy_settings_to_stealth(
                 untranslated.append(
                     UntranslatedEntry(
                         path=f"{name}.{member}",
+                        category="universal",
                         reason=(
                             f"inherited from {owner!r} (a universal/unknown "
                             f"prototype, not a hookable global interface); not "
@@ -875,6 +921,7 @@ def legacy_settings_to_stealth(
         untranslated.append(
             UntranslatedEntry(
                 path=alias["path"],
+                category="renamed",
                 reason=(
                     f"the same object as {alias['sameAs']}, or another of the same "
                     "interface; stealth hooks an interface once, so it is recorded "
@@ -883,18 +930,71 @@ def legacy_settings_to_stealth(
             )
         )
 
+    untranslated = _mark_action_required(untranslated, cleaned)
     if untranslated:
-        # One-line summary for library callers; the full per-path detail is the
-        # returned ``untranslated`` list (and the CLI logs it in full). Logging
-        # both the summary here and the full list in ``_main`` would double-print
-        # on the CLI, so keep the library-side log terse.
-        logger.warning(
-            "stealth sweep: %d legacy symbol path(s) are NOT representable in the "
-            "generated stealth config; see the returned untranslated list",
-            len(untranslated),
+        logger.log(
+            (
+                logging.WARNING
+                if any(u.action_required for u in untranslated)
+                else logging.INFO
+            ),
+            "%s",
+            summarize_untranslated(untranslated),
         )
 
     return stealth_settings, untranslated
+
+
+def _mark_action_required(
+    untranslated: List[UntranslatedEntry], cleaned: List[Dict[str, Any]]
+) -> List[UntranslatedEntry]:
+    requested = set()
+    for entry in cleaned:
+        name = entry["instrumentedName"]
+        requested.add(name)
+        for member in entry["logSettings"]["propertiesToInstrument"] or []:
+            requested.add(f"{name}.{member}")
+    return [
+        replace(
+            u,
+            action_required=u.category in ("unresolved", "preventSets")
+            or (u.path in requested and u.category not in _LOSSLESS_CATEGORIES),
+        )
+        for u in untranslated
+    ]
+
+
+def summarize_untranslated(untranslated: List[UntranslatedEntry]) -> str:
+    """What needs action in full, everything else counted by category."""
+    lines = []
+    required = [u for u in untranslated if u.action_required]
+    if required:
+        lines.append(
+            f"{len(required)} item(s) the legacy settings ask for are NOT in the "
+            "stealth settings:"
+        )
+        by_reason: Dict[str, List[str]] = {}
+        for u in required:
+            by_reason.setdefault(u.reason, []).append(u.path)
+        lines += [
+            f"  - {', '.join(paths)} — {reason}" for reason, paths in by_reason.items()
+        ]
+    by_category: Dict[str, List[str]] = {}
+    for u in untranslated:
+        if not u.action_required:
+            by_category.setdefault(u.category, []).append(u.path)
+    if by_category:
+        lines.append(
+            "Differences that need no action, in members reached by instrumenting "
+            "whole objects or recorded another way:"
+        )
+        for category, paths in sorted(by_category.items(), key=lambda c: -len(c[1])):
+            # Only names the settings spell out can be absent: show any typo.
+            names = ", ".join(paths) if category == "absent" else f"e.g. {paths[0]}"
+            lines.append(
+                f"  - {len(paths)} {category}: {CATEGORIES[category]} ({names})"
+            )
+    return "\n".join(lines)
 
 
 def _untranslated_function(function: Dict[str, Any]) -> List[UntranslatedEntry]:
@@ -904,14 +1004,18 @@ def _untranslated_function(function: Dict[str, Any]) -> List[UntranslatedEntry]:
     statics); stealth resolves only a constructor's prototype, never a function.
     """
     path = function["path"]
+    if function["isConstructor"]:
+        hint = f"to record what its objects do, request {function['name']!r}"
+    else:
+        hint = "to record calls of the function itself, request it without members"
     if function["requested"]:
         return [
             UntranslatedEntry(
                 path=f"{path}.{member}",
+                category="function",
                 reason=(
                     f"{path} is a function, and stealth cannot hook the members of "
-                    "a function object; to record calls of the function itself, "
-                    "request it without members"
+                    f"a function object; {hint}"
                 ),
             )
             for member in function["requested"]
@@ -919,13 +1023,10 @@ def _untranslated_function(function: Dict[str, Any]) -> List[UntranslatedEntry]:
     if function["isRequested"]:
         return []
     if function["isConstructor"]:
-        reason = (
-            "is a constructor, which stealth cannot wrap; to record what its "
-            f"objects do, request the interface: {function['name']!r}"
-        )
+        reason = f"is a constructor, which stealth cannot wrap; {hint}"
     else:
         reason = "is a function that stealth cannot address as a member of an object"
-    return [UntranslatedEntry(path=path, reason=reason)]
+    return [UntranslatedEntry(path=path, reason=reason, category="function")]
 
 
 def _inherited_members_of_node(
@@ -1126,6 +1227,7 @@ def _shared_prototype_entries(
             untranslated.append(
                 UntranslatedEntry(
                     path=f"{owner}.<shared-prototype>",
+                    category="over-capture",
                     reason=(
                         "Your legacy config asked to instrument different members "
                         f"on objects that share the {owner} prototype ({detail}). "
@@ -1221,6 +1323,7 @@ def _drop_duplicate_members(
             untranslated.append(
                 UntranslatedEntry(
                     path=f"{label}.{member}",
+                    category="renamed",
                     reason=(
                         f"the same member of {entry['object']!r} is also "
                         f"requested as {owner_label}.{member}; stealth instruments "
@@ -1246,6 +1349,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             "entries) into an equivalent flat, non-recursive "
             "stealth_js_instrument_settings config."
         ),
+        epilog="Exits 1 if something the settings ask for by name is not translated.",
     )
     parser.add_argument(
         "config",
@@ -1286,6 +1390,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
             "untranslated regardless."
         ),
     )
+    parser.add_argument(
+        "--verbose",
+        "-v",
+        action="store_true",
+        help="List every untranslated member with its reason.",
+    )
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
@@ -1306,19 +1416,12 @@ def _main(argv: Optional[List[str]] = None) -> int:
     else:
         print(output)
 
-    if untranslated:
-        # Symmetric honesty: any legacy symbol path NOT representable in the swept
-        # config — untranslatable nodes, inherited-chain members, AND resolution
-        # failures — is reported, and the CLI exits non-zero so an automated
-        # pipeline cannot mistake an incomplete translation for a clean one.
-        logger.warning(
-            "%d legacy symbol path(s) are NOT representable in the generated "
-            "stealth config:\n%s",
-            len(untranslated),
-            "\n".join("  - " + str(r) for r in sorted(untranslated, key=str)),
+    if untranslated and args.verbose:
+        logger.info(
+            "every untranslated member:\n%s",
+            "\n".join(f"  - {u}" for u in sorted(untranslated, key=str)),
         )
-        return 1
-    return 0
+    return 1 if any(u.action_required for u in untranslated) else 0
 
 
 if __name__ == "__main__":
