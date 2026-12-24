@@ -256,56 +256,76 @@ function recordNode(object, instrumentedName, propertyNames, instanceObjectName)
   }
 }
 
-// Faithful replay of instrumentObject (lib/js-instruments.ts ~660-732), recording
-// instead of instrumenting.
-function walk(object, instrumentedName, logSettings, instanceObjectName) {
-  let propertiesToInstrument;
-  if (logSettings.propertiesToInstrument === null) {
-    propertiesToInstrument = [];
-  } else if (logSettings.propertiesToInstrument.length === 0) {
-    propertiesToInstrument = getPropertyNames(object);
-  } else {
-    propertiesToInstrument = logSettings.propertiesToInstrument;
-  }
+// Paths whose members are already requested under another path.
+const aliases = [];
 
-  const instrumentedHere = [];
-  for (const propertyName of propertiesToInstrument) {
-    if (logSettings.excludedProperties.indexOf(propertyName) !== -1) {
+// Replay of instrumentObject (lib/js-instruments.ts ~660-732), recording instead
+// of instrumenting. The object graph is cyclic, so legacy's path-wise descent is
+// exponential in depth. Stealth hooks interfaces, so a second path to an object,
+// or a second object of a fully requested interface, adds nothing: each is
+// visited once, breadth-first, which gives an object its shortest path and the
+// most remaining depth.
+function walk(root, rootName, logSettings, rootInstanceName) {
+  const seenObjects = new Map([[root, rootName]]);
+  const seenInterfaces = new Map();
+  const queue = [
+    {
+      object: root,
+      path: rootName,
+      depth: logSettings.recursive ? logSettings.depth : 0,
+      requested: logSettings.propertiesToInstrument,
+      instanceName: rootInstanceName,
+    },
+  ];
+  for (const { object, path, depth, requested, instanceName } of queue) {
+    const isFull = requested !== null && requested.length === 0;
+    const isIncluded = (name) =>
+      logSettings.excludedProperties.indexOf(name) === -1;
+    const names = (isFull ? getPropertyNames(object) : requested || []).filter(
+      isIncluded,
+    );
+    const ctor = constructorName(object);
+    // Plain containers are reported one by one, as none is translated.
+    const isInterface = ctor && ctor !== "Object" && ctor !== "Array";
+    if (isInterface && seenInterfaces.has(ctor)) {
+      aliases.push({ path: path, sameAs: seenInterfaces.get(ctor) });
+    } else {
+      recordNode(
+        object,
+        path,
+        names.concat(
+          logSettings.nonExistingPropertiesToInstrument.filter(isIncluded),
+        ),
+        instanceName,
+      );
+      if (isFull && isInterface) {
+        seenInterfaces.set(ctor, path);
+      }
+    }
+    if (depth <= 0) {
       continue;
     }
-    if (
-      logSettings.recursive &&
-      logSettings.depth > 0 &&
-      isObject(object, propertyName) &&
-      propertyName !== "__proto__"
-    ) {
-      const newInstrumentedName = instrumentedName + "." + propertyName;
-      const newLogSettings = Object.assign({}, logSettings);
-      newLogSettings.depth = logSettings.depth - 1;
-      newLogSettings.propertiesToInstrument = [];
-      let child;
-      try {
-        child = object[propertyName];
-      } catch (e) {
-        child = undefined;
+    for (const name of new Set(names)) {
+      if (name === "__proto__" || !isObject(object, name)) {
+        continue;
       }
-      if (child !== undefined && child !== null) {
-        // Recursively-reached children carry a dotted path (e.g.
-        // "window.navigator.permissions") that the stealth instrument cannot
-        // resolve as a bracket-indexed instance global, so they are never
-        // instance-resolvable — pass null.
-        walk(child, newInstrumentedName, newLogSettings, null);
+      const child = object[name];
+      const childPath = path + "." + name;
+      if (seenObjects.has(child)) {
+        aliases.push({ path: childPath, sameAs: seenObjects.get(child) });
+        continue;
       }
+      seenObjects.set(child, childPath);
+      queue.push({
+        object: child,
+        path: childPath,
+        depth: depth - 1,
+        requested: [],
+        // The one nested object with own members stealth can hook.
+        instanceName: child === window ? "window" : null,
+      });
     }
-    instrumentedHere.push(propertyName);
   }
-  for (const propertyName of logSettings.nonExistingPropertiesToInstrument) {
-    if (logSettings.excludedProperties.indexOf(propertyName) !== -1) {
-      continue;
-    }
-    instrumentedHere.push(propertyName);
-  }
-  recordNode(object, instrumentedName, instrumentedHere, instanceObjectName);
 }
 
 const errors = [];
@@ -343,4 +363,8 @@ for (const setting of settings) {
   walk(object, setting.instrumentedName, setting.logSettings, instanceObjectName);
 }
 
-return JSON.stringify({ reached: Object.values(reached), errors: errors });
+return JSON.stringify({
+  reached: Object.values(reached),
+  aliases: aliases,
+  errors: errors,
+});
