@@ -270,7 +270,9 @@ function recordNode(
   const key = settingsName ? settingsName + "()" : instrumentedName;
   if (!(key in reached)) {
     const ctor = constructorName(object);
-    const leafOwn = stealthOwnNames(ctor);
+    // Stealth never hooks Object.prototype for a plain object, so its members
+    // are inherited ones.
+    const leafOwn = ctor === "Object" ? null : stealthOwnNames(ctor);
     // The OWN property names of the reached INSTANCE object itself. For a WebIDL
     // [Global] object (window) the interface and included-mixin members (fetch,
     // atob, setTimeout, name, ...) are installed as OWN properties of the
@@ -468,9 +470,10 @@ for (const setting of settings) {
   // not the instance.
   let instanceObjectName = null;
   try {
-    const resolved = window[setting.object];
+    const name = setting.object.replace(/^window\./, "");
+    const resolved = window[name];
     if (resolved === object && !resolved.prototype) {
-      instanceObjectName = setting.object;
+      instanceObjectName = name;
     }
   } catch (e) {
     instanceObjectName = null;

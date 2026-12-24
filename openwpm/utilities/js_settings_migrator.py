@@ -27,7 +27,9 @@ classes:
 1. **Untranslatable node** — a node whose ``constructor.name`` is ``Object``/
    ``Array``/falsy has no global interface prototype to hook, so the whole node
    cannot be expressed as a stealth entry (e.g. ``navigator.languages``, a plain
-   ``Array``). Surfaced as an :class:`UntranslatedEntry`.
+   ``Array``). Surfaced as an :class:`UntranslatedEntry`. An entry naming a
+   namespace object of the window (``window.console``) is translated: stealth
+   hooks its own members on the object itself.
 
 2. **Universal-prototype inherited members** — legacy's
    ``Object.getPropertyNames(instance)`` instruments the instance's own names
@@ -645,7 +647,10 @@ def legacy_settings_to_stealth(
                 )
             )
             continue
-        if not ctor or ctor in UNTRANSLATABLE_CONSTRUCTORS:
+        if ctor == "Object" and node.get("instanceObjectName"):
+            # A namespace (``window.console``): its own members are hooked on it.
+            node = {**node, "stealthOwnNames": []}
+        elif not ctor or ctor in UNTRANSLATABLE_CONSTRUCTORS:
             # The whole node has no global interface prototype to hook.
             untranslated.append(
                 UntranslatedEntry(
@@ -689,6 +694,8 @@ def legacy_settings_to_stealth(
             root = _root_for(name, cleaned_by_name)
         log_settings = root["logSettings"] if root else {}
         leaf_entry = _stealth_entry_from_node(node, log_settings)
+        if ctor == "Object":
+            leaf_entry["object"] = node["instanceObjectName"]
         untranslated.extend(_drop_unwrapped_members(leaf_entry, ctor, name))
         # May be left with no own member (a narrow request naming only inherited
         # or absent members); _drop_duplicate_members keeps it from widening.
