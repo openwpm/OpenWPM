@@ -3112,11 +3112,12 @@ class TestStealthNarrowSweepCapture:
         )
 
         everything_props = _nav_props(everything_settings)
-        # sendBeacon is left unwrapped, and reported instead.
-        assert "window.navigator.sendBeacon" in {
-            u.path for u in everything_untranslated
-        }
-        expected_own.discard("sendBeacon")
+        # sendBeacon and constructor are left unwrapped, and reported instead.
+        for unwrapped in ("sendBeacon", "constructor"):
+            assert f"window.navigator.{unwrapped}" in {
+                u.path for u in everything_untranslated
+            }
+            expected_own.discard(unwrapped)
         # FULL own-set equality: the everything-case leaf must instrument EXACTLY
         # the complete Navigator.prototype own set — no member dropped, none added.
         assert set(everything_props) == expected_own, (
@@ -4751,6 +4752,75 @@ def test_migration_reports_aliases_and_nested_builtins(
     assert [u.path for u in untranslated] == [
         "window.navigator.ready",
         "window.navigator.self",
+    ]
+
+
+def test_migration_emits_only_hookable_window_members() -> None:
+    """Constructors, constants, non-configurable members and the walked page's
+    own globals are not emitted: the instrument cannot hook them."""
+    settings, untranslated = legacy_settings_to_stealth(["window"])
+    members = {
+        member
+        for e in settings
+        if e["object"] == "window"
+        for member in e["logSettings"]["propertiesToInstrument"]
+    }
+    assert {"fetch", "localStorage", "setTimeout"} <= members
+    driver = _launch_browser(get_firefox_binary_path())
+    try:
+        driver.get(js_settings_migrator._WALK_URL)
+        kinds = driver.execute_script(
+            """
+            const kinds = {};
+            for (const name of arguments[0]) {
+              const d = Object.getOwnPropertyDescriptor(window, name);
+              kinds[name] =
+                d.configurable &&
+                (!!d.get || (typeof d.value === "function" && !d.value.prototype));
+            }
+            return kinds;
+            """,
+            sorted(members),
+        )
+    finally:
+        driver.quit()
+    assert [name for name, hookable in kinds.items() if not hookable] == []
+    reasons = {u.path: u.reason for u in untranslated}
+    assert "constructor" in reasons["window.AudioContext"]
+    assert "plain value" in reasons["window.Math"]
+    assert "non-configurable" in reasons["window.document"]
+
+
+@pytest.mark.pyonly
+def test_migration_reports_unhookable_members(monkeypatch: pytest.MonkeyPatch) -> None:
+    walk = {
+        "errors": [],
+        "reached": [
+            {
+                "instrumentedName": "Screen",
+                "constructorName": "Screen",
+                "stealthOwnNames": ["constructor", "width", "MAX"],
+                "propertyNames": ["constructor", "width", "MAX"],
+                "unhookable": {"constructor": "constructor", "MAX": "data"},
+                "inheritedOwners": [],
+            },
+            {
+                "instrumentedName": "window.hidden",
+                "constructorName": "Hidden",
+                "stealthOwnNames": None,
+                "propertyNames": ["x"],
+                "inheritedOwners": [],
+            },
+        ],
+    }
+    settings, untranslated = _run_sweep_with_walk(
+        monkeypatch, walk, ["Screen", "window.hidden"]
+    )
+    assert [e["logSettings"]["propertiesToInstrument"] for e in settings] == [["width"]]
+    assert [u.path for u in untranslated] == [
+        "Screen.constructor",
+        "Screen.MAX",
+        "window.hidden",
     ]
 
 

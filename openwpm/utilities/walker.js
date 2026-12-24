@@ -1,9 +1,23 @@
 const settings = arguments[0];
 
+// Globals the walked page defines itself, which other pages do not have.
+const pageGlobals = (function () {
+  const frame = document.createElement("iframe");
+  document.documentElement.appendChild(frame);
+  const native = new Set(Object.getOwnPropertyNames(frame.contentWindow));
+  frame.remove();
+  return new Set(
+    Object.getOwnPropertyNames(window).filter((name) => !native.has(name)),
+  );
+})();
+
 function getPropertyNames(subject) {
   // Mirror Object.getPropertyNames in lib/js-instruments.ts (~74-86):
   // own property names plus every prototype's own names up the chain.
   let props = Object.getOwnPropertyNames(subject);
+  if (subject === window) {
+    props = props.filter((name) => !pageGlobals.has(name));
+  }
   let proto = Object.getPrototypeOf(subject);
   while (proto !== null) {
     props = props.concat(Object.getOwnPropertyNames(proto));
@@ -205,6 +219,42 @@ function inheritedOwners(object, leafOwnSet) {
   return out;
 }
 
+// Why the stealth instrument cannot hook ``holder``'s own ``name``, or null.
+// ``target`` is the object legacy redefines the member on.
+function unhookableKind(holder, name, target) {
+  const d = Object.getOwnPropertyDescriptor(holder, name);
+  if (!d) {
+    return null;
+  }
+  if (name === "constructor") {
+    return "constructor";
+  }
+  if (holder === target && !d.configurable) {
+    return "unforgeable";
+  }
+  if (typeof d.value === "function") {
+    return isConstructor(d.value) ? "constructor" : null;
+  }
+  return "value" in d ? "data" : null;
+}
+
+function unhookableMembers(object, ctor, leafOwn, instanceOwn) {
+  const out = {};
+  const note = (holder, names) => {
+    for (const name of names) {
+      const kind = unhookableKind(holder, name, object);
+      if (kind) {
+        out[name] = kind;
+      }
+    }
+  };
+  if (leafOwn) {
+    note(window[ctor].prototype || window[ctor], leafOwn);
+  }
+  note(object, instanceOwn);
+  return out;
+}
+
 // One record per REACHED node, keyed by instrumentedName so a node is reported
 // once even if several properties point at it.
 const reached = {};
@@ -249,6 +299,8 @@ function recordNode(
       stealthOwnNames: leafOwn,
       // The OWN names of the instance object (see above).
       instanceOwnNames: instanceOwn,
+      // Own members of the prototype or the instance that stealth cannot hook.
+      unhookable: unhookableMembers(object, ctor, leafOwn, instanceOwn),
       // A name by which the stealth instrument can resolve this node directly as
       // an INSTANCE (context.wrappedJSObject[name], with NO constructor .prototype
       // redirection), or null. Only set for a top-level node whose legacy object
