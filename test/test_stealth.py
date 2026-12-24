@@ -3723,16 +3723,11 @@ class TestStealthSweepSharedPrototype:
             "interface-attributed shared-prototype entry (double-counted)"
         )
 
-    def test_sweep_leaves_inherited_universal_and_accessor_members_untranslated(
+    def test_sweep_translates_only_inherited_members_that_are_not_page_wide(
         self, tmp_path_factory: pytest.TempPathFactory
     ) -> None:
-        """Universal-prototype members and inherited accessors stay untranslated.
-
-        ``toString`` (Object.prototype, universal) and an inherited ACCESSOR like
-        ``URL`` (Document.prototype, real interface but not a method) must NOT be
-        instrumented — only methods are interface-attributable. Both stay
-        untranslated with reasons that explain why.
-        """
+        """Accessors of ``Document.prototype`` are hooked there; those every node
+        inherits, constants and universal-prototype members are reported."""
         legacy = [
             {
                 "window.document": {
@@ -3742,7 +3737,7 @@ class TestStealthSweepSharedPrototype:
                 }
             }
         ]
-        _, untranslated = legacy_settings_to_stealth(legacy)
+        settings, untranslated = legacy_settings_to_stealth(legacy)
         untranslated_by_path = {r.path: r.reason for r in untranslated}
 
         assert "window.document.toString" in untranslated_by_path, (
@@ -3753,13 +3748,37 @@ class TestStealthSweepSharedPrototype:
             "universal" in untranslated_by_path["window.document.toString"].lower()
         ), untranslated_by_path["window.document.toString"]
 
-        assert "window.document.URL" in untranslated_by_path, (
-            "the inherited accessor URL must be untranslated (only methods are "
-            f"interface-attributable); untranslated: {sorted(untranslated_by_path)}"
+        document = [
+            e
+            for e in settings
+            if e["object"] == "Document" and e["instrumentedName"] == "window.document"
+        ]
+        assert len(document) == 1
+        members = set(document[0]["logSettings"]["propertiesToInstrument"])
+        assert {"URL", "cookie", "referrer"} <= members
+        assert not members & {"textContent", "ELEMENT_NODE", "toString"}
+
+        assert "non-method" in untranslated_by_path["window.document.textContent"]
+        assert "'Node'" in untranslated_by_path["window.document.textContent"]
+        assert "constant" in untranslated_by_path["window.document.ELEMENT_NODE"]
+
+    @pytest.mark.usefixtures("xpi")
+    def test_migrated_collection_records_document_cookie(
+        self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls
+    ) -> None:
+        settings, _ = legacy_settings_to_stealth(["collection_fingerprinting"])
+        db_path = _run_page(
+            _params_with(tmp_path_factory.mktemp("migrated_cookie"), settings),
+            _page_url(server, COOKIE_PAGE),
         )
-        assert (
-            "non-method" in untranslated_by_path["window.document.URL"].lower()
-        ), untranslated_by_path["window.document.URL"]
+        rows = db_utils.query_db(
+            db_path,
+            "SELECT operation, call_stack FROM javascript WHERE symbol = ?",
+            ("window.document.cookie",),
+            as_tuple=True,
+        )
+        assert {operation for operation, _ in rows} == {"get", "set"}
+        assert all(call_stack for _, call_stack in rows), rows
 
 
 # A recursive navigator surface that reaches several interfaces (Navigator,
@@ -4762,6 +4781,79 @@ def test_migration_golden_table(
     assert settings == expected_settings
     assert untranslated == expected_untranslated
     assert clean_stealth_js_instrumentation_settings(settings) == settings
+
+
+def _inheriting_node(path: str, ctor: str, *accessors: Tuple[str, str]) -> Dict:
+    return {
+        "instrumentedName": path,
+        "constructorName": ctor,
+        "stealthOwnNames": [],
+        "propertyNames": [member for _, member in accessors],
+        "inheritedOwners": [
+            {
+                "member": member,
+                "owner": owner,
+                "realInterface": True,
+                "isFunction": False,
+                "isAccessor": True,
+            }
+            for owner, member in accessors
+        ],
+    }
+
+
+@pytest.mark.pyonly
+def test_migration_of_inherited_accessors(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An accessor keeps the only instance path reaching it as its label, and
+    otherwise takes its owner's name; page-wide ones are reported."""
+    walk = {
+        "errors": [],
+        "reached": [
+            _inheriting_node(
+                "AudioContext", "AudioContext", ("BaseAudioContext", "sampleRate")
+            ),
+            _inheriting_node(
+                "OfflineAudioContext",
+                "OfflineAudioContext",
+                ("BaseAudioContext", "sampleRate"),
+            ),
+            _inheriting_node(
+                "window.document",
+                "HTMLDocument",
+                ("Document", "cookie"),
+                ("Node", "textContent"),
+            ),
+        ],
+    }
+    settings, untranslated = _run_sweep_with_walk(
+        monkeypatch,
+        walk,
+        [
+            "AudioContext",
+            "OfflineAudioContext",
+            {
+                "window.document": {
+                    "propertiesToInstrument": ["cookie", "textContent"],
+                    "logCallStack": True,
+                }
+            },
+        ],
+    )
+    assert clean_stealth_js_instrumentation_settings(settings) == settings
+    assert [
+        (
+            e["object"],
+            e["instrumentedName"],
+            e["logSettings"]["propertiesToInstrument"],
+            e["logSettings"]["logCallStack"],
+        )
+        for e in settings
+    ] == [
+        ("BaseAudioContext", "BaseAudioContext", ["sampleRate"], False),
+        ("Document", "window.document", ["cookie"], True),
+    ]
+    assert [u.path for u in untranslated] == ["window.document.textContent"]
+    assert "object 'Node'" in untranslated[0].reason
 
 
 def test_recursion_over_document_terminates() -> None:

@@ -177,12 +177,14 @@ function inheritedOwners(object, leafOwnSet) {
       // the receiver-interface filter is applied at CALL time (logCall in
       // instrument.ts). Record whether the member is a plain function (data
       // property whose value is a function) so the sweep only attributes methods
-      // to a shared-prototype entry; inherited accessors/data members take the
-      // untranslated path (their call-time receiver cannot be filtered this way).
+      // to a filtered entry; accessors (as opposed to constants) can still be
+      // hooked for every receiver.
       let isFunction = false;
+      let isAccessor = false;
       try {
         const d = Object.getOwnPropertyDescriptor(proto, name);
         isFunction = !!(d && typeof d.value === "function");
+        isAccessor = !!(d && (d.get || d.set));
       } catch (e) {
         isFunction = false;
       }
@@ -191,6 +193,7 @@ function inheritedOwners(object, leafOwnSet) {
         owner: ownerName,
         realInterface: realInterface,
         isFunction: isFunction,
+        isAccessor: isAccessor,
       });
     }
     try {

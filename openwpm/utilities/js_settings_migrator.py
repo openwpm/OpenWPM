@@ -43,7 +43,10 @@ classes:
 
    Inherited members owned by a REAL global interface prototype (e.g.
    ``EventTarget.prototype.addEventListener``) ARE representable — see
-   "interface-attributed shared-prototype capture" below.
+   "interface-attributed shared-prototype capture" below. That filter covers
+   methods only: accessors (``document.cookie``, ``AudioContext.sampleRate``) are
+   hooked on their owner for every receiver, and those every element inherits
+   (``PAGE_WIDE_ACCESSOR_OWNERS``) are surfaced as :class:`UntranslatedEntry`.
 
 3. **Resolution failures** — a legacy ``object`` string that does not ``eval``
    to a live node (``undefined``/``null``/throws) is surfaced as an
@@ -190,6 +193,11 @@ JS_BUILTIN_CONSTRUCTORS = {
 # ``Function`` is listed: every function inherits call/apply/bind
 # (``test_function_prototype_members_untranslated_by_default``).
 UNIVERSAL_PROTOTYPE_CONSTRUCTORS = {"Object", "Function", "Array"}
+
+# Owners whose accessors every DOM node or element inherits. Stealth cannot
+# filter an accessor by receiver, so hooking ``Element.id`` for one interface
+# would record it for every element of the page.
+PAGE_WIDE_ACCESSOR_OWNERS = {"EventTarget", "Node", "Element", "HTMLElement"}
 
 
 @dataclass(frozen=True)
@@ -567,6 +575,9 @@ def legacy_settings_to_stealth(
     # Preserve a stable order of (owner, member) first-seen for deterministic
     # output independent of dict iteration.
     shared_order: List[Tuple[str, str]] = []
+    # (owner, member) -> (legacy path, legacy logSettings) of each node
+    # inheriting the accessor.
+    accessors: Dict[Tuple[str, str], List[Tuple[str, Dict[str, Any]]]] = {}
 
     for node in result["reached"]:
         name = node["instrumentedName"]
@@ -623,10 +634,10 @@ def legacy_settings_to_stealth(
         #     members window.fetch/atob/setTimeout) → captured via a dedicated
         #     instance-resolved entry (object=instance_object_name, depth 0), the
         #     same way the bundled default hooks window.name/localStorage.
-        #   * everything else (members owned by a UNIVERSAL prototype, members
-        #     genuinely absent from the object, OR non-method members — inherited
-        #     accessors/data properties, whose call-time receiver cannot be
-        #     filtered) → surfaced as untranslated.
+        #   * an ACCESSOR owned by a real interface prototype → hooked on its owner
+        #     for every receiver, except on PAGE_WIDE_ACCESSOR_OWNERS.
+        #   * everything else (members owned by a UNIVERSAL prototype, constants,
+        #     members genuinely absent from the object) → surfaced as untranslated.
         #
         # Non-existing properties (nonExistingPropertiesToInstrument) are absent
         # from the live prototype chain BY DESIGN, so the walk reports owner=None
@@ -657,9 +668,13 @@ def legacy_settings_to_stealth(
         instance_own_names = set(node.get("instanceOwnNames") or [])
         instance_object_name = node.get("instanceObjectName")
         instance_captured: List[str] = []
-        for member, owner, real_interface, is_function in _inherited_members_of_node(
-            node
-        ):
+        for (
+            member,
+            owner,
+            real_interface,
+            is_function,
+            is_accessor,
+        ) in _inherited_members_of_node(node):
             is_universal = owner in UNIVERSAL_PROTOTYPE_CONSTRUCTORS
             if owner is None and member in non_existing_props:
                 # Intentionally instrumented as a non-existing property despite
@@ -713,20 +728,28 @@ def legacy_settings_to_stealth(
                     shared_order.append(key)
                 shared[key].add(ctor)
             elif real_interface and owner and not is_universal:
-                # Inherited accessor/data member on a real interface prototype.
-                # The receiver-interface filter only applies to methods (call
-                # time), so we cannot attribute this without instrumenting the
-                # shared accessor for every receiver — surface it as untranslated.
-                untranslated.append(
-                    UntranslatedEntry(
-                        path=f"{name}.{member}",
-                        reason=(
-                            f"inherited (non-method) member of {owner!r}.prototype; "
-                            "not instrumented (interface-attributed shared-prototype "
-                            "capture filters by receiver at CALL time and so applies "
-                            "to methods only, not accessor/data members)"
-                        ),
+                if not is_accessor:
+                    reason = (
+                        f"constant of {owner!r}.prototype; there is no method or "
+                        "accessor for stealth to hook, and its value never changes"
                     )
+                elif owner in PAGE_WIDE_ACCESSOR_OWNERS:
+                    reason = (
+                        f"inherited (non-method) member of {owner!r}.prototype, "
+                        "shared by every element or node; stealth filters by "
+                        "receiver at call time, so methods only, and would record "
+                        f"{member!r} for all of them. To accept that, add an entry "
+                        f"with object {owner!r} and propertiesToInstrument "
+                        f"[{member!r}] to the stealth settings and filter the "
+                        f"receiver column by {ctor!r}"
+                    )
+                else:
+                    accessors.setdefault((owner, member), []).append(
+                        (name, log_settings)
+                    )
+                    continue
+                untranslated.append(
+                    UntranslatedEntry(path=f"{name}.{member}", reason=reason)
                 )
             elif (
                 owner is None and instance_object_name and member in instance_own_names
@@ -800,6 +823,7 @@ def legacy_settings_to_stealth(
             shared, shared_order, cleaned_by_name, result, untranslated
         )
     )
+    stealth_settings.extend(_inherited_accessor_entries(accessors))
     stealth_settings = _drop_duplicate_members(stealth_settings, untranslated)
     for alias in result.get("aliases", []):
         untranslated.append(
@@ -860,7 +884,7 @@ def _untranslated_function(function: Dict[str, Any]) -> List[UntranslatedEntry]:
 
 def _inherited_members_of_node(
     node: Dict[str, Any],
-) -> List[Tuple[str, Optional[str], bool, bool]]:
+) -> List[Tuple[str, Optional[str], bool, bool, bool]]:
     """The inherited-chain members legacy instruments at a translatable node.
 
     Legacy covers ``node["propertyNames"]`` (own + entire prototype chain, via
@@ -869,15 +893,15 @@ def _inherited_members_of_node(
     interface's ``.prototype``). Every legacy-covered name NOT in that own set is
     an inherited member the leaf entry misses.
 
-    For each such member, return ``(member, owner, real_interface, is_function)``
-    where ``owner`` is the ``constructor.name`` of the prototype that owns it
+    For each such member, return ``(member, owner, real_interface, is_function,
+    is_accessor)`` where ``owner`` is the ``constructor.name`` of the prototype that owns it
     (from the walker's live ``inheritedOwners`` map), ``real_interface`` is
     ``True`` iff that prototype is a hookable global interface prototype
     (``EventTarget`` etc., resolved via ``window[owner].prototype``), and
     ``is_function`` is ``True`` iff the member is a plain method (data property
     holding a function) — only methods are interface-attributable, since the
     receiver filter runs at call time. Members whose owner could not be located on
-    the live chain are returned with ``(member, None, False, False)`` so the
+    the live chain are returned with ``(member, None, False, False, False)`` so the
     caller surfaces them as untranslated.
 
     Whether an owner is a UNIVERSAL prototype (``Object``/``Function``/``Array``
@@ -898,23 +922,56 @@ def _inherited_members_of_node(
         return []
     own_set = set(own)
     # owner/real_interface/is_function per inherited member, from the live walk.
-    owners_by_member: Dict[str, Tuple[Optional[str], bool, bool]] = {
+    owners_by_member: Dict[str, Tuple[Optional[str], bool, bool, bool]] = {
         o["member"]: (
             o.get("owner"),
             bool(o.get("realInterface")),
             bool(o.get("isFunction")),
+            bool(o.get("isAccessor")),
         )
         for o in node.get("inheritedOwners", [])
     }
-    out: List[Tuple[str, Optional[str], bool, bool]] = []
+    out: List[Tuple[str, Optional[str], bool, bool, bool]] = []
     for prop in node["propertyNames"]:
         if prop in own_set:
             continue
-        owner, real_interface, is_function = owners_by_member.get(
-            prop, (None, False, False)
-        )
-        out.append((prop, owner, real_interface, is_function))
+        owned_by = owners_by_member.get(prop, (None, False, False, False))
+        out.append((prop, *owned_by))
     return out
+
+
+def _inherited_accessor_entries(
+    accessors: Dict[Tuple[str, str], List[Tuple[str, Dict[str, Any]]]],
+) -> List[Dict[str, Any]]:
+    """Hook each inherited accessor on its owner, for every receiver.
+
+    One that a single instance path reaches keeps that path as its symbol
+    (``window.document.cookie``, as in the bundled default); any other is named
+    after its owner, for ``db_utils.legacy_symbol`` to map by receiver.
+    """
+    flag_names = ("logCallStack", "logFunctionsAsStrings", "logFunctionGets")
+    groups: Dict[Tuple[str, str, Tuple[bool, ...]], List[str]] = {}
+    for (owner, member), uses in accessors.items():
+        paths = {path for path, _ in uses}
+        is_instance_path = len(paths) == 1 and uses[0][0].startswith("window")
+        label = uses[0][0] if is_instance_path else owner
+        flags = tuple(any(ls.get(f) for _, ls in uses) for f in flag_names)
+        groups.setdefault((owner, label, flags), []).append(member)
+    return [
+        {
+            "object": owner,
+            "instrumentedName": label,
+            "depth": 0,
+            "logSettings": {
+                "propertiesToInstrument": sorted(members),
+                "nonExistingPropertiesToInstrument": [],
+                "excludedProperties": [],
+                "overwrittenProperties": [],
+                **dict(zip(flag_names, flags)),
+            },
+        }
+        for (owner, label, flags), members in groups.items()
+    ]
 
 
 def _shared_prototype_entries(
