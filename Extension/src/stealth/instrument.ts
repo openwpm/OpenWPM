@@ -493,23 +493,30 @@ function getReceiverInterfaceName(receiver: any): string | null {
   return null;
 }
 
+/**
+ * Whether an entry's ``receiverInterfaces`` lets ``receiver`` be recorded.
+ * Checked before the stack is captured, the costly part of a record.
+ */
+function selectsReceiver(
+  receiverInterfaces: string[] | undefined,
+  receiver: any,
+): boolean {
+  if (receiverInterfaces === undefined) {
+    return true;
+  }
+  const name = getReceiverInterfaceName(receiver);
+  return name !== null && receiverInterfaces.includes(name);
+}
+
 // For functions
 function logCall(
   instrumentedFunctionName: any,
   args: any,
   callContext: any,
   logFunctionsAsStrings = false,
-  receiverInterfaces: string[] | undefined = undefined,
   receiver: any = undefined,
 ) {
   const receiverInterface = getReceiverInterfaceName(receiver);
-  if (
-    receiverInterfaces !== undefined &&
-    (receiverInterface === null ||
-      !receiverInterfaces.includes(receiverInterface))
-  ) {
-    return;
-  }
   deliver("logCall", callContext.scriptUrl, instrumentedFunctionName, () => {
     // One budget for all arguments, however many the page passes.
     const state = newSerializationState();
@@ -740,7 +747,9 @@ function instrumentGetObjectProperty(
   const originalValue = original(object, []);
   const returnValue = newValue !== undefined ? newValue : originalValue;
   try {
-    logGet(identifier, returnValue, logSettings, object);
+    if (selectsReceiver(logSettings.receiverInterfaces, object)) {
+      logGet(identifier, returnValue, logSettings, object);
+    }
   } catch {
     // never surface instrumentation failures
   }
@@ -797,14 +806,16 @@ function instrumentSetObjectProperty(
   logSettings: LogSettings,
 ) {
   try {
-    logValue(
-      identifier,
-      newValue,
-      JSOperation.set,
-      getOriginatingScriptContext(Boolean(logSettings.logCallStack)),
-      logSettings,
-      object,
-    );
+    if (selectsReceiver(logSettings.receiverInterfaces, object)) {
+      logValue(
+        identifier,
+        newValue,
+        JSOperation.set,
+        getOriginatingScriptContext(Boolean(logSettings.logCallStack)),
+        logSettings,
+        object,
+      );
+    }
   } catch {
     // never surface instrumentation failures
   }
@@ -962,14 +973,15 @@ function functionGenerator(
   /* eslint-disable prefer-rest-params -- the page-visible arity comes from makeArityForwarder; `arguments` forwards the variadic call. */
   function temp(this: any) {
     try {
-      logCall(
-        identifier,
-        arguments,
-        getOriginatingScriptContext(logCallStack),
-        logFunctionsAsStrings,
-        receiverInterfaces,
-        this,
-      );
+      if (selectsReceiver(receiverInterfaces, this)) {
+        logCall(
+          identifier,
+          arguments,
+          getOriginatingScriptContext(logCallStack),
+          logFunctionsAsStrings,
+          this,
+        );
+      }
     } catch {
       // never surface instrumentation failures
     }

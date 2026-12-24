@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>OpenWPM Stealth — receiver-filtered accessor probe</title>
+</head>
+<body>
+<div id="results"></div>
+<script>
+/*
+ * Gets and sets Element.prototype accessors on a canvas and on other elements.
+ * Everything reported must be identical to an uninstrumented Firefox.
+ */
+const R = {};
+function rec(key, fn) {
+    try { R[key] = fn(); } catch (e) {
+        R[key] = "THREW:" + JSON.stringify([
+            Object.prototype.toString.call(e), e instanceof TypeError, e.name,
+            e.message, e.fileName, e.lineNumber, e.columnNumber, String(e.stack),
+        ]);
+    }
+}
+
+const div = document.createElement("div");
+const canvas = document.createElement("canvas");
+// A page cannot pass a div off as a canvas.
+div.constructor = HTMLCanvasElement;
+HTMLDivElement.prototype.constructor = HTMLCanvasElement;
+
+// More than the per-symbol record cap, ahead of the accesses that are recorded.
+rec("div", () => {
+    let last;
+    for (let i = 0; i < 600; i++) {
+        div.id = "div" + i;
+        last = div.id;
+    }
+    return last;
+});
+rec("canvas", () => { canvas.id = "canvas"; return canvas.id; });
+rec("div_unfiltered", () => { div.slot = "div"; return div.slot; });
+rec("canvas_unfiltered", () => { canvas.slot = "canvas"; return canvas.slot; });
+
+const desc = Object.getOwnPropertyDescriptor(Element.prototype, "id");
+R["proto.names"] = Object.getOwnPropertyNames(Element.prototype).join();
+R["proto.own"] = [div, canvas].map((e) => Object.getOwnPropertyNames(e).join()).join(";");
+R["desc"] = [Object.keys(desc), desc.enumerable, desc.configurable].join();
+for (const kind of ["get", "set"]) {
+    const f = desc[kind];
+    R[kind + ".shape"] = [
+        f.name, f.length, Reflect.ownKeys(f).join(), Function.prototype.toString.call(f),
+        Object.getPrototypeOf(f) === Function.prototype,
+    ].join("|");
+    rec(kind + ".new", () => { new f(); return "nothrow"; });
+    rec(kind + ".on_undefined", () => f.call(undefined, "x"));
+    rec(kind + ".on_object", () => f.call({}, "x"));
+    rec(kind + ".on_prototype", () => f.call(Element.prototype, "x"));
+    let traps = 0;
+    const proxy = new Proxy(div, new Proxy({}, { get() { traps++; } }));
+    rec(kind + ".on_proxy", () => f.call(proxy, "x"));
+    R[kind + ".proxy_traps"] = traps;
+}
+
+// Converting the value runs page code exactly once, and its errors come back.
+let conversions = 0;
+rec("set.conversion", () => {
+    div.id = { toString() { conversions++; return "converted"; } };
+    return div.id + conversions;
+});
+const thrown = {};
+rec("set.conversion_throws", () => {
+    try { div.id = { toString() { throw thrown; } }; } catch (e) { return e === thrown; }
+    return "nothrow";
+});
+
+document.getElementById("results").setAttribute("data-results", JSON.stringify(R));
+</script>
+</body>
+</html>

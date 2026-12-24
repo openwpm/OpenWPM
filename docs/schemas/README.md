@@ -36,7 +36,7 @@
 
 * [Properties to instrument](./stealth_js_instrument_settings-settings-objects-properties-log-settings-properties-properties-to-instrument.md "Members to instrument") – `http://example.com/stealth-js-instrument-settings.schema#/items/properties/logSettings/properties/propertiesToInstrument`
 
-* [Receiver interfaces of interest](./stealth_js_instrument_settings-settings-objects-properties-log-settings-properties-receiver-interfaces-of-interest.md "For a method hooked once on a shared prototype (e") – `http://example.com/stealth-js-instrument-settings.schema#/items/properties/logSettings/properties/receiverInterfaces`
+* [Receiver interfaces of interest](./stealth_js_instrument_settings-settings-objects-properties-log-settings-properties-receiver-interfaces-of-interest.md "For members hooked once on a shared prototype (e") – `http://example.com/stealth-js-instrument-settings.schema#/items/properties/logSettings/properties/receiverInterfaces`
 
 * [Untitled array in Stealth JS Instrument Settings](./stealth_js_instrument_settings-settings-objects-properties-log-settings-properties-properties-to-instrument-items-anyof-0-properties-propertynames.md) – `http://example.com/stealth-js-instrument-settings.schema#/items/properties/logSettings/properties/propertiesToInstrument/items/anyOf/0/properties/propertyNames`
 
