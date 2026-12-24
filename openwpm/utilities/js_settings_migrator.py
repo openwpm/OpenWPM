@@ -65,7 +65,8 @@ dedicated entry that resolves the INSTANCE directly (``object`` = the instance
 global name, e.g. ``window``, which the stealth instrument resolves via
 ``context.wrappedJSObject[object]`` with no ``.prototype`` redirection) and hooks
 the members at depth 0 — the same convention the bundled ``settings.ts`` default
-uses for ``window.name``/``localStorage``. Both methods and accessors are captured
+uses for ``window.name``/``localStorage``. An entry naming a function
+(``"window.fetch"``) is translated as a request for that member. Both methods and accessors are captured
 this way, since a ``[Global]`` object is a singleton (no receiver ambiguity).
 
 Interface-attributed shared-prototype capture
@@ -139,8 +140,8 @@ logger = logging.getLogger("openwpm")
 # because it walks the live instance in the page compartment; stealth cannot,
 # which is exactly the documented recursive ceiling.)
 #
-# ``Function`` is not listed: a function node has its own ``Function.prototype``
-# to hook (unlike in ``UNIVERSAL_PROTOTYPE_CONSTRUCTORS``).
+# ``Function`` is not listed: the walk never reaches a function as a node
+# (``recordFunction`` in ``walker.js``).
 UNTRANSLATABLE_CONSTRUCTORS = {"Object", "Array"}
 
 # Builtins are just as page-wide when legacy recurses into an instance
@@ -550,6 +551,9 @@ def legacy_settings_to_stealth(
             )
         )
 
+    for function in result.get("functions", []):
+        untranslated.extend(_untranslated_function(function))
+
     # Interface-attributed shared-prototype capture (B′). An inherited member
     # reached from a REAL-interface shared prototype (e.g.
     # ``EventTarget.prototype.addEventListener``) is instrumented ONCE on that
@@ -595,7 +599,7 @@ def legacy_settings_to_stealth(
         # Inherit the logSettings of the root entry whose path is the prefix of
         # this node's path (the longest matching root). The walker prefixes child
         # paths with the root's instrumentedName.
-        root = cleaned_by_name.get(name)
+        root = cleaned_by_name.get(node.get("settingsName", name))
         if root is None:
             root = _root_for(name, cleaned_by_name)
         log_settings = root["logSettings"] if root else {}
@@ -823,6 +827,37 @@ def legacy_settings_to_stealth(
     return stealth_settings, untranslated
 
 
+def _untranslated_function(function: Dict[str, Any]) -> List[UntranslatedEntry]:
+    """What a legacy entry naming a function loses.
+
+    Legacy instruments the members of the function object (``call``, ``name``,
+    statics); stealth resolves only a constructor's prototype, never a function.
+    """
+    path = function["path"]
+    if function["requested"]:
+        return [
+            UntranslatedEntry(
+                path=f"{path}.{member}",
+                reason=(
+                    f"{path} is a function, and stealth cannot hook the members of "
+                    "a function object; to record calls of the function itself, "
+                    "request it without members"
+                ),
+            )
+            for member in function["requested"]
+        ]
+    if function["isRequested"]:
+        return []
+    if function["isConstructor"]:
+        reason = (
+            "is a constructor, which stealth cannot wrap; to record what its "
+            f"objects do, request the interface: {function['name']!r}"
+        )
+    else:
+        reason = "is a function that stealth cannot address as a member of an object"
+    return [UntranslatedEntry(path=path, reason=reason)]
+
+
 def _inherited_members_of_node(
     node: Dict[str, Any],
 ) -> List[Tuple[str, Optional[str], bool, bool]]:
@@ -950,7 +985,9 @@ def _shared_prototype_entries(
         if not ctor:
             continue
         name = node["instrumentedName"]
-        root = cleaned_by_name.get(name) or _root_for(name, cleaned_by_name)
+        root = cleaned_by_name.get(node.get("settingsName", name)) or _root_for(
+            name, cleaned_by_name
+        )
         if root is None:
             continue
         leaf_to_roots.setdefault(ctor, []).append(root)
@@ -1071,9 +1108,12 @@ def _drop_duplicate_members(
         members = []
         for member in log_settings.get("propertiesToInstrument", []):
             key = (entry["object"], entry.get("depth", 0), member)
-            owner_label = claimed.setdefault(key, label)
-            if owner_label == label:
+            if key not in claimed:
+                claimed[key] = label
                 members.append(member)
+                continue
+            owner_label = claimed[key]
+            if owner_label == label:
                 continue
             untranslated.append(
                 UntranslatedEntry(

@@ -20,6 +20,7 @@ These tests:
 """
 
 import base64
+import copy
 import json
 import logging
 import sqlite3
@@ -2211,10 +2212,22 @@ class TestStealthMigratedFetchCapture:
     module docstring (``openwpm/utilities/js_settings_migrator.py``).
     """
 
+    @pytest.mark.parametrize(
+        "legacy",
+        [
+            [{"window": ["fetch"]}],
+            ["window.fetch"],
+            [{"window.fetch": {"logCallStack": True}}],
+        ],
+        ids=["member", "function", "function-settings"],
+    )
     def test_migrated_window_fetch_is_captured(
-        self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls
+        self,
+        legacy: List,
+        tmp_path_factory: pytest.TempPathFactory,
+        server: ServerUrls,
     ) -> None:
-        """Migrate ``{"window": ["fetch"]}`` and confirm the call is recorded.
+        """Migrate a request for ``window.fetch`` and confirm the call is recorded.
 
         Runs the real sweep (headless Firefox) on the legacy config, applies the
         generated stealth config, visits a page that calls ``window.fetch``, and
@@ -2224,8 +2237,9 @@ class TestStealthMigratedFetchCapture:
         """
         data_dir = tmp_path_factory.mktemp("migrated_fetch")
         stealth_settings, untranslated = legacy_settings_to_stealth(
-            [{"window": ["fetch"]}], get_firefox_binary_path()
+            legacy, get_firefox_binary_path()
         )
+        assert [e["object"] for e in stealth_settings] == ["window"]
         assert any(
             e["object"] == "window"
             and "fetch" in e["logSettings"]["propertiesToInstrument"]
@@ -4646,6 +4660,51 @@ def test_migration_reports_aliases_and_nested_builtins(
         "window.navigator.ready",
         "window.navigator.self",
     ]
+
+
+def test_migration_of_function_entries() -> None:
+    """A function is requested as a member of its parent, never as the page's
+    Function.prototype; a constructor and a function's members are reported."""
+    settings, untranslated = legacy_settings_to_stealth(
+        [
+            {"window": ["fetch"]},
+            {"window.fetch": {"logCallStack": True}},
+            "window.navigator.geolocation.getCurrentPosition",
+            "window.document.createElement",
+            "window.XMLHttpRequest",
+            {"window.URL": ["createObjectURL"]},
+            "window.navigator.userAgent",
+        ]
+    )
+    assert [
+        (e["object"], e["instrumentedName"], e["logSettings"]["propertiesToInstrument"])
+        for e in settings
+    ] == [
+        ("window", "window", ["fetch"]),
+        ("Geolocation", "window.navigator.geolocation", ["getCurrentPosition"]),
+        ("Document", "Document", ["createElement"]),
+    ]
+    reasons = {u.path: u.reason for u in untranslated}
+    assert set(reasons) == {
+        "window.navigator.userAgent",
+        "window.XMLHttpRequest",
+        "window.URL.createObjectURL",
+    }
+    assert "'XMLHttpRequest'" in reasons["window.XMLHttpRequest"]
+
+
+@pytest.mark.pyonly
+def test_migration_applies_a_function_entrys_own_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    walk = copy.deepcopy(_GOLDEN_INSTANCE_OWN_WALK)
+    walk["reached"][0]["settingsName"] = "window.fetch"
+    settings, untranslated = _run_sweep_with_walk(
+        monkeypatch, walk, [{"window.fetch": {"logCallStack": True}}]
+    )
+    assert [e["object"] for e in settings] == ["window"]
+    assert settings[0]["logSettings"]["logCallStack"] is True
+    assert untranslated == []
 
 
 # Two legacy paths reaching the same prototype: ``window.screen`` and ``Screen``
