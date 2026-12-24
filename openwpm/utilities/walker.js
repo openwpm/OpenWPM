@@ -206,8 +206,16 @@ function inheritedOwners(object, leafOwnSet) {
 // once even if several properties point at it.
 const reached = {};
 
-function recordNode(object, instrumentedName, propertyNames, instanceObjectName) {
-  if (!(instrumentedName in reached)) {
+// ``settingsName`` is the entry requesting a function as a member of ``object``.
+function recordNode(
+  object,
+  instrumentedName,
+  propertyNames,
+  instanceObjectName,
+  settingsName,
+) {
+  const key = settingsName ? settingsName + "()" : instrumentedName;
+  if (!(key in reached)) {
     const ctor = constructorName(object);
     const leafOwn = stealthOwnNames(ctor);
     // The OWN property names of the reached INSTANCE object itself. For a WebIDL
@@ -224,8 +232,10 @@ function recordNode(object, instrumentedName, propertyNames, instanceObjectName)
     } catch (e) {
       instanceOwn = [];
     }
-    reached[instrumentedName] = {
+    reached[key] = {
       instrumentedName: instrumentedName,
+      // The legacy entry whose logSettings apply.
+      settingsName: settingsName || instrumentedName,
       constructorName: ctor,
       // The names legacy instruments at this node: own + the ENTIRE prototype
       // chain (getPropertyNames), minus excluded — recorded in propertyNames.
@@ -248,7 +258,7 @@ function recordNode(object, instrumentedName, propertyNames, instanceObjectName)
       inheritedOwners: inheritedOwners(object, leafOwn || []),
     };
   }
-  const seen = reached[instrumentedName].propertyNames;
+  const seen = reached[key].propertyNames;
   for (const p of propertyNames) {
     if (seen.indexOf(p) === -1) {
       seen.push(p);
@@ -328,6 +338,43 @@ function walk(root, rootName, logSettings, rootInstanceName) {
   }
 }
 
+function isConstructor(f) {
+  try {
+    Reflect.construct(String, [], f);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+// Entries naming a function ("window.fetch"), which ask for the function itself:
+// it is requested as a member of its parent.
+const functions = [];
+
+function recordFunction(f, setting) {
+  const requested = setting.logSettings.propertiesToInstrument;
+  const split = /^(.+)\.([\w$]+)$/.exec(setting.object);
+  const isRequested =
+    requested !== null && !requested.length && !isConstructor(f) && !!split;
+  functions.push({
+    path: setting.instrumentedName,
+    name: f.name,
+    isConstructor: isConstructor(f),
+    isRequested: isRequested,
+    requested: requested || [],
+  });
+  if (isRequested) {
+    const parent = eval(split[1]);
+    recordNode(
+      parent,
+      split[1],
+      [split[2]],
+      parent === window ? "window" : null,
+      setting.instrumentedName,
+    );
+  }
+}
+
 const errors = [];
 for (const setting of settings) {
   let object;
@@ -341,6 +388,19 @@ for (const setting of settings) {
   }
   if (object === undefined || object === null) {
     errors.push({ object: setting.object, error: "resolved to null/undefined" });
+    continue;
+  }
+  if (typeof object === "function") {
+    recordFunction(object, setting);
+    continue;
+  }
+  if (typeof object !== "object") {
+    errors.push({
+      object: setting.object,
+      error:
+        `is a ${typeof object}, not an object; ` +
+        "request it as a member of its parent",
+    });
     continue;
   }
   // Whether the stealth instrument can resolve this top-level node DIRECTLY as an
@@ -366,5 +426,6 @@ for (const setting of settings) {
 return JSON.stringify({
   reached: Object.values(reached),
   aliases: aliases,
+  functions: functions,
   errors: errors,
 });
