@@ -187,12 +187,7 @@ function inheritedOwners(object, leafOwnSet) {
         continue; // first (closest) owner wins
       }
       seen[name] = true;
-      // Interface-attributed shared-prototype capture targets shared METHODS:
-      // the receiver-interface filter is applied at CALL time (logCall in
-      // instrument.ts). Record whether the member is a plain function (data
-      // property whose value is a function) so the sweep only attributes methods
-      // to a filtered entry; accessors (as opposed to constants) can still be
-      // hooked for every receiver.
+      // Stealth hooks methods and accessors, not plain values.
       let isFunction = false;
       let isAccessor = false;
       try {
