@@ -4789,6 +4789,20 @@ def test_migration_golden_table(
     assert clean_stealth_js_instrumentation_settings(settings) == settings
 
 
+def test_requested_prototype_is_recorded_for_derived_interfaces() -> None:
+    """Legacy redefines the member on the prototype, which they inherit from; an
+    instance has only its own interface."""
+    settings, _ = legacy_settings_to_stealth(
+        [{"HTMLMediaElement": ["click"]}, {"window.document": ["addEventListener"]}]
+    )
+    assert {
+        e["object"]: e["logSettings"].get("receiverInterfaces") for e in settings
+    } == {
+        "HTMLElement": ["HTMLAudioElement", "HTMLMediaElement", "HTMLVideoElement"],
+        "EventTarget": ["HTMLDocument"],
+    }
+
+
 def _inheriting_node(path: str, ctor: str, *accessors: Tuple[str, str]) -> Dict:
     return {
         "instrumentedName": path,
