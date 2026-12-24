@@ -3084,7 +3084,7 @@ class TestStealthNarrowSweepCapture:
         # of the resolved prototype in a clean browser.
         driver = _launch_browser(get_firefox_binary_path())
         try:
-            driver.get("about:blank")
+            driver.get(js_settings_migrator._WALK_URL)
             expected_own = set(
                 driver.execute_script(
                     "return Object.getOwnPropertyNames(Navigator.prototype);"
