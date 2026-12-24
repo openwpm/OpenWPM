@@ -118,10 +118,6 @@
     "82": {
       "agent_id": "claude",
       "claimed_at": "2026-09-06T23:33:01.114438410Z"
-    },
-    "83": {
-      "agent_id": "claude",
-      "claimed_at": "2026-12-24T20:57:06.107991890Z"
     }
   },
   "issues": {
@@ -3632,8 +3628,8 @@
   },
   "next_milestone_id": 1,
   "watermark": {
-    "timestamp": "2026-12-24T20:57:06.107991890Z",
+    "timestamp": "2026-12-24T23:55:43.266790335Z",
     "agent_id": "claude",
-    "agent_seq": 137
+    "agent_seq": 138
   }
 }
