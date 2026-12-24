@@ -1,0 +1,320 @@
+[
+  "ScriptProcessorNode",
+  "GainNode",
+  "AnalyserNode",
+  "OscillatorNode",
+  "AudioBuffer",
+  "AudioWorkletNode",
+  "OfflineAudioContext",
+  "AudioContext",
+  "RTCPeerConnection",
+  "RTCPeerConnectionIceEvent",
+  "HTMLCanvasElement",
+  "Storage",
+  {
+    "CanvasRenderingContext2D": {
+      "excludedProperties": [
+        "quadraticCurveTo",
+        "lineTo",
+        "transform",
+        "globalAlpha",
+        "moveTo",
+        "drawImage",
+        "setTransform",
+        "clearRect",
+        "closePath",
+        "beginPath",
+        "canvas",
+        "translate"
+      ]
+    }
+  },
+  {
+    "Navigator": {
+      "propertiesToInstrument": [
+        "userAgent",
+        "language",
+        "platform",
+        "maxTouchPoints",
+        "plugins",
+        "javaEnabled",
+        "toString",
+        "hardwareConcurrency",
+        "webdriver",
+        "oscpu",
+        "appVersion",
+        "cookieEnabled",
+        "appCodeName",
+        "appName",
+        "product",
+        "doNotTrack",
+        "globalPrivacyControl",
+        "buildID",
+        "productSub",
+        "credentials",
+        "vendor",
+        "wakeLock",
+        "hasOwnProperty",
+        "mimeTypes",
+        "sendBeacon",
+        "permissions",
+        "getGamepads",
+        "languages",
+        "serviceWorker",
+        "geolocation",
+        "onLine",
+        "userActivation",
+        "pdfViewerEnabled",
+        "mediaCapabilities",
+        "vendorSub",
+        "mediaDevices",
+        "clipboard",
+        "mediaSession",
+        "locks",
+        "storage",
+        "requestMediaKeySystemAccess",
+        "__proto__"
+      ]
+    }
+  },
+  {
+    "WebGLRenderingContext": {
+      "propertiesToInstrument": [
+        "getParameter",
+        "getExtension",
+        "getShaderPrecisionFormat",
+        "getContextAttributes",
+        "getSupportedExtensions",
+        "readPixels"
+      ]
+    }
+  },
+  {
+    "WebGL2RenderingContext": {
+      "propertiesToInstrument": [
+        "getParameter",
+        "getExtension",
+        "getShaderPrecisionFormat",
+        "getContextAttributes",
+        "getSupportedExtensions",
+        "readPixels"
+      ]
+    }
+  },
+  {
+    "window.screen": {
+      "propertiesToInstrument": [
+        "width",
+        "height",
+        "availHeight",
+        "availWidth",
+        "availTop",
+        "availLeft",
+        "colorDepth",
+        "pixelDepth",
+        "orientation"
+      ]
+    }
+  },
+  {
+    "window": {
+      "propertiesToInstrument": [
+        "name",
+        "localStorage",
+        "sessionStorage",
+        "innerWidth",
+        "innerHeight",
+        "outerWidth",
+        "outerHeight",
+        "screenX",
+        "screenY",
+        "screenLeft",
+        "screenTop",
+        "openDatabase",
+        "devicePixelRatio",
+        "indexedDB",
+        "matchMedia",
+        "performance",
+        "screen",
+        "requestAnimationFrame"
+      ]
+    }
+  },
+  {
+    "Date": {
+      "propertiesToInstrument": [
+        "getTime",
+        "getTimezoneOffset"
+      ]
+    }
+  },
+  {
+    "Document": {
+      "propertiesToInstrument": [
+        "cookie"
+      ],
+      "nonExistingPropertiesToInstrument": [
+        "interestCohort"
+      ]
+    }
+  },
+  {
+    "PerformanceTiming": {
+      "propertiesToInstrument": [
+        "navigationStart"
+      ]
+    }
+  },
+  {
+    "Performance": {
+      "propertiesToInstrument": [
+        "now",
+        "getEntries",
+        "getEntriesByType",
+        "getEntriesByName",
+        "mark",
+        "measure"
+      ]
+    }
+  },
+  {
+    "Element": {
+      "propertiesToInstrument": [
+        "getClientRects",
+        "getBoundingClientRect",
+        "offsetWidth",
+        "scrollHeight"
+      ]
+    }
+  },
+  {
+    "BarProp": {
+      "propertiesToInstrument": [
+        "visible"
+      ]
+    }
+  },
+  {
+    "HTMLMediaElement": {
+      "propertiesToInstrument": [
+        "canPlayType"
+      ]
+    }
+  },
+  {
+    "Event": {
+      "propertiesToInstrument": [
+        "timeStamp"
+      ]
+    }
+  },
+  {
+    "speechSynthesis": {
+      "propertiesToInstrument": [
+        "getVoices"
+      ]
+    }
+  },
+  {
+    "URL": {
+      "propertiesToInstrument": [
+        "createObjectURL"
+      ]
+    }
+  },
+  {
+    "SharedWorker": {
+      "propertiesToInstrument": [
+        "constructor"
+      ]
+    }
+  },
+  {
+    "MediaSource": {
+      "propertiesToInstrument": [
+        "isTypeSupported"
+      ]
+    }
+  },
+  {
+    "MediaDevices": {
+      "propertiesToInstrument": [
+        "enumerateDevices"
+      ]
+    }
+  },
+  {
+    "Notification": {
+      "propertiesToInstrument": [
+        "permission"
+      ]
+    }
+  },
+  {
+    "DeviceMotionEvent": {
+      "propertiesToInstrument": [
+        "accelerationIncludingGravity",
+        "rotationRate",
+        "acceleration"
+      ]
+    }
+  },
+  {
+    "DeviceOrientationEvent": {
+      "propertiesToInstrument": [
+        "beta",
+        "gamma",
+        "alpha",
+        "absolute"
+      ]
+    }
+  },
+  {
+    "BroadcastChannel": {
+      "propertiesToInstrument": [
+        "constructor",
+        "postMessage"
+      ]
+    }
+  },
+  {
+    "MessageChannel": {
+      "propertiesToInstrument": [
+        "constructor"
+      ]
+    }
+  },
+  {
+    "Worker": {
+      "propertiesToInstrument": [
+        "constructor"
+      ]
+    }
+  },
+  {
+    "window.document.fonts": {
+      "propertiesToInstrument": [
+        "check",
+        "load"
+      ]
+    }
+  },
+  {
+    "Animation": {
+      "propertiesToInstrument": [
+        "currentTime",
+        "startTime"
+      ]
+    }
+  },
+  {
+    "KeyboardEvent": {
+      "propertiesToInstrument": [
+        "code",
+        "keyCode",
+        "key",
+        "location"
+      ]
+    }
+  }
+]

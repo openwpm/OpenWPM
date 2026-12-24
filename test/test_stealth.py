@@ -5018,6 +5018,50 @@ def test_migrator_exits_non_zero_only_for_requested_losses(
         assert "Screen.valueOf" not in caplog.text
 
 
+# Settings of published OpenWPM studies and forks, all GPL-3.0:
+# beyond_cookies: https://github.com/is-shah/Beyond-Cookies @ bb534a3a
+# rozhanmk: https://github.com/RozhanMK/OpenWPM @ a4c7f82e
+# icespite: https://github.com/icespite/OpenWPM @ 35522720
+@pytest.mark.parametrize(
+    "name, translated, lost",
+    [
+        (
+            "beyond_cookies",
+            {("Navigator", "Navigator", "userAgent")},
+            {"window['speechSynthesis'].prototype", "Navigator.toString"},
+        ),
+        (
+            "rozhanmk",
+            {
+                ("Document", "window.document", "cookie"),
+                ("window", "window", "fetch"),
+                ("XMLHttpRequest", "XMLHttpRequest", "send"),
+            },
+            {"window['BatteryManager'].prototype", "window.navigator.sendBeacon"},
+        ),
+        (
+            "icespite",
+            {("Document", "window.document", "cookie")},
+            {"window.WebGL2RenderingContext.getParameter"},
+        ),
+    ],
+)
+def test_migration_of_study_settings(name: str, translated: set, lost: set) -> None:
+    legacy = json.loads(
+        (Path(__file__).parent / "legacy_settings" / f"{name}.json").read_text()
+    )
+    settings, untranslated = legacy_settings_to_stealth(legacy)
+    assert clean_stealth_js_instrumentation_settings(settings) == settings
+    members = [
+        (e["object"], e["instrumentedName"], member)
+        for e in settings
+        for member in e["logSettings"]["propertiesToInstrument"]
+    ]
+    assert len(members) == len({(obj, member) for obj, _, member in members})
+    assert translated <= set(members)
+    assert lost <= {u.path for u in untranslated if u.action_required}
+
+
 @pytest.mark.pyonly
 @pytest.mark.parametrize(
     "config, message",
