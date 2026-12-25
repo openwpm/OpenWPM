@@ -127,6 +127,7 @@ from typing import Any, Dict, List, NamedTuple, Optional, Tuple, Union
 
 import jsonschema
 from selenium import webdriver
+from selenium.common.exceptions import WebDriverException
 from selenium.webdriver.firefox.options import Options
 from selenium.webdriver.firefox.service import Service
 
@@ -281,8 +282,9 @@ def _launch_browser(firefox_binary: Union[str, Path]) -> webdriver.Firefox:
     """Launch a lightweight headless Firefox for the walk.
 
     No extension is loaded — the walk only inspects the native object graph of a
-    clean page, which is exactly the surface the legacy instrument descends at
-    ``document_start``. Privileged parent-process access is requested
+    clean, loaded page. The legacy instrument ran at ``document_start``, when
+    ``document.body`` was still null, so the walk finds members of the body that
+    legacy never recorded. Privileged parent-process access is requested
     the same way ``deploy_browsers`` does it: via geckodriver's
     ``--allow-system-access`` command-line flag. It must not be passed as
     Firefox's ``-remote-allow-system-access`` argument, because geckodriver
@@ -1173,7 +1175,10 @@ def _main(argv: Optional[List[str]] = None) -> int:
             "entries) into an equivalent flat, non-recursive "
             "stealth_js_instrument_settings config."
         ),
-        epilog="Exits 1 if something the settings ask for by name is not translated.",
+        epilog=(
+            "Exits 1 if something the settings ask for by name is not translated, "
+            "2 if the migration could not run."
+        ),
     )
     parser.add_argument(
         "config",
@@ -1232,15 +1237,21 @@ def _main(argv: Optional[List[str]] = None) -> int:
         parser.error(f"{args.config}: {err.json_path}: {err.message}")
     except (OSError, TypeError, ValueError, RuntimeError, ConfigError) as err:
         parser.error(f"{args.config}: {' '.join(str(err).split())}")
-    stealth_settings, untranslated = legacy_settings_to_stealth(
-        legacy_settings,
-        args.firefox_binary,
-        capture_universal_prototype_members=args.capture_universal_members,
-    )
+    try:
+        stealth_settings, untranslated = legacy_settings_to_stealth(
+            legacy_settings,
+            args.firefox_binary,
+            capture_universal_prototype_members=args.capture_universal_members,
+        )
+    except (OSError, RuntimeError, WebDriverException) as err:
+        parser.exit(2, f"{parser.prog}: error: migration failed: {str(err).strip()}\n")
 
     output = json.dumps(stealth_settings, indent=2)
     if args.output is not None:
-        args.output.write_text(output + "\n")
+        try:
+            args.output.write_text(output + "\n")
+        except OSError as err:
+            parser.error(f"--output: {err}")
         logger.info(
             "wrote %d stealth entries to %s", len(stealth_settings), args.output
         )
