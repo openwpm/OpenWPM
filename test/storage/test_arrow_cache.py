@@ -3,6 +3,7 @@ from typing import Awaitable, Dict
 
 import pytest
 from pandas import DataFrame
+from pyarrow import Table
 
 from openwpm.mp_logger import MPLogger
 from openwpm.storage.arrow_storage import CACHE_SIZE
@@ -42,3 +43,34 @@ async def test_arrow_cache(mp_logger: MPLogger, test_values: dt_test_values) -> 
 
         assert len(d) == 0
     await prov.shutdown()
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+async def test_flush_can_be_retried_after_failed_write() -> None:
+    written = []
+
+    class FlakyProvider(MemoryArrowProvider):
+        fail = True
+
+        async def write_table(self, table_name: TableName, table: Table) -> None:
+            if table_name == "callstacks" and self.fail:
+                self.fail = False
+                raise OSError("503 SlowDown")
+            written.append((table_name, table.num_rows))
+
+    prov = FlakyProvider()
+    await prov.init()
+    visit_id = VisitId(1)
+    for table in ("crawl_history", "callstacks"):
+        row = {"visit_id": visit_id, "browser_id": 1, "request_id": 1}
+        await prov.store_record(TableName(table), visit_id, row)
+    token = await prov.finalize_visit_id(visit_id)
+    with pytest.raises(OSError):
+        await prov.flush_cache()
+    await asyncio.sleep(0)
+    assert not token.done()
+
+    await asyncio.wait_for(prov.flush_cache(), timeout=5)
+    await asyncio.wait_for(token, timeout=5)
+    assert written == [("crawl_history", 1), ("callstacks", 1)]
