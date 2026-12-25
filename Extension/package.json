@@ -68,7 +68,7 @@
     "build:webext": "web-ext build",
     "fix": "npm run fix:prettier && npm run fix:eslint",
     "fix:prettier": "prettier --write .",
-    "fix:eslint": "eslint --fix .",
+    "fix:eslint": "eslint --fix --pass-on-unpruned-suppressions .",
     "test": "npm run build && npm run test:lint",
     "test:lint": "npm run lint:eslint && npm run lint:prettier",
     "watch": "npm run clean && npm run build",
