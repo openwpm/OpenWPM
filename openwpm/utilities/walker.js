@@ -240,6 +240,14 @@ function receiversOf(object, ctor) {
   return [...receivers];
 }
 
+// ``object``'s interface, if hooking its prototype also records other interfaces.
+function ownReceivers(object, ctor, leafOwn) {
+  const proto = leafOwn && window[ctor].prototype;
+  return proto && proto !== object && receiversOf(proto, ctor).length > 1
+    ? [ctor]
+    : null;
+}
+
 // Why the stealth instrument cannot hook ``holder``'s own ``name``, or null.
 // ``target`` is the object legacy redefines the member on.
 function unhookableKind(holder, name, target) {
@@ -317,6 +325,7 @@ function recordNode(
       isFunctionEntry: isFunctionEntry,
       constructorName: ctor,
       receivers: receiversOf(object, ctor),
+      ownReceivers: ownReceivers(object, ctor, leafOwn),
       // The names legacy instruments at this node: own + the ENTIRE prototype
       // chain (getPropertyNames), minus excluded — recorded in propertyNames.
       propertyNames: [],

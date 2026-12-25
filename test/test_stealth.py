@@ -4871,6 +4871,33 @@ def test_member_requested_through_aliases_is_listed_once() -> None:
     }
 
 
+def test_own_members_of_an_instance_are_filtered_by_receiver() -> None:
+    """Unless its interface is requested too, or no other interface has them."""
+
+    def receivers(*legacy: Any) -> Dict[str, Optional[List[str]]]:
+        settings, _ = legacy_settings_to_stealth(list(legacy))
+        return {
+            member: e["logSettings"].get("receiverInterfaces")
+            for e in settings
+            for member in e["logSettings"]["propertiesToInstrument"]
+        }
+
+    forms = {"window.document.forms": ["item", "length"]}
+    assert receivers(forms, {"window.navigator": ["userAgent"]}) == {
+        "item": ["HTMLCollection"],
+        "length": ["HTMLCollection"],
+        "userAgent": None,
+    }
+    assert receivers(forms, {"HTMLCollection": ["item"]}) == {
+        "item": None,
+        "length": ["HTMLCollection"],
+    }
+    assert receivers(forms, {"HTMLFormControlsCollection": ["item"]}) == {
+        "item": ["HTMLCollection", "HTMLFormControlsCollection"],
+        "length": ["HTMLCollection"],
+    }
+
+
 @pytest.mark.pyonly
 def test_invalid_output_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
