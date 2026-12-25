@@ -27,14 +27,25 @@ runs:
     - shell: bash
       run: echo "$CONDA_PATH/bin" >> $GITHUB_PATH
 
-    - name: Install.sh (cache miss)
+    - id: firefox-cache
+      uses: actions/cache/restore@v4
+      with:
+        path: firefox-bin
+        key: firefox-${{ runner.os }}-${{ hashFiles('scripts/install-firefox.sh') }}
+
+    - name: Install.sh
       shell: bash
-      if: ${{ steps.cache.outputs.cache-hit != 'true' }}
-      run: $GITHUB_WORKSPACE/install.sh
-    - name: Install.sh (cache hit)
-      shell: bash
-      if: ${{ steps.cache.outputs.cache-hit == 'true' }}
-      run: $GITHUB_WORKSPACE/install.sh --skip-create
+      run: >-
+        $GITHUB_WORKSPACE/install.sh
+        ${{ steps.cache.outputs.cache-hit == 'true' && '--skip-create' || '' }}
+        ${{ steps.firefox-cache.outputs.cache-hit == 'true' && '--skip-firefox' || '' }}
+
+    # Saved here and not at the end of the job, when tests may have changed it
+    - uses: actions/cache/save@v4
+      if: ${{ steps.firefox-cache.outputs.cache-hit != 'true' }}
+      with:
+        path: firefox-bin
+        key: ${{ steps.firefox-cache.outputs.cache-primary-key }}
     - shell: bash
       run: echo "$OPENWPM_CONDA_PATH/bin" >> $GITHUB_PATH
     # Now we have a working OpenWPM environment
