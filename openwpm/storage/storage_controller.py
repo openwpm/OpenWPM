@@ -6,6 +6,7 @@ import random
 import re
 import socket
 import time
+import traceback
 from asyncio import IncompleteReadError, Task
 from asyncio.base_events import Server
 from collections import defaultdict
@@ -424,17 +425,25 @@ class StorageController:
             self.finalize_tasks = new_finalize_tasks
             await asyncio.sleep(5)
 
-    async def _run(self) -> None:
+    async def _start(self) -> Server:
         await self.structured_storage.init()
         if self.unstructured_storage:
             await self.unstructured_storage.init()
-        server: Server = await asyncio.start_server(
+        return await asyncio.start_server(
             self._handler, "localhost", 0, family=socket.AF_INET
         )
-        sockets = server.sockets
-        assert sockets is not None
-        socketname = sockets[0].getsockname()
-        self.status_queue.put(socketname)
+
+    async def _run(self) -> None:
+        try:
+            server = await self._start()
+        except Exception:
+            # As text, since not every exception can be unpickled
+            self.status_queue.put(traceback.format_exc())
+            raise
+        self.status_queue.put(server.sockets[0].getsockname())
+        # The manager reads statuses only when it submits commands. Unread ones
+        # must not keep this process from exiting.
+        self.status_queue.cancel_join_thread()
         status_queue_update = asyncio.create_task(
             self.update_status_queue(), name="StatusQueue"
         )
@@ -464,10 +473,7 @@ class StorageController:
 
     def run(self) -> None:
         logging.getLogger("asyncio").setLevel(logging.WARNING)
-        # The manager reads statuses only when it submits commands. Unread ones
-        # must not keep this process from exiting.
-        self.status_queue.cancel_join_thread()
-        asyncio.run(self._run(), debug=True)
+        asyncio.run(self._run())
 
 
 class DataSocket:
@@ -594,7 +600,26 @@ class StorageControllerHandle:
         self.storage_controller.daemon = True
         self.storage_controller.start()
 
-        self.listener_address = self.status_queue.get()
+        self.listener_address = self._wait_for_start()
+
+    def _wait_for_start(self) -> Tuple[str, int]:
+        assert isinstance(self.storage_controller, Process)
+        alive = True
+        while alive:
+            # Checked before reading, so that the last read sees all that was sent
+            alive = self.storage_controller.is_alive()
+            try:
+                result = self.status_queue.get(timeout=1)
+            except queue.Empty:
+                continue
+            if isinstance(result, str):
+                raise RuntimeError(f"The storage controller failed to start:\n{result}")
+            address: Tuple[str, int] = result
+            return address
+        raise RuntimeError(
+            "The storage controller died during startup with exit code "
+            f"{self.storage_controller.exitcode}"
+        )
 
     def get_new_completed_visits(self) -> List[Tuple[int, bool]]:
         """
@@ -619,8 +644,18 @@ class StorageControllerHandle:
         start_time = time.time()
         self.storage_controller.join(SHUTDOWN_TIMEOUT)
         if self.storage_controller.is_alive():
+            self.logger.critical(
+                "Killing the storage controller, which did not finish within %d "
+                "seconds. Data may be missing.",
+                SHUTDOWN_TIMEOUT,
+            )
             self.storage_controller.kill()
             self.storage_controller.join()
+        elif self.storage_controller.exitcode != 0:
+            self.logger.critical(
+                "The storage controller died with exit code %s. Data may be missing.",
+                self.storage_controller.exitcode,
+            )
         self.logger.debug(
             "%s took %s seconds to close."
             % (type(self).__name__, str(time.time() - start_time))
