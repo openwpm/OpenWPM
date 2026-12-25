@@ -420,6 +420,33 @@ export function getInstrumentJS(
       : split;
   };
 
+  // A fixed list, as names may contain e.g. "@npm:".
+  const URL_SCHEMES = [
+    "http:",
+    "https:",
+    "file:",
+    "blob:",
+    "data:",
+    "resource:",
+    "chrome:",
+    "moz-extension:",
+    "about:",
+    "javascript:",
+  ];
+
+  // Index of the "@" between function name and URL. Both may contain "@" too,
+  // e.g. ./node_modules/@scope/pkg/i.js@https://cdn.example/npm/pkg@1/x.js
+  // Not a regex: matching one would clobber the page's RegExp.$1 etc.
+  function indexOfUrlSeparator(location: string): number {
+    const first = location.indexOf("@");
+    for (let at = first; at !== -1; at = location.indexOf("@", at + 1)) {
+      if (URL_SCHEMES.some((scheme) => location.startsWith(scheme, at + 1))) {
+        return at;
+      }
+    }
+    return first;
+  }
+
   function getOriginatingScriptContext(getCallStack = false) {
     const trace = getStackTrace().trim().split("\n");
     // return a context object even if there is an error
@@ -451,12 +478,14 @@ export function getInstrumentJS(
     try {
       let scriptUrl = "";
       let scriptLocEval = ""; // for eval or Function calls
-      const callSiteParts = callSite.split("@");
-      const funcName = callSiteParts[0] || "";
-      const items = rsplit(callSiteParts[1], ":", 2);
-      const columnNo = items[items.length - 1];
-      const lineNo = items[items.length - 2];
-      const scriptFileName = items[items.length - 3] || "";
+      // Line and column first, so that their ":" cannot complete a scheme.
+      const [location, lineNo, columnNo] = rsplit(callSite, ":", 2);
+      const at = indexOfUrlSeparator(location);
+      if (at === -1) {
+        return empty_context;
+      }
+      const funcName = location.slice(0, at);
+      const scriptFileName = location.slice(at + 1);
       const lineNoIdx = scriptFileName.indexOf(" line "); // line in the URL means eval or Function
       if (lineNoIdx === -1) {
         scriptUrl = scriptFileName; // TODO: sometimes we have filename only, e.g. XX.js
