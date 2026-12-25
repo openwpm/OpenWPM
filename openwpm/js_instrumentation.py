@@ -132,7 +132,7 @@ def _merge_settings(python_list):
                 else:
                     # Dedupe
                     setting["logSettings"][logSetting] = list(
-                        set(setting["logSettings"][logSetting])
+                        dict.fromkeys(list_setting_value)
                     )
     return merged_list
 
