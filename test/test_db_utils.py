@@ -29,6 +29,8 @@ pytestmark = pytest.mark.pyonly
         ("window.document.cookie", "HTMLDocument", "window.document.cookie"),
         ("window.name", "Window", "window.name"),
         ("window.navigator.userAgent", "Navigator", "window.navigator.userAgent"),
+        # Called without ``this``.
+        ("CanvasRenderingContext2D.arc", "Window", "CanvasRenderingContext2D.arc"),
         # Not an interface label.
         ("[audioContext].createGain", "AudioContext", "[audioContext].createGain"),
         ("[AudioContext|].createGain", "AudioContext", "[AudioContext|].createGain"),
