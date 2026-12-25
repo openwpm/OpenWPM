@@ -43,5 +43,5 @@ repos:
         name: Lint extension sources with ESLint
         entry: bash -c 'cd Extension && npm run --silent lint:eslint'
         language: system
-        files: ^Extension/src/.*\.(ts|tsx|js|mjs)$
+        files: ^Extension/((src|bundled)/.*\.(ts|tsx|js|mjs)|eslint\.config\.mjs|eslint-suppressions\.json)$
         pass_filenames: false

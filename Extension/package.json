@@ -56,7 +56,7 @@
   "scripts": {
     "postbuild": "cp dist/openwpm-1.0.zip openwpm.xpi",
     "lint": "npm run lint:eslint && npm run lint:prettier && npm run lint:web-ext-lint",
-    "lint:eslint": "eslint .",
+    "lint:eslint": "eslint --pass-on-unpruned-suppressions .",
     "lint:web-ext-lint": "web-ext lint --privileged",
     "lint:prettier": "prettier --list-different .",
     "info": "npm-scripts-info",
