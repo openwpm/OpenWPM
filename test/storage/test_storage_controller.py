@@ -440,3 +440,44 @@ async def test_idle_flush_is_retried_after_failure(
     errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
     assert len(errors) == 2
     assert "Failed to save current records" in errors[0]
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+async def test_completion_waits_for_late_record_being_stored(tmp_path: Path) -> None:
+    """The first records are already written, so the visit's token is done, but
+    a late record that was received is not stored yet."""
+    resume = asyncio.Event()
+
+    class SlowProvider(LocalArrowProvider):
+        async def store_record(
+            self, table: TableName, visit_id: VisitId, record: Dict[str, Any]
+        ) -> None:
+            if record.get("command") == "late":
+                await resume.wait()
+            await super().store_record(table, visit_id, record)
+
+    provider = SlowProvider(tmp_path)
+    await provider.init()
+    controller = StorageController(provider, None, Queue(), Queue(), Queue())
+    visit_id = VisitId(1)
+    table = TableName("crawl_history")
+    row = {"browser_id": 1, "visit_id": visit_id}
+    await controller.store_record(table, visit_id, {**row, "command": "early"})
+    await controller._handle_meta(visit_id, FINALIZE)
+    await provider.flush_cache()
+    await asyncio.sleep(0)
+    ((_, token, _),) = controller.finalize_tasks
+    assert token is not None and token.done()
+
+    await controller.store_record(table, visit_id, {**row, "command": "late"})
+    completion_queue_task = asyncio.create_task(controller.update_completion_queue())
+    await asyncio.sleep(0.1)
+    assert [v for v, _, _ in controller.finalize_tasks] == [visit_id]
+
+    resume.set()
+    controller._shutdown_flag = True
+    await asyncio.wait_for(controller.shutdown(completion_queue_task), timeout=20)
+    assert controller.completion_queue.get(timeout=5) == (visit_id, True)
+    commands = pq.read_table(tmp_path / "crawl_history")["command"].to_pylist()
+    assert sorted(commands) == ["early", "late"]
