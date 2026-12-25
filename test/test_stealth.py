@@ -4549,7 +4549,7 @@ _GOLDEN_DISJOINT_EXPECTED_SETTINGS: List[Dict[str, Any]] = [
 # (instanceObjectName), so the sweep emits a dedicated instance-resolved entry
 # (object="window", depth 0) — the same convention the bundled default uses for
 # window.name/localStorage. Regression pin for the migrator walk-resolution gap.
-_GOLDEN_INSTANCE_OWN_WALK = {
+_GOLDEN_INSTANCE_OWN_WALK: Dict[str, Any] = {
     "errors": [],
     "reached": [
         {
