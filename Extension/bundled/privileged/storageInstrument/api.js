@@ -19,7 +19,12 @@
    * needs a current window, it covers writes during pagehide and in frames
    * removed right after the write.
    */
-  function observeStorageChanges(message, maxKeyLength, maxValueLength) {
+  function observeStorageChanges(
+    message,
+    stopMessage,
+    maxKeyLength,
+    maxValueLength,
+  ) {
     const encoder = new TextEncoder();
 
     // Runs on the page's main thread. A string of the event is cloned unit by
@@ -44,14 +49,14 @@
     // It must not be reached through named properties of the Storage, which
     // would read stored items.
     const innerWindowIds = new WeakMap();
-    Services.obs.addObserver((win) => {
+    const onGlobalCreated = (win) => {
       innerWindowIds.set(
         win.Object.prototype,
         win.windowGlobalChild?.innerWindowId,
       );
-    }, "content-document-global-created");
+    };
 
-    Services.obs.addObserver((event, _topic, storageType) => {
+    const onStorageChanged = (event, _topic, storageType) => {
       const { storageArea } = event;
       // Null for a change made, and reported, in another process.
       if (!storageArea) {
@@ -67,7 +72,21 @@
         newValue: pack(event.newValue, maxValueLength),
         timeStamp: Date.now(),
       });
-    }, "dom-storage2-changed");
+    };
+
+    const observers = [
+      [onGlobalCreated, "content-document-global-created"],
+      [onStorageChanged, "dom-storage2-changed"],
+    ];
+    for (const [observer, topic] of observers) {
+      Services.obs.addObserver(observer, topic);
+    }
+    Services.cpmm.addMessageListener(stopMessage, function stop() {
+      Services.cpmm.removeMessageListener(stopMessage, stop);
+      for (const [observer, topic] of observers) {
+        Services.obs.removeObserver(observer, topic);
+      }
+    });
   }
 
   // A data: URL, because a content process started before the extension was
@@ -75,9 +94,11 @@
   const processScript = (...args) =>
     "data:application/javascript," +
     encodeURIComponent(
-      `(${observeStorageChanges})(...${JSON.stringify([CHANGE_MESSAGE, ...args])})`,
+      `(${observeStorageChanges})(...${JSON.stringify([CHANGE_MESSAGE, STOP_MESSAGE, ...args])})`,
     );
   let loadedScript = null;
+  // Unique, because it can arrive after a reloaded extension's script has run.
+  const STOP_MESSAGE = `openwpm-storage-stop-${Services.uuid.generateUUID()}`;
 
   /** Inner window id -> `{ windowGlobal, tab }`, until the window is destroyed. */
   const liveWindows = new Map();
@@ -180,12 +201,14 @@
     }
 
     onShutdown() {
+      if (!loadedScript) {
+        return;
+      }
       for (const [observer, topic] of WINDOW_OBSERVERS) {
         Services.obs.removeObserver(observer, topic);
       }
-      if (loadedScript) {
-        Services.ppmm.removeDelayedProcessScript(loadedScript);
-      }
+      Services.ppmm.removeDelayedProcessScript(loadedScript);
+      Services.ppmm.broadcastAsyncMessage(STOP_MESSAGE);
     }
   };
 }

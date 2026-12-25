@@ -9,12 +9,16 @@ import plyvel
 import pytest
 from pyarrow.parquet import ParquetDataset
 from selenium.webdriver import Firefox
+from selenium.webdriver.firefox.options import Options
+from selenium.webdriver.firefox.service import Service
 
 from openwpm.command_sequence import CommandSequence
 from openwpm.commands.browser_commands import FinalizeCommand
 from openwpm.commands.types import BaseCommand
 from openwpm.config import BrowserParams, ManagerParams, ManagerParamsInternal
 from openwpm.deploy_browsers import deploy_firefox
+from openwpm.deploy_browsers.configure_firefox import optimize_prefs
+from openwpm.deploy_browsers.deploy_firefox import EXTENSION_PATH
 from openwpm.errors import ConfigError
 from openwpm.socket_interface import ClientSocket
 from openwpm.storage.leveldb import LevelDbProvider
@@ -26,6 +30,7 @@ from openwpm.storage.storage_providers import (
 )
 from openwpm.task_manager import TaskManager
 from openwpm.utilities import db_utils
+from openwpm.utilities.platform_utils import get_firefox_binary_path
 
 from .test_stealth import (
     DEAD_REALM_PAGE,
@@ -404,6 +409,68 @@ def test_pdf_viewer_is_not_recorded(
         Navigate(server.base + "/simple_b.html"),
     )
     assert [row["key"] for row in _web_storage_rows(tmp_path)] == ["after"]
+
+
+COUNT_CHANGES = """
+window.storageChanges = [];
+Services.ppmm.addMessageListener("openwpm-storage-change", ({ data }) => {
+  window.storageChanges.push(data.newValue.data);
+});
+"""
+SET_ADDON_STATE = """
+const [state, done] = arguments;
+const { AddonManager } = ChromeUtils.importESModule(
+  "resource://gre/modules/AddonManager.sys.mjs"
+);
+AddonManager.getAddonByID("openwpm@mozilla.org")
+  .then((addon) => addon[state]())
+  .then(() => done(null), (error) => done(String(error)));
+"""
+
+
+def test_extension_restart(server: ServerUrls, xpi: None) -> None:
+    """Each change is reported once after a restart, and not at all before it."""
+    options = Options()
+    options.binary_location = get_firefox_binary_path()
+    options.add_argument("-headless")
+    optimize_prefs(options)
+    options.set_preference("security.allow_unsafe_subscript_loads", True)
+    service = Service(service_args=["--allow-system-access"])
+    driver = Firefox(options=options, service=service)
+
+    def changes(value: str) -> List[str]:
+        driver.get(server.base + "/simple_a.html")
+        driver.execute_script("localStorage.key = arguments[0]", value)
+        time.sleep(1)
+        with driver.context(driver.CONTEXT_CHROME):
+            return driver.execute_script("return window.storageChanges.splice(0)")
+
+    def wait_until_recording(value: str) -> None:
+        for i in range(30):
+            if changes(f"{value} {i}"):
+                return
+        pytest.fail("the extension does not record")
+
+    def set_addon_state(state: str) -> None:
+        with driver.context(driver.CONTEXT_CHROME):
+            assert driver.execute_async_script(SET_ADDON_STATE, state) is None
+
+    try:
+        with driver.context(driver.CONTEXT_CHROME):
+            driver.execute_script(COUNT_CHANGES)
+        driver.install_addon(str(EXTENSION_PATH), temporary=True)
+        wait_until_recording("installed")
+        assert changes("first run") == ["first run"]
+        set_addon_state("disable")
+        assert changes("disabled") == []
+        set_addon_state("enable")
+        wait_until_recording("enabled")
+        assert changes("second run") == ["second run"]
+        set_addon_state("reload")
+        wait_until_recording("reloaded")
+        assert changes("third run") == ["third run"]
+    finally:
+        driver.quit()
 
 
 def _split(value: Optional[str], limit: int) -> Tuple[Optional[str], Optional[str]]:
