@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+  <head>
+    <title>Function name containing "@"</title>
+    <script>
+      const modules = {
+        "./node_modules/@scope/pkg/i.js"() {
+          return navigator.userAgent;
+        },
+        "lodash@npm:4.17/index.js"() {
+          return navigator.userAgent;
+        },
+      };
+      modules["./node_modules/@scope/pkg/i.js"]();
+      modules["lodash@npm:4.17/index.js"]();
+    </script>
+    <script src="pkg@1/module.js"></script>
+  </head>
+</html>

@@ -538,3 +538,44 @@ class TestJSInstrumentFailurePropagates(OpenWPMJSTest):
         # The visit must be recorded as incomplete (finalized success=False).
         incomplete = db_utils.query_db(db, "SELECT visit_id FROM incomplete_visits")
         assert incomplete, "expected the failed visit to be marked incomplete"
+
+
+class TestJSInstrumentScriptUrlWithAt(OpenWPMJSTest):
+    STEALTH_UNSUPPORTED_REASON = None
+
+    JS_INSTRUMENT_SETTINGS: List[Union[str, dict]] = [
+        {"window.navigator": ["userAgent"]}
+    ]
+
+    def test_script_url(self):
+        db = self.visit("/js_instrument/script_url_with_at.html")
+        rows = self._js_rows(db)
+        assert [
+            (row["script_url"], row["script_line"], row["func_name"]) for row in rows
+        ] == [
+            (
+                f"{self.server.base}/js_instrument/pkg@1/script.js",
+                "2",
+                "readUserAgent",
+            )
+        ]
+
+
+class TestJSInstrumentFuncNameWithAt(OpenWPMJSTest):
+    STEALTH_UNSUPPORTED_REASON = (
+        "The stealth instrument still splits the frame at the first '@'."
+    )
+
+    JS_INSTRUMENT_SETTINGS: List[Union[str, dict]] = [
+        {"window.navigator": ["userAgent"]}
+    ]
+
+    def test_script_url(self):
+        page = "/js_instrument/func_name_with_at.html"
+        db = self.visit(page)
+        func_name = "./node_modules/@scope/pkg/i.js"
+        assert {(row["script_url"], row["func_name"]) for row in self._js_rows(db)} == {
+            (self.server.base + page, func_name),
+            (self.server.base + page, "lodash@npm:4.17/index.js"),
+            (f"{self.server.base}/js_instrument/pkg@1/module.js", func_name),
+        }
