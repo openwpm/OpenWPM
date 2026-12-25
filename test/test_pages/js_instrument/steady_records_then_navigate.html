@@ -1,0 +1,18 @@
+<!doctype html>
+<html>
+  <head>
+    <title>Records without a pause, then navigates</title>
+    <script>
+      const STEADY_RECORDS = 40;
+      let count = 0;
+      window.addEventListener("pagehide", () => navigator.platform);
+      const interval = setInterval(() => {
+        navigator.userAgent;
+        if (++count === STEADY_RECORDS) {
+          clearInterval(interval);
+          location.href = "../simple_c.html";
+        }
+      }, 50);
+    </script>
+  </head>
+</html>

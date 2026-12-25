@@ -135,48 +135,6 @@ export function getInstrumentJS(
     return props;
   };
 
-  // debounce - from Underscore v1.6.0
-  function debounce(
-    func: (...funcArgs: unknown[]) => unknown,
-    wait: number,
-    immediate: boolean = false,
-  ) {
-    let timeout: ReturnType<typeof setTimeout> | null = null;
-    let args: IArguments | null = null;
-    let context: unknown;
-    let timestamp: number;
-    let result: unknown;
-
-    const later = function () {
-      const last = Date.now() - timestamp;
-      if (last < wait) {
-        timeout = setTimeout(later, wait - last);
-      } else {
-        timeout = null;
-        if (!immediate) {
-          result = func.apply(context, args ? Array.from(args) : []);
-          context = args = null;
-        }
-      }
-    };
-
-    return function (this: unknown) {
-      context = this; // eslint-disable-line @typescript-eslint/no-this-alias
-      args = arguments; // eslint-disable-line prefer-rest-params
-      timestamp = Date.now();
-      const callNow = immediate && !timeout;
-      if (!timeout) {
-        timeout = setTimeout(later, wait);
-      }
-      if (callNow) {
-        result = func.apply(context, args ? Array.from(args) : []);
-        context = args = null;
-      }
-
-      return result;
-    };
-  }
-
   // Recursively generates a path for an element
   function getPathToDomElement(
     element: any,
@@ -836,18 +794,35 @@ export function getInstrumentJS(
     $sendMessagesToLogger: SendMessagesToLogger,
   ) {
     let messages: InstrumentMessage[] = [];
-    // debounce sending queued messages
-    const send = debounce(function () {
-      $sendMessagesToLogger(eventId, messages);
+    let timeout: ReturnType<typeof setTimeout> | null = null;
+    let leaving = false;
 
-      // clear the queue
-      messages = [];
-    }, 100);
+    const flush = function () {
+      timeout = null;
+      if (messages.length) {
+        $sendMessagesToLogger(eventId, messages);
+        messages = [];
+      }
+    };
+
+    // Timers no longer fire after pagehide, so what the page does from then on
+    // is sent right away. pageshow: the page came back from the bfcache.
+    window.addEventListener("pagehide", () => {
+      flush();
+      leaving = true;
+    });
+    window.addEventListener("pageshow", () => {
+      leaving = false;
+    });
 
     return function (msgType: string, msg: JSLogMessageContent) {
       // queue the message
       messages.push({ type: msgType, content: msg });
-      send();
+      if (leaving) {
+        flush();
+      } else if (timeout === null) {
+        timeout = setTimeout(flush, 100);
+      }
     };
   };
 
