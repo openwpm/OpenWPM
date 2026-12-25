@@ -1,4 +1,3 @@
-import copy
 import json
 import logging
 import logging.handlers
@@ -10,7 +9,7 @@ import threading
 import time
 from pathlib import Path
 from queue import Empty as EmptyQueue
-from typing import Optional
+from typing import Any, Optional
 
 import dill
 import sentry_sdk
@@ -25,6 +24,7 @@ pickling_support.install()
 
 BROWSER_PREFIX = re.compile(r"^BROWSER -?\d+:\s*")
 EXTENSION_PREFIX = re.compile(r"^Extension-\d+ :\s*")
+CLOSE_TIMEOUT = 60  # seconds
 # These config variable names should name to lowercase kwargs for MPLogger
 ENV_CONFIG_VARS = [
     "LOG_LEVEL_CONSOLE",
@@ -64,6 +64,16 @@ def parse_config_from_env():
     return out
 
 
+def _dump(value: Any) -> Optional[bytes]:
+    """Returns None if the value would not survive the way to the MPLogger"""
+    try:
+        pickled: bytes = dill.dumps(value)
+        dill.loads(pickled)
+        return pickled
+    except Exception:  # Runs code of the logged objects' classes
+        return None
+
+
 class ClientSocketHandler(logging.handlers.SocketHandler):
     """
     Make SocketHandler compatible with SocketInterface.py
@@ -74,20 +84,17 @@ class ClientSocketHandler(logging.handlers.SocketHandler):
         Serializes the record via json and prepends a length/serialization
         flag. Returns it ready for transmission across the socket.
         """
-        d = copy.deepcopy(record.__dict__)
+        d = dict(record.__dict__)
 
         # Pickle fields to so record is safe to send across socket
         if "exc_info" in d and d["exc_info"]:
-            try:
-                d["exc_info"] = dill.dumps(d["exc_info"])
-            except dill.PicklingError:
-                d["exc_info"] = None
+            d["exc_info"] = _dump(d["exc_info"])
+            if d["exc_info"] is None:
+                d["exc_text"] = logging.Formatter().formatException(record.exc_info)
         if "args" in d and d["args"]:
-            try:
-                d["args"] = dill.dumps(d["args"])
-            except dill.PicklingError:
+            d["args"] = _dump(d["args"])
+            if d["args"] is None:
                 d["msg"] = record.getMessage()
-                d["args"] = None
 
         # Serialize logging record so it can be sent to MPLogger
         # s = json.dumps(d).encode('utf-8')
@@ -230,7 +237,6 @@ class MPLogger(object):
                 while not socket.queue.empty():
                     obj = socket.queue.get()
                     self._process_record(obj)
-                self._status_queue.task_done()
                 break
 
             # Process logs
@@ -240,11 +246,24 @@ class MPLogger(object):
             except EmptyQueue:
                 pass
 
-    def _process_record(self, obj):
-        if len(obj) == 2 and obj[0] == "EXT":
-            self._handle_extension_log(obj)
-        else:
-            self._handle_serialized_writes(obj)
+    def _process_record(self, obj: Any) -> None:
+        """Must not raise, as that would end the listener thread"""
+        try:
+            if len(obj) == 2 and obj[0] == "EXT":
+                self._handle_extension_log(obj)
+            else:
+                self._handle_serialized_writes(obj)
+        except Exception:
+            record = logging.LogRecord(
+                name="openwpm",
+                level=logging.ERROR,
+                pathname=__file__,
+                lineno=0,
+                msg="Malformed log record: %r",
+                args=(obj,),
+                exc_info=sys.exc_info(),
+            )
+            self._file_handler.handle(record)
 
     def _handle_extension_log(self, obj):
         """Pass messages received from the extension to logger"""
@@ -280,7 +299,11 @@ class MPLogger(object):
             if record.levelno >= self._event_handler.level:
                 self._event_handler.handle(record)
 
-    def close(self):
+    def close(self) -> None:
         self._status_queue.put("SHUTDOWN")
-        self._status_queue.join()
-        self._listener.join()
+        self._listener.join(CLOSE_TIMEOUT)
+        if self._listener.is_alive():
+            logging.getLogger("openwpm").error(
+                "The log is incomplete: could not write it within %d seconds",
+                CLOSE_TIMEOUT,
+            )
