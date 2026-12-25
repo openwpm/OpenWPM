@@ -463,6 +463,9 @@ class StorageController:
 
     def run(self) -> None:
         logging.getLogger("asyncio").setLevel(logging.WARNING)
+        # The manager reads statuses only when it submits commands. Unread ones
+        # must not keep this process from exiting.
+        self.status_queue.cancel_join_thread()
         asyncio.run(self._run(), debug=True)
 
 
