@@ -1,4 +1,5 @@
 import time
+import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -9,6 +10,8 @@ from selenium.webdriver import Firefox
 from openwpm.command_sequence import CommandSequence
 from openwpm.commands.types import BaseCommand
 from openwpm.config import BrowserParams, ManagerParams, ManagerParamsInternal
+from openwpm.deploy_browsers import deploy_firefox
+from openwpm.errors import ConfigError
 from openwpm.socket_interface import ClientSocket
 from openwpm.storage.local_storage import LocalArrowProvider
 from openwpm.storage.sql_provider import SQLiteStorageProvider
@@ -339,3 +342,18 @@ def test_pdf_viewer_is_not_recorded(
         Navigate(server.base + "/simple_b.html"),
     )
     assert [row["key"] for row in _web_storage_rows(tmp_path)] == ["after"]
+
+
+@pytest.mark.pyonly
+@pytest.mark.parametrize("storage_instrument", [True, False])
+def test_outdated_extension_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, storage_instrument: bool
+) -> None:
+    xpi_path = tmp_path / "openwpm.xpi"
+    with zipfile.ZipFile(xpi_path, "w") as archive:
+        archive.writestr("manifest.json", '{"experiment_apis": {"sockets": {}}}')
+    monkeypatch.setattr(deploy_firefox, "EXTENSION_PATH", xpi_path)
+    params = _params(tmp_path, storage_instrument=storage_instrument)
+    provider = SQLiteStorageProvider(tmp_path / "crawl-data.sqlite")
+    with pytest.raises(ConfigError, match="build-extension.sh"):
+        TaskManager(*params, provider, None)
