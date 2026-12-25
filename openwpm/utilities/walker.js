@@ -355,14 +355,18 @@ const aliases = [];
 // visited once, breadth-first, which gives an object its shortest path and the
 // most remaining depth.
 function walk(root, rootName, logSettings, rootInstanceName) {
-  const seenObjects = new Map([[root, rootName]]);
+  const requested = logSettings.propertiesToInstrument;
+  // A cycle back to a root requested in part reaches all its members.
+  const seenObjects = new Map(
+    requested !== null && !requested.length ? [[root, rootName]] : [],
+  );
   const seenInterfaces = new Map();
   const queue = [
     {
       object: root,
       path: rootName,
       depth: logSettings.recursive ? logSettings.depth : 0,
-      requested: logSettings.propertiesToInstrument,
+      requested: requested,
       instanceName: rootInstanceName,
     },
   ];
