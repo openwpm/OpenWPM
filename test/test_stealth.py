@@ -97,6 +97,7 @@ TAB_CLOSED_PAGE = "/stealth_tab_closed.html"
 ERROR_FRAME_PAGE = "/stealth_error_frame.html"
 IMAGE_FRAME_PAGE = "/stealth_image_frame.html"
 PDF_FRAME_PAGE = "/stealth_pdf_frame.html"
+SANDBOXED_FRAME_PAGE = "/stealth_sandboxed_frame.html"
 WINDOW_NAME_PAGE = "/stealth_window_name.html"
 HOST_OBJECTS_PAGE = "/stealth_host_objects.html"
 # Provokes errors THROUGH instrumented methods (a native DOMException, a built-in
@@ -1435,6 +1436,23 @@ class TestStealthConsole:
         params[1][0].stealth_js_instrument_settings = [entry]
         _run_page(params, _page_url(server, COOKIE_PAGE))
         assert "Object NoSuchInterface was undefined" in params[0].log_path.read_text()
+
+    def test_inaccessible_object_does_not_stop_later_entries(
+        self, tmp_path: Path, server: ServerUrls
+    ) -> None:
+        """Reading localStorage throws a SecurityError in a sandboxed frame."""
+        params = self._params(tmp_path)
+        params[1][0].prefs["network.dns.localDomains"] = "insecure.test"
+        canvas = ATTRIBUTION_STEALTH_SETTINGS[0]
+        params[1][0].stealth_js_instrument_settings = [
+            {**canvas, "object": "localStorage", "instrumentedName": "localStorage"},
+            canvas,
+        ]
+        db_path = _run_page(
+            params,
+            f"http://insecure.test:{server.port}/test_pages{SANDBOXED_FRAME_PAGE}",
+        )
+        assert _todataurl_count(db_path) == 1
 
     def test_image_document(self, tmp_path: Path, server: ServerUrls) -> None:
         """An image document has one more prototype than an HTML document."""
