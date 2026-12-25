@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>OpenWPM Stealth closed tab probe</title>
+</head>
+<body>
+<div id="results"></div>
+<script>
+/* Calls members of a popup and of its frame before and after the popup closes
+ * (TestStealthClosedTab). */
+const child = "stealth_frame_ownership_child.html?closed_";
+const loadOf = (target) => new Promise((resolve) => target.addEventListener("load", resolve, { once: true }));
+
+window.addEventListener("load", async () => {
+    const popup = window.open(child + "popup", "tab_closed", "width=100,height=100");
+    await loadOf(popup);
+    const frame = popup.document.createElement("iframe");
+    frame.src = child + "frame";
+    popup.document.body.appendChild(frame);
+    await loadOf(frame);
+    // Records nothing while open.
+    const silent = window.open("", "tab_closed_silent", "width=100,height=100");
+    const canvases = [popup, frame.contentWindow, silent].map((w) => w.document.createElement("canvas"));
+    popup.close();
+    silent.close();
+    while (!popup.closed || !silent.closed) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    // The parent process drops the tab some time after `closed` flips.
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    canvases[0].toDataURL("image/png", "after_popup");
+    canvases[1].toDataURL("image/png", "after_frame");
+    canvases[2].toDataURL("image/png", "after_silent");
+    document.getElementById("results").setAttribute("data-results", "{\"done\": true}");
+});
+</script>
+</body>
+</html>

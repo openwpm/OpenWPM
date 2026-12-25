@@ -90,6 +90,7 @@ ACCESSOR_PARITY_PAGE = "/stealth_accessor_parity.html"
 FRAME_OWNERSHIP_PAGE = "/stealth_frame_ownership.html"
 FIRST_LOAD_PAGE = "/stealth_first_load.html"
 DEAD_REALM_PAGE = "/stealth_dead_realm.html"
+TAB_CLOSED_PAGE = "/stealth_tab_closed.html"
 WINDOW_NAME_PAGE = "/stealth_window_name.html"
 HOST_OBJECTS_PAGE = "/stealth_host_objects.html"
 # Provokes errors THROUGH instrumented methods (a native DOMException, a built-in
@@ -1277,6 +1278,40 @@ class TestStealthHostObjects:
     def test_invented_brand(self, run: Tuple[Dict, Dict]) -> None:
         args = json.loads(run[1]["host_invented"][1])
         assert args == ["image/png", '"[object PluginArray]"']
+
+
+@pytest.mark.usefixtures("xpi", "server")
+class TestStealthClosedTab:
+    """Calls made after their tab closed keep its attribution."""
+
+    @pytest.fixture(scope="class")
+    def rows(
+        self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls
+    ) -> Dict[str, Tuple]:
+        params = _stealth_params(tmp_path_factory.mktemp("tab_closed"))
+        params[1][0].prefs["dom.disable_open_during_load"] = False
+        assert _collect_results(params, _page_url(server, TAB_CLOSED_PAGE))
+        rows = db_utils.query_db(
+            params[0].data_directory / "crawl-data.sqlite",
+            "SELECT arguments, window_id, tab_id, frame_id, top_level_url "
+            "FROM javascript WHERE symbol = 'HTMLCanvasElement.toDataURL'",
+            as_tuple=True,
+        )
+        return {json.loads(row[0])[1]: tuple(row[1:]) for row in rows}
+
+    @pytest.mark.parametrize("realm", ["popup", "frame"])
+    def test_attribution_survives(self, rows: Dict[str, Tuple], realm: str) -> None:
+        before = rows[f"ownership_closed_{realm}"]
+        window_id, tab_id, frame_id, top_level_url = before
+        assert window_id and tab_id
+        assert (frame_id != 0) == (realm == "frame")
+        assert top_level_url.endswith("?closed_popup")
+        assert rows[f"after_{realm}"] == before
+
+    def test_unknown_tab_is_null(self, rows: Dict[str, Tuple]) -> None:
+        """A realm whose first record arrives after its tab closed."""
+        window_id, tab_id, _, top_level_url = rows["after_silent"]
+        assert (window_id, tab_id, top_level_url) == (None, None, None)
 
 
 @pytest.mark.usefixtures("xpi", "server")

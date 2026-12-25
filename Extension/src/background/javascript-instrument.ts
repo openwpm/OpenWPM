@@ -78,7 +78,9 @@ export class JavascriptInstrument {
     // document_url is the current frame's document href
     // top_level_url is the top-level frame's document href
     update.document_url = escapeUrl(sender.url);
-    update.top_level_url = escapeUrl(tab?.url);
+    if (tab?.url !== undefined) {
+      update.top_level_url = escapeUrl(tab.url);
+    }
 
     if (data.operation === "call" && data.args && data.args.length > 0) {
       update.arguments = escapeString(JSON.stringify(data.args));

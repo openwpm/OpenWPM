@@ -43,8 +43,8 @@ function resourceProtocol() {
  * Bookkeeping: inner window id -> the process that hosted it and its tab and
  * frame, recorded while the window global is alive. A realm's members outlive
  * its window global (a removed frame, a document navigated away, cross-process
- * included), so later records reuse the entry. Bounded; an evicted entry falls
- * back to `attributeUnknown`.
+ * included) and its tab, so later records reuse the entry and the tab's last
+ * known state. Bounded; an evicted entry falls back to `attributeUnknown`.
  */
 const attributions = new Map();
 const MAX_ATTRIBUTIONS = 20000;
@@ -56,6 +56,19 @@ function tabIdOf(top) {
     browser &&
     ExtensionParent.apiManager.global.tabTracker.getBrowserData(browser);
   return tabData?.tabId > 0 ? tabData.tabId : 0;
+}
+
+/** What the collector reads of a `tabs.Tab`, or null once the tab is closed. */
+function tabState(tabId, extension) {
+  const tab = tabId && extension.tabManager.get(tabId, null)?.convert();
+  return tab
+    ? {
+        id: tab.id,
+        windowId: tab.windowId,
+        url: tab.url,
+        incognito: tab.incognito,
+      }
+    : null;
 }
 
 /**
@@ -120,12 +133,10 @@ function resolveSender(data, senderPid, extension) {
     if (attribution.pid !== senderPid) {
       return null;
     }
-    // `convert()` produces the same `tabs.Tab` shape a real MessageSender
-    // carries (id/windowId/url/incognito), which is all the collector reads.
-    sender.tab = attribution.tabId
-      ? (extension.tabManager.get(attribution.tabId, null)?.convert() ?? null)
-      : null;
-    sender.frameId = sender.tab ? attribution.frameId : 0;
+    sender.frameId = attribution.frameId;
+    attribution.tab =
+      tabState(attribution.tabId, extension) ?? attribution.tab ?? null;
+    sender.tab = attribution.tab;
   } catch (error) {
     console.error("OpenWPM: could not resolve stealth record sender", error);
   }
