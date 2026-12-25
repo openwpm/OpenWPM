@@ -93,6 +93,7 @@ DEAD_REALM_PAGE = "/stealth_dead_realm.html"
 TAB_CLOSED_PAGE = "/stealth_tab_closed.html"
 ERROR_FRAME_PAGE = "/stealth_error_frame.html"
 IMAGE_FRAME_PAGE = "/stealth_image_frame.html"
+PDF_FRAME_PAGE = "/stealth_pdf_frame.html"
 WINDOW_NAME_PAGE = "/stealth_window_name.html"
 HOST_OBJECTS_PAGE = "/stealth_host_objects.html"
 # Provokes errors THROUGH instrumented methods (a native DOMException, a built-in
@@ -1317,22 +1318,21 @@ class TestStealthClosedTab:
 
 
 @pytest.mark.usefixtures("xpi", "server")
-class TestStealthErrorPages:
-    """Firefox's own error pages are not site activity."""
+class TestStealthBrowserPages:
+    """Firefox's own error pages and PDF viewer are not site activity."""
 
-    def test_error_frame_is_not_recorded(
-        self, tmp_path: Path, server: ServerUrls
+    @pytest.mark.parametrize("page", [ERROR_FRAME_PAGE, PDF_FRAME_PAGE])
+    def test_frame_is_not_recorded(
+        self, tmp_path: Path, server: ServerUrls, page: str
     ) -> None:
-        db_path = _run_page(
-            _stealth_params(tmp_path), _page_url(server, ERROR_FRAME_PAGE)
-        )
+        db_path = _run_page(_stealth_params(tmp_path), _page_url(server, page))
         urls = {
             url
             for (url,) in db_utils.query_db(
                 db_path, "SELECT document_url FROM javascript", as_tuple=True
             )
         }
-        assert urls == {_page_url(server, ERROR_FRAME_PAGE)}
+        assert urls == {_page_url(server, page)}
 
     def test_failed_visit_records_nothing(self, tmp_path: Path) -> None:
         db_path = _run_page(_stealth_params(tmp_path), "http://openwpm-test.invalid/")
