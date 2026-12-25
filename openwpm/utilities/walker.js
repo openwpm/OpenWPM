@@ -434,25 +434,48 @@ function isConstructor(f) {
 // it is requested as a member of its parent.
 const functions = [];
 
+// The global name by which the stealth instrument resolves ``object`` itself, as
+// needed to hook its own members, or null. Mirrors getPageObjectInContext in
+// Extension/src/stealth/instrument.ts, which prefers window[name].prototype.
+function instanceName(expression, object) {
+  const name = expression.replace(/^window\./, "");
+  try {
+    return window[name] === object && !object.prototype ? name : null;
+  } catch (e) {
+    return null;
+  }
+}
+
 function recordFunction(f, setting) {
-  const requested = setting.logSettings.propertiesToInstrument;
-  const split = /^(.+)\.([\w$]+)$/.exec(setting.object);
+  const { propertiesToInstrument, nonExistingPropertiesToInstrument } =
+    setting.logSettings;
+  const requested = propertiesToInstrument || [];
+  // "parent.member" or "parent['member']"
+  const split = /^(.+?)(?:\.([\w$]+)|\[(['"])([\w$]+)\3\])$/.exec(setting.object);
+  const parent = split && eval(split[1]);
+  // A function object holds statics, or inherits from Function.prototype.
+  const isFunctionMember =
+    typeof parent === "function" && parent !== window.Function.prototype;
   const isRequested =
-    requested !== null && !requested.length && !isConstructor(f) && !!split;
+    propertiesToInstrument !== null &&
+    !requested.length &&
+    !isConstructor(f) &&
+    !!split &&
+    !isFunctionMember;
   functions.push({
     path: setting.instrumentedName,
     name: f.name,
     isConstructor: isConstructor(f),
+    isFunctionMember: isFunctionMember,
     isRequested: isRequested,
-    requested: requested || [],
+    members: requested.concat(nonExistingPropertiesToInstrument),
   });
   if (isRequested) {
-    const parent = eval(split[1]);
     recordNode(
       parent,
       split[1],
-      [split[2]],
-      parent === window ? "window" : null,
+      [split[2] || split[4]],
+      instanceName(split[1], parent),
       setting.instrumentedName,
     );
   }
@@ -486,25 +509,12 @@ for (const setting of settings) {
     });
     continue;
   }
-  // Whether the stealth instrument can resolve this top-level node DIRECTLY as an
-  // instance (window[objectString], with no constructor .prototype redirection) —
-  // the path needed to hook a [Global] object's instance-own members
-  // (window.fetch etc.). Mirrors getPageObjectInContext in
-  // Extension/src/stealth/instrument.ts: window[name].prototype || window[name].
-  // A constructor string (e.g. "Navigator") is excluded because window[name]
-  // .prototype is truthy, so getPageObjectInContext would resolve the PROTOTYPE,
-  // not the instance.
-  let instanceObjectName = null;
-  try {
-    const name = setting.object.replace(/^window\./, "");
-    const resolved = window[name];
-    if (resolved === object && !resolved.prototype) {
-      instanceObjectName = name;
-    }
-  } catch (e) {
-    instanceObjectName = null;
-  }
-  walk(object, setting.instrumentedName, setting.logSettings, instanceObjectName);
+  walk(
+    object,
+    setting.instrumentedName,
+    setting.logSettings,
+    instanceName(setting.object, object),
+  );
 }
 
 return JSON.stringify({

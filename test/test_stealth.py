@@ -5044,6 +5044,41 @@ def test_migration_of_namespace_objects() -> None:
     }
 
 
+def test_migration_of_unusual_function_entries() -> None:
+    settings, untranslated = legacy_settings_to_stealth(
+        [
+            "window['atob']",
+            "window.Math.random",
+            "window.Date.prototype.getTimezoneOffset",
+            {"window.btoa": {"nonExistingPropertiesToInstrument": ["probe"]}},
+            "window.document['toString']",
+            "window.fetch.call",
+            "window.Date.toString",
+            "window.URL.createObjectURL",
+        ]
+    )
+    assert [
+        (
+            e["object"],
+            e["logSettings"]["propertiesToInstrument"],
+            e["logSettings"]["nonExistingPropertiesToInstrument"],
+        )
+        for e in settings
+    ] == [
+        ("window", ["atob"], []),
+        ("Math", ["random"], []),
+        ("Date", ["getTimezoneOffset"], []),
+        ("window", ["btoa"], []),
+    ]
+    assert {u.path for u in untranslated if u.action_required} == {
+        "window.btoa.probe",
+        "window.document.toString",
+        "window.fetch.call",
+        "window.Date.toString",
+        "window.URL.createObjectURL",
+    }
+
+
 def test_migration_of_function_entries() -> None:
     """A function is requested as a member of its parent, never as the page's
     Function.prototype; a constructor and a function's members are reported."""
