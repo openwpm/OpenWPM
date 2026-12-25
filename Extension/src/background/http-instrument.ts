@@ -240,6 +240,7 @@ export class HttpInstrument {
     crawlID: number,
     eventOrdinal: number,
   ) {
+    const visitId = this.dataReceiver.getVisitId();
     const tab =
       details.tabId > -1
         ? await browser.tabs.get(details.tabId)
@@ -420,7 +421,7 @@ export class HttpInstrument {
     update.frame_ancestors = escapeString(
       JSON.stringify(details.frameAncestors),
     );
-    this.dataReceiver.saveRecord("http_requests", update);
+    this.dataReceiver.saveRecord("http_requests", update, visitId);
   }
 
   /**
@@ -460,6 +461,7 @@ export class HttpInstrument {
     crawlID: number,
     eventOrdinal: number,
   ) {
+    const visitId = this.dataReceiver.getVisitId();
     /*
     console.log(
       "onBeforeRedirectHandler (previously httpRequestHandler)",
@@ -557,7 +559,7 @@ export class HttpInstrument {
       time_stamp: new Date(details.timeStamp).toISOString(),
     };
 
-    this.dataReceiver.saveRecord("http_redirects", httpRedirect);
+    this.dataReceiver.saveRecord("http_redirects", httpRedirect, visitId);
   }
 
   /*
@@ -567,6 +569,7 @@ export class HttpInstrument {
   private async logWithResponseBody(
     details: browser.webRequest._OnBeforeRequestDetails,
     update: HttpResponse,
+    visitId: number | null,
   ) {
     const pendingResponse = this.getPendingResponse(details.requestId);
     try {
@@ -575,7 +578,7 @@ export class HttpInstrument {
       const contentHash = await responseBodyListener.getContentHash();
       this.dataReceiver.saveContent(respBody, escapeString(contentHash));
       update.content_hash = contentHash;
-      this.dataReceiver.saveRecord("http_responses", update);
+      this.dataReceiver.saveRecord("http_responses", update, visitId);
     } catch (err) {
       /*
       // TODO: Refactor to corresponding webext logic or discard
@@ -591,7 +594,7 @@ export class HttpInstrument {
           `${error.name}: ${error.message}\n${error.stack ?? "(no stack available)"}`,
       );
       update.content_hash = "<error>";
-      this.dataReceiver.saveRecord("http_responses", update);
+      this.dataReceiver.saveRecord("http_responses", update, visitId);
     }
   }
 
@@ -602,6 +605,7 @@ export class HttpInstrument {
     eventOrdinal: number,
     saveContent: SaveContentOption,
   ) {
+    const visitId = this.dataReceiver.getVisitId();
     /*
     console.log(
       "onCompletedHandler (previously httpRequestHandler)",
@@ -662,9 +666,9 @@ export class HttpInstrument {
     update.location = parsedHeaders.location;
 
     if (this.shouldSaveContent(saveContent, details.type)) {
-      this.logWithResponseBody(details, update);
+      this.logWithResponseBody(details, update, visitId);
     } else {
-      this.dataReceiver.saveRecord("http_responses", update);
+      this.dataReceiver.saveRecord("http_responses", update, visitId);
     }
   }
 

@@ -100,6 +100,7 @@ export class DnsInstrument {
     details: WebRequestOnHeadersReceivedDetails,
     crawlID: number,
   ) {
+    const visitId = this.dataReceiver.getVisitId();
     // Create and populate DnsResolve object
     const dnsRecord = {} as DnsResolved;
     dnsRecord.browser_id = crawlID;
@@ -119,7 +120,7 @@ export class DnsInstrument {
     dnsRecord.addresses = record.addresses.toString();
     dnsRecord.canonical_name = record.canonicalName;
     dnsRecord.is_TRR = record.isTRR;
-    this.dataReceiver.saveRecord("dns_responses", dnsRecord);
+    this.dataReceiver.saveRecord("dns_responses", dnsRecord, visitId);
   }
 
   private onErrorOccurredDnsHandler(

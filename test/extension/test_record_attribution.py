@@ -1,0 +1,73 @@
+from pathlib import Path
+from sqlite3 import Row
+from typing import cast
+
+from openwpm.utilities import db_utils
+
+from ..conftest import FullConfig, TaskManagerCreator
+from ..utilities import ServerUrls
+
+URL_COLUMNS = {
+    "http_requests": "url",
+    "http_responses": "url",
+    "http_redirects": "old_request_url",
+    "navigations": "url",
+    "dns_responses": "redirect_url",
+}
+
+
+def _config(params: FullConfig, extension_code: str) -> FullConfig:
+    manager_params, browser_params = params
+    manager_params.num_browsers = 1
+    browser_params[0].http_instrument = True
+    browser_params[0].navigation_instrument = True
+    browser_params[0].dns_instrument = True
+    browser_params[0].custom_params["pre_instrumentation_code"] = extension_code
+    return manager_params, browser_params[:1]
+
+
+def _rows(db: Path, table: str, url_part: str) -> list[Row]:
+    rows = db_utils.query_db(
+        db,
+        f"SELECT * FROM {table} WHERE {URL_COLUMNS[table]} LIKE ?",
+        (f"%{url_part}%",),
+    )
+    return cast("list[Row]", rows)
+
+
+def test_late_record_keeps_its_visit(
+    default_params: FullConfig,
+    task_manager_creator: TaskManagerCreator,
+    server: ServerUrls,
+) -> None:
+    """Records of the first visit are only complete during the second one."""
+    params = _config(
+        default_params,
+        """
+        const late = (fn) => async (...args) => {
+          const result = await fn(...args);
+          await new Promise((resolve) => setTimeout(resolve, 9000));
+          return result;
+        };
+        browser.tabs.get = late(browser.tabs.get);
+        browser.dns.resolve = late(browser.dns.resolve);
+        """,
+    )
+    manager, db = task_manager_creator(params)
+    urls = [
+        f"{server.base_nopath}/MAGIC_REDIRECT/{page}?dst=/test_pages/{page}.html"
+        for page in ("simple_a", "simple_b")
+    ]
+    manager.get(urls[0])
+    manager.get(urls[1], sleep=15)
+    manager.close()
+
+    visits = {
+        row["site_url"]: row["visit_id"]
+        for row in cast("list[Row]", db_utils.query_db(db, "SELECT * FROM site_visits"))
+    }
+    for table in URL_COLUMNS:
+        for url, page in zip(urls, ("simple_a", "simple_b")):
+            visit_ids = {row["visit_id"] for row in _rows(db, table, page)}
+            assert visit_ids == {visits[url]}, (table, page)
+    assert not db_utils.query_db(db, "SELECT * FROM incomplete_visits")
