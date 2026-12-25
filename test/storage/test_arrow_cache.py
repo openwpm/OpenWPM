@@ -6,6 +6,7 @@ from pandas import DataFrame
 from pyarrow import Table
 
 from openwpm.mp_logger import MPLogger
+from openwpm.storage import arrow_storage
 from openwpm.storage.arrow_storage import CACHE_SIZE
 from openwpm.storage.in_memory_storage import MemoryArrowProvider
 from openwpm.storage.storage_providers import TableName
@@ -74,3 +75,31 @@ async def test_flush_can_be_retried_after_failed_write() -> None:
     await asyncio.wait_for(prov.flush_cache(), timeout=5)
     await asyncio.wait_for(token, timeout=5)
     assert written == [("crawl_history", 1), ("callstacks", 1)]
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+async def test_finalize_survives_failed_cache_flush(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(arrow_storage, "CACHE_SIZE", 0)
+    written = []
+
+    class FlakyProvider(MemoryArrowProvider):
+        fail = True
+
+        async def write_table(self, table_name: TableName, table: Table) -> None:
+            if self.fail:
+                self.fail = False
+                raise OSError("503 SlowDown")
+            written.extend(table["visit_id"].to_pylist())
+
+    prov = FlakyProvider()
+    await prov.init()
+    tokens = []
+    for visit_id in (VisitId(1), VisitId(2)):
+        row = {"visit_id": visit_id, "browser_id": 1}
+        await prov.store_record(TableName("crawl_history"), visit_id, row)
+        tokens.append(await prov.finalize_visit_id(visit_id))
+    await asyncio.wait_for(asyncio.gather(*tokens), timeout=5)
+    assert written == [1, 2]

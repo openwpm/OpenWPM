@@ -129,7 +129,12 @@ class ArrowProvider(StructuredStorageProvider):
             self.flush_events.append(event)
 
             if self._is_cache_full():
-                await self.flush_cache(self.storing_lock)
+                try:
+                    await self.flush_cache(self.storing_lock)
+                except Exception:
+                    # The batches and events are kept, so the next flush retries.
+                    # Raising would cost the caller this visit's token.
+                    self.logger.error("Failed to flush the full cache", exc_info=True)
 
             async def wait_on_condition(e: asyncio.Event) -> None:
                 await e.wait()
