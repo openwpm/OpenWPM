@@ -136,6 +136,19 @@ class MyHandler(SimpleHTTPRequestHandler):
                 time.sleep(0.5)
             return
 
+        # 4. Answer `/SET_COOKIE/?c=<cookie>&c=<cookie>...` with a `Set-Cookie`
+        # header per `c`, and a document that also writes to localStorage.
+        if self.path.startswith("/SET_COOKIE/"):
+            body = b"<!doctype html><script>localStorage.beside_cookie = 1</script>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            for cookie in parse_qs(urlparse(self.path).query).get("c", []):
+                self.send_header("Set-Cookie", cookie)
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
         # Otherwise, return file from disk
         return SimpleHTTPRequestHandler.do_GET(self, *args, **kwargs)
 
