@@ -1,6 +1,8 @@
 import fcntl
 import logging
+import sys
 import threading
+import time
 from collections import defaultdict
 from functools import partial
 from pathlib import Path
@@ -8,11 +10,14 @@ from typing import DefaultDict, Dict, List
 from unittest.mock import Mock
 
 import pytest
+from pyarrow import Table
 
 from openwpm.command_sequence import CommandSequence
+from openwpm.storage import storage_controller
 from openwpm.storage.local_storage import LocalArrowProvider
+from openwpm.storage.sql_provider import SQLiteStorageProvider
 from openwpm.storage.storage_controller import DataSocket, StorageControllerHandle
-from openwpm.storage.storage_providers import TableName
+from openwpm.storage.storage_providers import StructuredStorageProvider, TableName
 from openwpm.task_manager import TaskManager
 from openwpm.types import VisitId
 from openwpm.utilities.multiprocess_utils import Process
@@ -27,9 +32,9 @@ VISIT_IDS = [VisitId(2**52 + i) for i in range(NUM_VISITS)]
 class Crawl:
     """A TaskManager without browsers, and the callback invocations per visit"""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, provider: StructuredStorageProvider) -> None:
         self.calls: DefaultDict[VisitId, List[bool]] = defaultdict(list)
-        handle = StorageControllerHandle(LocalArrowProvider(path), None)
+        handle = StorageControllerHandle(provider, None)
         pipe = handle.completion_queue._writer.fileno()
         fcntl.fcntl(pipe, fcntl.F_SETPIPE_SZ, 4096)
         handle.launch()
@@ -49,11 +54,14 @@ class Crawl:
         manager.callback_thread = threading.Thread(
             target=manager._mark_command_sequences_complete, daemon=True
         )
+        manager.callback_thread.start()
 
     def callback(self, visit_id: VisitId, success: bool) -> None:
         self.calls[visit_id].append(success)
         if visit_id == VISIT_IDS[0]:
             raise ValueError("raised by the first callback")
+        if visit_id == VISIT_IDS[1]:
+            sys.exit("raised by the second callback")
 
     def add_callbacks(self, visit_ids: List[VisitId]) -> None:
         for visit_id in visit_ids:
@@ -61,14 +69,13 @@ class Crawl:
                 "https://example.com", callback=partial(self.callback, visit_id)
             )
 
-    def store_visits(self) -> None:
-        for visit_id in VISIT_IDS:
+    def store_visits(self, visit_ids: List[VisitId]) -> None:
+        for visit_id in visit_ids:
             data = {"browser_id": 1, "site_url": "https://example.com"}
             self.manager.sock.store_record(TableName("site_visits"), visit_id, data)
             self.manager.sock.finalize_visit_id(visit_id, True)
 
     def close(self) -> None:
-        self.manager.callback_thread.start()
         closer = threading.Thread(target=self.manager.close, daemon=True)
         closer.start()
         closer.join(40)
@@ -83,9 +90,9 @@ class Crawl:
 def test_visits_reported_at_shutdown(
     tmp_path: Path, with_callback: List[VisitId]
 ) -> None:
-    crawl = Crawl(tmp_path)
+    crawl = Crawl(LocalArrowProvider(tmp_path))
     crawl.add_callbacks(with_callback)
-    crawl.store_visits()
+    crawl.store_visits(VISIT_IDS)
     crawl.close()
     assert crawl.process.exitcode == 0
     expected: Dict[VisitId, List[bool]] = {v: [True] for v in with_callback}
@@ -93,8 +100,48 @@ def test_visits_reported_at_shutdown(
 
 
 def test_unreported_visits_fail(tmp_path: Path) -> None:
-    crawl = Crawl(tmp_path)
+    crawl = Crawl(LocalArrowProvider(tmp_path))
     crawl.add_callbacks(VISIT_IDS[:2])
     crawl.process.kill()
     crawl.close()
     assert crawl.calls == {v: [False] for v in VISIT_IDS[:2]}
+
+
+def test_storage_is_killed_after_timeout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Nothing may be stored after its visit was reported as failed"""
+    monkeypatch.setattr(storage_controller, "SHUTDOWN_TIMEOUT", 10)
+
+    class StuckProvider(LocalArrowProvider):
+        async def write_table(self, table_name: TableName, table: Table) -> None:
+            time.sleep(1000)
+
+    crawl = Crawl(StuckProvider(tmp_path))
+    crawl.add_callbacks(VISIT_IDS[:3])
+    crawl.store_visits(VISIT_IDS[:3])
+    crawl.close()
+    assert not crawl.process.is_alive()
+    assert crawl.calls == {v: [False] for v in VISIT_IDS[:3]}
+
+
+def test_close_from_callback_is_refused(tmp_path: Path) -> None:
+    crawl = Crawl(SQLiteStorageProvider(tmp_path / "crawl.sqlite"))
+    errors = []
+    called = threading.Event()
+
+    def callback(success: bool) -> None:
+        try:
+            crawl.manager.close()
+        except RuntimeError as e:
+            errors.append(str(e))
+        called.set()
+
+    crawl.manager.unsaved_command_sequences[VISIT_IDS[2]] = CommandSequence(
+        "https://example.com", callback=callback
+    )
+    crawl.store_visits([VISIT_IDS[2]])
+    assert called.wait(20)
+    assert errors == ["Cannot close the TaskManager from a callback"]
+    crawl.close()
+    assert crawl.process.exitcode == 0

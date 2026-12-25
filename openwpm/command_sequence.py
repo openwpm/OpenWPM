@@ -63,6 +63,7 @@ class CommandSequence:
             successfully, `True` will be passed to the callback.
             Otherwise `False` will be passed. A value of `False` indicates
             that the data saved from the site visit may be incomplete or empty.
+            It must not close the TaskManager.
         """
         self.url = url
         self.reset = reset

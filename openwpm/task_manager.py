@@ -325,6 +325,9 @@ class TaskManager:
             If `True` the function will wait for all active
             `CommandSequences` to finish before shutting down
         """
+        if threading.current_thread() is getattr(self, "callback_thread", None):
+            # It has to keep reading completions for the storage controller to exit
+            raise RuntimeError("Cannot close the TaskManager from a callback")
         if self.closing:
             return
         self.closing = True
@@ -434,7 +437,7 @@ class TaskManager:
         self.logger.debug("Invoking callback of visit_id %d", visit_id)
         try:
             cs.mark_done(successful)
-        except Exception:
+        except BaseException:  # sys.exit() would end only this thread
             self.logger.error("Callback of visit_id %d failed", visit_id, exc_info=True)
 
     def execute_command_sequence(
