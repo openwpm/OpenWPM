@@ -226,13 +226,18 @@ function sharedData() {
   return (Services.cpmm ?? Services.ppmm).sharedData;
 }
 
+/** Firefox's own documents that do not have a system principal. */
+const BROWSER_PAGE = /^(about:(neterror|certerror)\b|chrome:)/;
+
 /** Only content is measured; leave privileged and extension documents alone. */
 function isContentWindow(win) {
   const principal = win.document?.nodePrincipal;
-  if (!principal || principal.isSystemPrincipal || principal.addonPolicy) {
-    return false;
-  }
-  return true;
+  return Boolean(
+    principal &&
+    !principal.isSystemPrincipal &&
+    !principal.addonPolicy &&
+    !BROWSER_PAGE.test(win.document.documentURI),
+  );
 }
 
 /**
