@@ -34,7 +34,7 @@ def test_js_profile_cookies(
     # Run the test crawl
     manager_params, browser_params = default_params
     for browser_param in browser_params:
-        browser_param.cookie_instrument = True
+        browser_param.storage_instrument = True
     manager, db = task_manager_creator((manager_params, browser_params))
     url = server.base + "/js_cookie.html"
     cs = command_sequence.CommandSequence(url)

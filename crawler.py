@@ -14,7 +14,8 @@ import sentry_sdk
 
 from openwpm import mp_logger
 from openwpm.command_sequence import CommandSequence
-from openwpm.config import BrowserParams, ManagerParams
+from openwpm.config import COOKIE_INSTRUMENT_ERROR, BrowserParams, ManagerParams
+from openwpm.errors import ConfigError
 from openwpm.storage.cloud_storage.gcp_storage import (
     GcsStructuredProvider,
     GcsUnstructuredProvider,
@@ -29,6 +30,15 @@ from openwpm.storage.storage_providers import (
 )
 from openwpm.task_manager import TaskManager
 from openwpm.utilities import rediswq
+
+# Permanent: ignoring the old name would silently change what is recorded.
+if "COOKIE_INSTRUMENT" in os.environ:
+    raise ConfigError(
+        COOKIE_INSTRUMENT_ERROR.format(
+            name="The environment variable COOKIE_INSTRUMENT",
+            replacement="STORAGE_INSTRUMENT",
+        )
+    )
 
 # Configuration via environment variables
 # Crawler specific config
@@ -62,7 +72,7 @@ DISPLAY_MODE = os.getenv("DISPLAY_MODE", "headless")
 assert DISPLAY_MODE in ["headless", "xvfb", "native"]
 DISPLAY_MODE = typing.cast(Literal["headless", "xvfb", "native"], DISPLAY_MODE)
 HTTP_INSTRUMENT = os.getenv("HTTP_INSTRUMENT", "1") == "1"
-COOKIE_INSTRUMENT = os.getenv("COOKIE_INSTRUMENT", "1") == "1"
+STORAGE_INSTRUMENT = os.getenv("STORAGE_INSTRUMENT", "1") == "1"
 NAVIGATION_INSTRUMENT = os.getenv("NAVIGATION_INSTRUMENT", "1") == "1"
 JS_INSTRUMENT = os.getenv("JS_INSTRUMENT", "1") == "1"
 CALLSTACK_INSTRUMENT = os.getenv("CALLSTACK_INSTRUMENT", "0") == "1"
@@ -91,7 +101,7 @@ browser_params = [BrowserParams() for _ in range(NUM_BROWSERS)]
 for i in range(NUM_BROWSERS):
     browser_params[i].display_mode = DISPLAY_MODE
     browser_params[i].http_instrument = HTTP_INSTRUMENT
-    browser_params[i].cookie_instrument = COOKIE_INSTRUMENT
+    browser_params[i].storage_instrument = STORAGE_INSTRUMENT
     browser_params[i].navigation_instrument = NAVIGATION_INSTRUMENT
     browser_params[i].callstack_instrument = CALLSTACK_INSTRUMENT
     browser_params[i].js_instrument = JS_INSTRUMENT
@@ -154,7 +164,7 @@ if SENTRY_DSN:
     scope.set_tag("S3_BUCKET" if USE_S3 else "GCS_BUCKET", BUCKET)
     scope.set_tag("DISPLAY_MODE", DISPLAY_MODE)
     scope.set_tag("HTTP_INSTRUMENT", HTTP_INSTRUMENT)
-    scope.set_tag("COOKIE_INSTRUMENT", COOKIE_INSTRUMENT)
+    scope.set_tag("STORAGE_INSTRUMENT", STORAGE_INSTRUMENT)
     scope.set_tag("NAVIGATION_INSTRUMENT", NAVIGATION_INSTRUMENT)
     scope.set_tag("JS_INSTRUMENT", JS_INSTRUMENT)
     scope.set_tag("JS_INSTRUMENT_SETTINGS", JS_INSTRUMENT_SETTINGS)
