@@ -102,6 +102,18 @@ class BrowserParams(DataClassJsonMixin):
     """
 
     storage_instrument: bool = True
+    storage_value_inline_limit: Optional[int] = None
+    """Longest localStorage or sessionStorage value, in UTF-8 bytes, that
+    ``storage_changes`` holds inline. A longer one goes to the unstructured
+    storage provider, under the hash in ``old_value_hash`` or
+    ``new_value_hash``. ``LevelDbProvider`` suits many small to medium values.
+    ``None`` keeps every value inline, cut to 65536 characters. Cookies are
+    always inline and complete.
+
+    Any limit, however small, makes large writes slower for the page, which can
+    measure it: values then leave its process in full, which blocks its main
+    thread for about 5 ms per write of a 1M character value over another one,
+    against 0.3 ms with ``None``."""
     js_instrument: bool = False
     js_instrument_settings: List[Union[str, dict]] = field(
         default_factory=lambda: ["collection_fingerprinting"]
@@ -366,6 +378,15 @@ def validate_browser_params(browser_params: BrowserParams) -> None:
                 "stealth_js_instrument requires Fission: with "
                 "fission.autostart=False, pages loaded into a content process "
                 "started before the extension was installed record no JS calls."
+            )
+
+        limit = browser_params.storage_value_inline_limit
+        if limit is not None and (
+            not isinstance(limit, int) or isinstance(limit, bool) or limit < 0
+        ):
+            raise ConfigError(
+                "BrowserParams.storage_value_inline_limit must be None or a "
+                f"non-negative number of bytes, not {limit!r}."
             )
 
         if not isinstance(browser_params.save_content, bool) and not isinstance(

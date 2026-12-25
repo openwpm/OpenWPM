@@ -166,6 +166,9 @@ CREATE TABLE IF NOT EXISTS javascript(
 # Lone surrogates in local and session keys and values are written as \uXXXX.
 # Longer keys and values are cut to 65536 UTF-16 units (65535 where a surrogate
 # pair would be split). Then, and only then, *_full_length is the length they had.
+# With storage_value_inline_limit no value is cut. A local or session value over
+# the limit is NULL here, and *_hash is the SHA-256 it is stored under in the
+# unstructured storage.
  */
 CREATE TABLE IF NOT EXISTS storage_changes(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -186,8 +189,10 @@ CREATE TABLE IF NOT EXISTS storage_changes(
   key_full_length INTEGER,
   old_value TEXT,
   old_value_full_length INTEGER,
+  old_value_hash TEXT,
   new_value TEXT,
   new_value_full_length INTEGER,
+  new_value_hash TEXT,
   change_cause TEXT,
   expiry DATETIME,
   is_http_only INTEGER,

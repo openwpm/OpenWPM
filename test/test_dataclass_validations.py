@@ -211,3 +211,14 @@ def test_crawler_rejects_cookie_instrument(value):
     assert result.returncode != 0
     assert "ConfigError: The environment variable COOKIE_INSTRUMENT" in result.stderr
     assert "Use STORAGE_INSTRUMENT" in result.stderr
+
+
+@pytest.mark.parametrize("limit", [-1, True, 1.5, "10"])
+def test_invalid_storage_value_inline_limit(limit):
+    with pytest.raises(ConfigError, match="storage_value_inline_limit"):
+        validate_browser_params(BrowserParams(storage_value_inline_limit=limit))
+
+
+@pytest.mark.parametrize("limit", [None, 0, 1024])
+def test_valid_storage_value_inline_limit(limit):
+    validate_browser_params(BrowserParams(storage_value_inline_limit=limit))

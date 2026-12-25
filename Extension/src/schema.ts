@@ -185,8 +185,10 @@ export interface StorageChangeRecord {
   key_full_length?: number;
   old_value?: string;
   old_value_full_length?: number;
+  old_value_hash?: string;
   new_value?: string;
   new_value_full_length?: number;
+  new_value_hash?: string;
   change_cause?: OnChangedCause;
   expiry?: DateTime;
   is_http_only?: boolean;

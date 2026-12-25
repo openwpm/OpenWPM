@@ -147,7 +147,10 @@
             for (const [observer, topic] of WINDOW_OBSERVERS) {
               Services.obs.addObserver(observer, topic);
             }
-            loadedScript = processScript(maxKeyLength, maxValueLength);
+            loadedScript = processScript(
+              maxKeyLength,
+              maxValueLength ?? Number.MAX_SAFE_INTEGER,
+            );
             Services.ppmm.loadProcessScript(loadedScript, true);
           },
 

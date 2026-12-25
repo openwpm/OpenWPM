@@ -5,11 +5,14 @@ from pathlib import Path
 from typing import Any, Callable, Coroutine
 
 import pytest
+from fsspec.implementations.memory import MemoryFileSystem
 from multiprocess import Process
 from pandas import DataFrame
 from pyarrow.parquet import ParquetDataset
 
 from openwpm.storage import arrow_storage
+from openwpm.storage.cloud_storage.gcp_storage import GcsUnstructuredProvider
+from openwpm.storage.cloud_storage.s3_storage import S3UnstructuredProvider
 from openwpm.storage.in_memory_storage import (
     MemoryArrowProvider,
     MemoryStructuredProvider,
@@ -157,6 +160,34 @@ def test_memory_unstructured_provider_is_readable_after_exit() -> None:
     provider.handle.poll_queue()
     (stored,) = provider.handle.storage["test"]
     assert len(stored) == len(blob)
+
+
+@pytest.mark.parametrize(
+    "provider",
+    [
+        S3UnstructuredProvider("bucket", "blobs"),
+        GcsUnstructuredProvider("project", "bucket", "blobs"),
+    ],
+    ids=["s3", "gcs"],
+)
+@pytest.mark.asyncio
+async def test_cloud_providers_upload_a_blob_once(
+    provider: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file_system = MemoryFileSystem()
+    uploads = []
+
+    def open_file(path: str, mode: str) -> Any:
+        uploads.append(path)
+        return MemoryFileSystem.open(file_system, path, mode=mode)
+
+    monkeypatch.setattr(file_system, "open", open_file)
+    provider.file_system = file_system
+    for _ in range(3):
+        await provider.store_blob("hash", b"value")
+    assert uploads == ["bucket/blobs/hash"]
+    assert file_system.cat("bucket/blobs/hash") == b"value"
+    file_system.rm("bucket", recursive=True)
 
 
 @pytest.mark.asyncio

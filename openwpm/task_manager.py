@@ -21,7 +21,7 @@ from openwpm.config import (
 from .browser_manager import BrowserManagerHandle
 from .command_sequence import CommandSequence
 from .deploy_browsers.deploy_firefox import check_extension
-from .errors import BrowserCrashError, CommandExecutionError
+from .errors import BrowserCrashError, CommandExecutionError, ConfigError
 from .js_instrumentation import (
     clean_js_instrumentation_settings,
     clean_stealth_js_instrumentation_settings,
@@ -76,6 +76,14 @@ class TaskManager:
         """
 
         validate_crawl_configs(manager_params_temp, browser_params_temp)
+        if unstructured_storage_provider is None and any(
+            params.storage_instrument and params.storage_value_inline_limit is not None
+            for params in browser_params_temp
+        ):
+            raise ConfigError(
+                "BrowserParams.storage_value_inline_limit requires an "
+                "unstructured storage provider."
+            )
         check_extension()
         manager_params = ManagerParamsInternal.from_dict(manager_params_temp.to_dict())
         browser_params = [

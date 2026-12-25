@@ -79,8 +79,10 @@ declare namespace browser.storageInstrument {
   }
   export function enable(
     maxKeyLength: number,
-    maxValueLength: number,
+    maxValueLength: number | null,
   ): Promise<void>;
+  /** Hex digest, computed synchronously. */
+  export function sha256(buffer: ArrayBuffer): string;
   export const onChanged: {
     addListener(receiver: (change: StorageChange) => void): void;
     removeListener(receiver: (change: StorageChange) => void): void;

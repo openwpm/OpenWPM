@@ -93,7 +93,10 @@ async function main() {
     const cookieInstrument = new CookieInstrument(loggingDB);
     cookieInstrument.run(config.browser_id);
     const webStorageInstrument = new WebStorageInstrument(loggingDB);
-    await webStorageInstrument.run(config.browser_id);
+    await webStorageInstrument.run(
+      config.browser_id,
+      config.storage_value_inline_limit ?? null,
+    );
   }
 
   if (config.stealth_js_instrument) {
