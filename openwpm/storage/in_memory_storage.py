@@ -10,9 +10,10 @@ import asyncio
 import logging
 from asyncio import Event, Lock, Task
 from collections import defaultdict
+from queue import Queue
 from typing import Any, DefaultDict, Dict, List
 
-from multiprocess import Queue
+from multiprocess import Manager
 from pyarrow import Table
 
 from openwpm.types import VisitId
@@ -23,6 +24,13 @@ from .storage_providers import (
     TableName,
     UnstructuredStorageProvider,
 )
+
+
+def create_queue() -> Queue[Any]:
+    """A process storing into a multiprocess.Queue cannot exit until its data
+    fits into the pipe, but tests read only after it exited. A manager's queue
+    lives in a process of its own."""
+    return Manager().Queue()
 
 
 class MemoryStructuredProvider(StructuredStorageProvider):
@@ -40,7 +48,7 @@ class MemoryStructuredProvider(StructuredStorageProvider):
 
     def __init__(self) -> None:
         super().__init__()
-        self.queue = Queue()
+        self.queue = create_queue()
         self.handle = MemoryProviderHandle(self.queue)
         self.logger = logging.getLogger("openwpm")
         self.cache1: DefaultDict[
@@ -125,7 +133,7 @@ class MemoryUnstructuredProvider(UnstructuredStorageProvider):
 
     def __init__(self) -> None:
         self.storage: Dict[str, bytes] = {}
-        self.queue = Queue()
+        self.queue = create_queue()
         self.handle = MemoryProviderHandle(self.queue)
 
     async def store_blob(
@@ -153,7 +161,7 @@ class MemoryUnstructuredProvider(UnstructuredStorageProvider):
 class MemoryArrowProvider(ArrowProvider):
     def __init__(self) -> None:
         super().__init__()
-        self.queue = Queue()
+        self.queue = create_queue()
         self.handle = MemoryProviderHandle(self.queue)
 
     async def write_table(self, table_name: TableName, table: Table) -> None:

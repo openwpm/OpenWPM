@@ -1,11 +1,18 @@
 import asyncio
 import sqlite3
 from pathlib import Path
+from typing import Any, Coroutine
 
 import pytest
+from multiprocess import Process
 from pandas import DataFrame
 from pyarrow.parquet import ParquetDataset
 
+from openwpm.storage.in_memory_storage import (
+    MemoryArrowProvider,
+    MemoryStructuredProvider,
+    MemoryUnstructuredProvider,
+)
 from openwpm.storage.local_storage import LocalArrowProvider
 from openwpm.storage.sql_provider import SQLiteStorageProvider
 from openwpm.storage.storage_controller import INVALID_VISIT_ID
@@ -16,7 +23,12 @@ from openwpm.storage.storage_providers import (
 )
 from openwpm.types import VisitId
 
-from .fixtures import structured_scenarios, unstructured_scenarios
+from .fixtures import (
+    memory_arrow,
+    memory_structured,
+    structured_scenarios,
+    unstructured_scenarios,
+)
 from .test_values import dt_test_values
 
 
@@ -98,3 +110,46 @@ async def test_sqlite_adds_receiver_to_old_database(tmp_path: Path) -> None:
     rows = con.execute("SELECT symbol, receiver FROM javascript").fetchall()
     con.close()
     assert rows == [("AudioNode.connect", "GainNode")]
+
+
+# Does not fit into a pipe's buffer
+LARGE = "x" * 2**20
+
+
+def run_in_process(coroutine: Coroutine[Any, Any, None]) -> None:
+    process = Process(target=asyncio.run, args=(coroutine,), daemon=True)
+    process.start()
+    process.join(10)
+    assert process.exitcode == 0
+
+
+@pytest.mark.pyonly
+@pytest.mark.parametrize(
+    "structured_provider", [memory_structured, memory_arrow], indirect=True
+)
+def test_memory_structured_provider_is_readable_after_exit(
+    structured_provider: MemoryStructuredProvider | MemoryArrowProvider,
+) -> None:
+    async def store() -> None:
+        visit_id = VisitId(2)
+        data = {"visit_id": visit_id, "browser_id": 3, "site_url": LARGE}
+        await structured_provider.init()
+        await structured_provider.store_record(TableName("site_visits"), visit_id, data)
+        await structured_provider.finalize_visit_id(visit_id)
+        await structured_provider.flush_cache()
+
+    run_in_process(store())
+    structured_provider.handle.poll_queue()
+    (stored,) = structured_provider.handle.storage["site_visits"]
+    if isinstance(structured_provider, MemoryArrowProvider):
+        (stored,) = stored.to_pylist()
+    assert stored["site_url"] == LARGE
+
+
+@pytest.mark.pyonly
+def test_memory_unstructured_provider_is_readable_after_exit() -> None:
+    provider = MemoryUnstructuredProvider()
+    blob = LARGE.encode()
+    run_in_process(provider.store_blob("test", blob, compressed=False))
+    provider.handle.poll_queue()
+    assert provider.handle.storage["test"] == [blob]
