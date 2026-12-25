@@ -114,6 +114,7 @@ class TaskManager:
 
         # Flow control
         self.closing = False
+        self._storage_closed = threading.Event()
         self.failure_status: Optional[Dict[str, Any]] = None
         self.threadlock = threading.Lock()
         self.failure_count = 0
@@ -328,21 +329,25 @@ class TaskManager:
             return
         self.closing = True
 
-        for browser in self.browsers:
-            if (
-                relaxed is True
-                and browser.command_thread
-                and browser.command_thread.is_alive()
-            ):
-                # Waiting for the command_sequence to be finished
-                browser.command_thread.join()
-            browser.shutdown_browser(during_init, force=not relaxed)
+        try:
+            for browser in self.browsers:
+                if (
+                    relaxed is True
+                    and browser.command_thread
+                    and browser.command_thread.is_alive()
+                ):
+                    # Waiting for the command_sequence to be finished
+                    browser.command_thread.join()
+                browser.shutdown_browser(during_init, force=not relaxed)
 
-        self.sock.close()  # close socket to storage controller
-        self.storage_controller_handle.shutdown(relaxed=relaxed)
-        self.logging_server.close()
+            self.sock.close()  # close socket to storage controller
+            self.storage_controller_handle.shutdown(relaxed=relaxed)
+        finally:
+            # Otherwise the callback thread keeps the interpreter alive
+            self._storage_closed.set()
         if hasattr(self, "callback_thread"):
             self.callback_thread.join()
+        self.logging_server.close()
 
     def _check_failure_status(self) -> None:
         """Check the status of command failures. Raise exceptions as necessary
@@ -405,20 +410,32 @@ class TaskManager:
         and calls their callbacks
         """
         while True:
-            if self.closing and not self.unsaved_command_sequences:
-                # we're shutting down and have no unprocessed callbacks
+            # Checked before reading, so that this read sees all that was reported
+            storage_closed = self._storage_closed.is_set()
+            # Read on without pending callbacks too: the storage controller
+            # cannot exit while its reports do not fit into the pipe.
+            completed = self.storage_controller_handle.get_new_completed_visits()
+            for visit_id, successful in completed:
+                self._invoke_callback(visit_id, successful)
+            if storage_closed:
                 break
+            self._storage_closed.wait(1)
 
-            visit_id_list = self.storage_controller_handle.get_new_completed_visits()
-            if not visit_id_list:
-                time.sleep(1)
-                continue
+        for visit_id in list(self.unsaved_command_sequences):
+            self.logger.error(
+                "The storage controller never reported visit_id %d", visit_id
+            )
+            self._invoke_callback(visit_id, False)
 
-            for visit_id, successful in visit_id_list:
-                self.logger.debug("Invoking callback of visit_id %d", visit_id)
-                cs = self.unsaved_command_sequences.pop(visit_id, None)
-                if cs:
-                    cs.mark_done(successful)
+    def _invoke_callback(self, visit_id: int, successful: bool) -> None:
+        cs = self.unsaved_command_sequences.pop(visit_id, None)
+        if cs is None:
+            return
+        self.logger.debug("Invoking callback of visit_id %d", visit_id)
+        try:
+            cs.mark_done(successful)
+        except Exception:
+            self.logger.error("Callback of visit_id %d failed", visit_id, exc_info=True)
 
     def execute_command_sequence(
         self, command_sequence: CommandSequence, index: Optional[int] = None
