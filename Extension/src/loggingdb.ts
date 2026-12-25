@@ -7,7 +7,7 @@ import { escapeString, Uint8ToBase64 } from "./lib/string-utils";
  * why the callback also handles non-object payloads.
  */
 interface VisitControlMessage {
-  action?: "Initialize" | "Finalize";
+  action?: "Initialize" | "Finalize" | "JSInstrumentStatus";
   visit_id?: number;
   browser_id?: number | null;
   success?: boolean;
@@ -19,6 +19,15 @@ let debugging = false;
 let storageController: socket.SendingSocket | null = null;
 let logAggregator: socket.SendingSocket | null = null;
 let listeningSocket: socket.ListeningSocket | null = null;
+
+type StatusRequestHandler = (visitId: number | undefined) => Promise<void>;
+let jsInstrumentStatusHandler: StatusRequestHandler | null = null;
+
+export const onJSInstrumentStatusRequest = function (
+  handler: StatusRequestHandler,
+) {
+  jsInstrumentStatusHandler = handler;
+};
 
 const listeningSocketCallback = async (data: unknown) => {
   // This works even if data is an int
@@ -48,6 +57,9 @@ const listeningSocketCallback = async (data: unknown) => {
       message.success = true;
       storageController?.send(JSON.stringify(["meta_information", message]));
       visitID = null;
+      break;
+    case "JSInstrumentStatus":
+      await jsInstrumentStatusHandler?.(message.visit_id);
       break;
     default:
       // Just making sure that it's a valid number before logging

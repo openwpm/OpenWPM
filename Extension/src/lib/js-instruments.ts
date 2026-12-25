@@ -74,6 +74,12 @@ interface CallContext {
   callStack: string;
 }
 
+/** Why nothing is recorded. `blocked`: by the page, as opposed to a bad request */
+export interface InstrumentFailure {
+  message: string;
+  blocked: boolean;
+}
+
 /** Type of {@link getInstrumentJS}, used by the stringified page script. */
 export type GetInstrumentJS = typeof getInstrumentJS;
 
@@ -828,13 +834,16 @@ export function getInstrumentJS(
 
   const send = sendFactory(eventId, sendMessagesToLogger);
 
-  function instrumentJS(JSInstrumentRequests: JSInstrumentRequest[]) {
+  function instrumentJS(
+    JSInstrumentRequests: JSInstrumentRequest[],
+  ): InstrumentFailure | null {
     // The JS Instrument Requests are setup and validated python side
     // including setting defaults for logSettings.
 
     // More details about how this function is invoked are in
     // content/javascript-instrument-content-scope.ts
     const failures: string[] = [];
+    let blocked = false;
     for (const item of JSInstrumentRequests) {
       try {
         instrumentObject(
@@ -846,23 +855,11 @@ export function getInstrumentJS(
         const message =
           e && (e as Error).message ? (e as Error).message : String(e);
         failures.push(`${item.instrumentedName}: ${message}`);
+        // The page's CSP forbids eval.
+        blocked ||= e instanceof EvalError;
       }
     }
-    if (failures.length) {
-      // Signal failure via the DOM; GetCommand reads + clears this.
-      try {
-        document.documentElement.setAttribute(
-          "data-openwpm-instrument-error",
-          failures.join("; "),
-        );
-      } catch {
-        // documentElement unwritable; the probe will see nothing.
-        console.warn(
-          "OpenWPM: could not record instrument failure on the DOM; " +
-            "the instrument-status probe will not observe this failure.",
-        );
-      }
-    }
+    return failures.length ? { message: failures.join("; "), blocked } : null;
   }
 
   // This whole function getInstrumentJS returns just the function `instrumentJS`.

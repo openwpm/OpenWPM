@@ -65,10 +65,24 @@ class MyHandler(SimpleHTTPRequestHandler):
 
     If a request is made the to `/MAGIC_REDIRECT/` path without a
     `dst` parameter defined, a `404` response is returned.
+
+    2. `/MAGIC_CSP/<path>?csp=<policy>` serves `/<path>` with `<policy>` as its
+    `Content-Security-Policy` header.
     """
 
     def __init__(self, *args, **kwargs):
         SimpleHTTPRequestHandler.__init__(self, *args, **kwargs)
+
+    def end_headers(self):
+        # Malformed requests are answered before `path` is set.
+        parsed_path = urlparse(getattr(self, "path", ""))
+        if parsed_path.path.startswith("/MAGIC_CSP/"):
+            for policy in parse_qs(parsed_path.query).get("csp", []):
+                self.send_header("Content-Security-Policy", policy.replace("\n", ""))
+        super().end_headers()
+
+    def translate_path(self, path):
+        return super().translate_path(path.replace("/MAGIC_CSP/", "/", 1))
 
     def do_GET(self, *args, **kwargs):
         # 1. Redirect all requests to `/MAGIC_REDIRECT/`.

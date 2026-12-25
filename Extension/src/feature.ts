@@ -107,6 +107,9 @@ async function main() {
     loggingDB.logDebug("Javascript instrumentation enabled");
     const jsInstrument = new JavascriptInstrument(loggingDB, true);
     jsInstrument.run(config.browser_id);
+    loggingDB.onJSInstrumentStatusRequest((visitId) =>
+      jsInstrument.writeStatus(visitId),
+    );
     await jsInstrument.register(
       config.testing,
       config.cleaned_js_instrument_settings,
