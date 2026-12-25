@@ -19,3 +19,14 @@ export interface DataReceiver {
   logError(msg: string): void;
   logCritical(msg: string): void;
 }
+
+/** An event handler's rejection loses its record and reaches no other log. */
+export const logRejection = (
+  dataReceiver: DataReceiver,
+  event: string,
+  handler: Promise<void>,
+) => {
+  handler.catch((error) => {
+    dataReceiver.logError(`${event} handler failed: ${error}\n${error?.stack}`);
+  });
+};

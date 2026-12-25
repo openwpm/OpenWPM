@@ -1,8 +1,9 @@
-import { DataReceiver } from "../lib/data-receiver";
+import { DataReceiver, logRejection } from "../lib/data-receiver";
 import { incrementedEventOrdinal } from "../lib/extension-session-event-ordinal";
 import { extensionSessionUuid } from "../lib/extension-session-uuid";
 import { PendingNavigation } from "../lib/pending-navigation";
-import { boolToInt, escapeString, escapeUrl } from "../lib/string-utils";
+import { escapeString, escapeUrl } from "../lib/string-utils";
+import { getTab, getWindow } from "../lib/tabs";
 import { makeUUID } from "../lib/uuid";
 import { Navigation } from "../schema";
 import {
@@ -15,23 +16,11 @@ export const transformWebNavigationBaseEventDetailsToOpenWPMSchema = async (
   crawlID: number,
   details: WebNavigationBaseEventDetails,
 ): Promise<Navigation> => {
-  const tab =
-    details.tabId > -1
-      ? await browser.tabs.get(details.tabId)
-      : {
-          windowId: undefined,
-          incognito: false,
-          cookieStoreId: undefined,
-          openerTabId: undefined,
-          width: undefined,
-          height: undefined,
-        };
-  const window = tab.windowId
-    ? await browser.windows.get(tab.windowId)
-    : { width: undefined, height: undefined, type: undefined };
+  const tab = await getTab(details.tabId);
+  const window = await getWindow(tab.windowId);
   const navigation: Navigation = {
     browser_id: crawlID,
-    incognito: boolToInt(tab.incognito),
+    incognito: tab.incognito,
     extension_session_uuid: extensionSessionUuid,
     process_id: details.processId,
     window_id: tab.windowId,
@@ -43,7 +32,7 @@ export const transformWebNavigationBaseEventDetailsToOpenWPMSchema = async (
     window_type: window.type,
     tab_width: tab.width,
     tab_height: tab.height,
-    tab_cookie_store_id: escapeString(tab.cookieStoreId),
+    tab_cookie_store_id: tab.cookieStoreId && escapeString(tab.cookieStoreId),
     uuid: makeUUID(),
     url: escapeUrl(details.url),
   };
@@ -61,10 +50,10 @@ export class NavigationInstrument {
   private readonly dataReceiver: DataReceiver;
   private onBeforeNavigateListener?: (
     details: WebNavigationOnBeforeNavigateEventDetails,
-  ) => Promise<void>;
+  ) => void;
   private onCommittedListener?: (
     details: WebNavigationOnCommittedEventDetails,
-  ) => Promise<void>;
+  ) => void;
   private pendingNavigations: {
     [navigationId: string]: PendingNavigation;
   } = {};
@@ -74,7 +63,7 @@ export class NavigationInstrument {
   }
 
   public run(crawlID: number) {
-    this.onBeforeNavigateListener = async (
+    const onBeforeNavigate = async (
       details: WebNavigationOnBeforeNavigateEventDetails,
     ) => {
       const navigationId = NavigationInstrument.navigationId(
@@ -95,10 +84,16 @@ export class NavigationInstrument {
       ).toISOString();
       pendingNavigation.resolveOnBeforeNavigateEventNavigation(navigation);
     };
+    this.onBeforeNavigateListener = (details) =>
+      logRejection(
+        this.dataReceiver,
+        "onBeforeNavigate",
+        onBeforeNavigate(details),
+      );
     browser.webNavigation.onBeforeNavigate.addListener(
       this.onBeforeNavigateListener,
     );
-    this.onCommittedListener = async (
+    const onCommitted = async (
       details: WebNavigationOnCommittedEventDetails,
     ) => {
       const visitId = this.dataReceiver.getVisitId();
@@ -140,6 +135,8 @@ export class NavigationInstrument {
 
       this.dataReceiver.saveRecord("navigations", navigation, visitId);
     };
+    this.onCommittedListener = (details) =>
+      logRejection(this.dataReceiver, "onCommitted", onCommitted(details));
     browser.webNavigation.onCommitted.addListener(this.onCommittedListener);
   }
 
