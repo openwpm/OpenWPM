@@ -391,9 +391,18 @@ class StorageController:
                 "Saving current records since no new data has "
                 "been written for %d seconds." % diff
             )
-            await self.structured_storage.flush_cache()
-            if self.unstructured_storage:
-                await self.unstructured_storage.flush_cache()
+            try:
+                await self.structured_storage.flush_cache()
+                if self.unstructured_storage:
+                    await self.unstructured_storage.flush_cache()
+            except Exception:
+                self.logger.error(
+                    "Failed to save current records, retrying in %d seconds",
+                    BATCH_COMMIT_TIMEOUT,
+                    exc_info=True,
+                )
+                await asyncio.sleep(BATCH_COMMIT_TIMEOUT)
+                continue
             self._last_record_received = None
 
     async def update_completion_queue(self) -> None:

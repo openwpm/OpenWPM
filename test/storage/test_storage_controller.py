@@ -3,7 +3,7 @@ import logging
 import sqlite3
 import time
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import pandas as pd
 import pyarrow.parquet as pq
@@ -409,3 +409,34 @@ async def test_shutdown_waits_for_late_flush(tmp_path: Path) -> None:
     assert not (tmp_path / "incomplete_visits").exists()
     assert controller.completion_queue.get(timeout=5) == (visit_id, True)
     assert controller.completion_queue.empty()
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+async def test_idle_flush_is_retried_after_failure(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(storage_controller, "BATCH_COMMIT_TIMEOUT", 0.1)
+    attempts = []
+    flushed = asyncio.Event()
+
+    class FlakyProvider(MemoryArrowProvider):
+        async def flush_cache(self, lock: Optional[asyncio.Lock] = None) -> None:
+            attempts.append(time.monotonic())
+            if len(attempts) < 3:
+                raise OSError("503 SlowDown")
+            flushed.set()
+
+    controller = StorageController(FlakyProvider(), None, Queue(), Queue(), Queue())
+    controller._last_record_received = time.time()
+    idle_flush = asyncio.create_task(controller.save_batch_if_past_timeout())
+    try:
+        await asyncio.wait_for(flushed.wait(), timeout=5)
+    finally:
+        idle_flush.cancel()
+
+    # Retries wait instead of spinning; allow for timer granularity.
+    assert all(b - a > 0.09 for a, b in zip(attempts, attempts[1:]))
+    errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert len(errors) == 2
+    assert "Failed to save current records" in errors[0]
