@@ -62,11 +62,9 @@ class ArrowProvider(StructuredStorageProvider):
     def _create_batch(self, visit_id: VisitId) -> None:
         """Create record batches for all records from `visit_id`"""
         if visit_id not in self._records:
-            # The batch for this `visit_id` was already created, skip
-            self.logger.error(
-                "Trying to create batch for visit_id %d when one was already created",
-                visit_id,
-            )
+            # A concurrent finalize of the same visit already took its records,
+            # e.g. a late record racing the visit's first finalize.
+            self.logger.debug("No new records for visit_id %d", visit_id)
             return
         for table_name, data in self._records[visit_id].items():
             try:
