@@ -92,6 +92,7 @@ FIRST_LOAD_PAGE = "/stealth_first_load.html"
 DEAD_REALM_PAGE = "/stealth_dead_realm.html"
 TAB_CLOSED_PAGE = "/stealth_tab_closed.html"
 ERROR_FRAME_PAGE = "/stealth_error_frame.html"
+IMAGE_FRAME_PAGE = "/stealth_image_frame.html"
 WINDOW_NAME_PAGE = "/stealth_window_name.html"
 HOST_OBJECTS_PAGE = "/stealth_host_objects.html"
 # Provokes errors THROUGH instrumented methods (a native DOMException, a built-in
@@ -1374,6 +1375,19 @@ class TestStealthConsole:
         params[1][0].stealth_js_instrument_settings = [entry]
         _run_page(params, _page_url(server, COOKIE_PAGE))
         assert "Object NoSuchInterface was undefined" in params[0].log_path.read_text()
+
+    def test_image_document(self, tmp_path: Path, server: ServerUrls) -> None:
+        """An image document has one more prototype than an HTML document."""
+        params = self._params(tmp_path)
+        db_path = _run_page(params, _page_url(server, IMAGE_FRAME_PAGE))
+        rows = db_utils.query_db(
+            db_path,
+            "SELECT document_url FROM javascript "
+            "WHERE symbol = 'window.document.cookie'",
+            as_tuple=True,
+        )
+        assert [url.rpartition("/")[2] for (url,) in rows] == ["test_image.png"]
+        assert "instruments no member" not in params[0].log_path.read_text()
 
 
 @pytest.mark.usefixtures("xpi", "server")
