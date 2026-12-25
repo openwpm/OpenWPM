@@ -662,6 +662,8 @@ def legacy_settings_to_stealth(
         leaf_entry = _stealth_entry_from_node(node, log_settings)
         if ctor == "Object":
             leaf_entry["object"] = node["instanceObjectName"]
+        if node.get("ownReceivers"):
+            leaf_entry["logSettings"]["receiverInterfaces"] = node["ownReceivers"]
         untranslated.extend(_drop_unwrapped_members(leaf_entry, ctor, name))
         # May be left with no own member (a narrow request naming only inherited
         # or absent members); _drop_duplicate_members keeps it from widening.
@@ -1073,8 +1075,8 @@ def _drop_duplicate_members(
     claims it, so a member requested again under a second label (two legacy
     paths reaching the same prototype, e.g. ``window.screen`` and ``Screen``)
     is recorded only under the first. Report each such member as untranslated
-    instead of emitting an entry that cannot take effect. It gets the flags of
-    every request, in an entry of its own if the others in the entry do not.
+    instead of emitting an entry that cannot take effect. It gets the flags and
+    receivers of every request, in another entry than members that do not.
 
     An empty ``propertiesToInstrument`` means "instrument every own member", so
     an entry left with no member, here or by an earlier step, is dropped, or
@@ -1134,18 +1136,27 @@ def _add_request(
     own = entry["logSettings"]
     settings = {k: v for k, v in own.items() if k not in _MEMBER_LISTS}
     united = {**settings, **{f: bool(own[f] or request[f]) for f in _FLAGS}}
+    if "receiverInterfaces" in own:
+        # Absent means every receiver.
+        receivers = {*own["receiverInterfaces"], *request.get("receiverInterfaces", [])}
+        united["receiverInterfaces"] = sorted(receivers)
+        if "receiverInterfaces" not in request:
+            del united["receiverInterfaces"]
     if united == settings:
         return entry
     if sum(len(own[f]) for f in _MEMBER_LISTS) == 1:
-        own.update(united)
+        entry["logSettings"] = {**united, **{f: own[f] for f in _MEMBER_LISTS}}
         return entry
     field = next(f for f in _MEMBER_LISTS if member in own[f])
     own[field].remove(member)
     for other in split_off:
-        if {**other, "logSettings": None} == {
-            **entry,
-            "logSettings": None,
-        } and united.items() <= other["logSettings"].items():
+        # Compared whole: a subset would match an entry with a receiver filter.
+        shared = {
+            k: v for k, v in other["logSettings"].items() if k not in _MEMBER_LISTS
+        }
+        if shared == united and all(
+            other[k] == v for k, v in entry.items() if k != "logSettings"
+        ):
             break
     else:
         other = {**entry, "logSettings": {**united, **{f: [] for f in _MEMBER_LISTS}}}
