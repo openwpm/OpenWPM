@@ -5182,9 +5182,23 @@ def test_migration_of_study_settings(name: str, translated: set, lost: set) -> N
         ('{"collection_fingerprinting": true}', "must be a list"),
         ('[{"collection_fingerprinting": true}]', "must be a list or a dictionary"),
         ('[{"Screen": {"logCallstack": true}}]', "logCallstack"),
+        ('["Screen", {"Screen": {"logCallstack": true}}]', "$[1].logSettings"),
+        ('[{"Screen": {"logCallstack": true}}, "Screen"]', "$[0].logSettings"),
+        (
+            '[{"Screen": ["width"]}, {"Screen": {"excludedProperties": ["width"]}}]',
+            "collide",
+        ),
         ("[", "Expecting value"),
     ],
-    ids=["dict", "dict-in-list", "unknown-field", "not-json"],
+    ids=[
+        "dict",
+        "dict-in-list",
+        "unknown-field",
+        "unknown-field-in-second-entry",
+        "unknown-field-in-first-entry",
+        "collision-between-entries",
+        "not-json",
+    ],
 )
 def test_migrator_rejects_invalid_settings(
     capsys: pytest.CaptureFixture[str], tmp_path: Path, config: str, message: str
