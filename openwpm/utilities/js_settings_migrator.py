@@ -21,8 +21,8 @@ Coverage: what is representable, and what is surfaced as untranslatable
 -----------------------------------------------------------------------
 Every legacy member is accounted for: a member is EITHER represented in the new
 stealth config OR surfaced as an :class:`UntranslatedEntry` (the second element
-of the returned tuple). Nothing is dropped silently. Members fall into four
-classes:
+of the returned tuple). Nothing is dropped silently. ``CATEGORIES`` lists every
+class of untranslated member; the main ones are:
 
 1. **Untranslatable node** — a node whose ``constructor.name`` is ``Object``/
    ``Array``/falsy has no global interface prototype to hook, so the whole node
@@ -70,8 +70,9 @@ global name, e.g. ``window``, which the stealth instrument resolves via
 ``context.wrappedJSObject[object]`` with no ``.prototype`` redirection) and hooks
 the members at depth 0 — the same convention the bundled ``settings.ts`` default
 uses for ``window.name``/``localStorage``. An entry naming a function
-(``"window.fetch"``) is translated as a request for that member. Both methods and accessors are captured
-this way, since a ``[Global]`` object is a singleton (no receiver ambiguity).
+(``"window.fetch"``) is translated as a request for that member. Both methods and
+accessors are captured this way, since a ``[Global]`` object is a singleton (no
+receiver ambiguity).
 
 Interface-attributed shared-prototype capture
 ---------------------------------------------
@@ -117,6 +118,7 @@ import copy
 import importlib.resources
 import json
 import logging
+import re
 import shutil
 import sys
 from dataclasses import dataclass, replace
@@ -145,8 +147,8 @@ logger = logging.getLogger("openwpm")
 # because it walks the live instance in the page compartment; stealth cannot,
 # which is exactly the documented recursive ceiling.)
 #
-# ``Function`` is not listed: the walk never reaches a function as a node
-# (``recordFunction`` in ``walker.js``).
+# ``Function`` is not listed: the only function the walk reaches as a node is
+# ``Function.prototype``, when named (``recordFunction`` in ``walker.js``).
 UNTRANSLATABLE_CONSTRUCTORS = {"Object", "Array"}
 
 # Builtins are just as page-wide when legacy recurses into an instance
@@ -517,22 +519,7 @@ def legacy_settings_to_stealth(
         ``receiverInterfaces``. ``untranslated`` is the second element: the legacy
         members NOT representable in the stealth config, each surfaced as an
         :class:`UntranslatedEntry` with a source-grounded reason — so nothing is
-        dropped silently. The four untranslatable classes (see the module
-        docstring) are:
-
-        * **untranslatable node** — ``constructor.name`` is ``Object``/``Array``/
-          falsy, so the whole node has no global interface prototype to hook;
-        * **universal-prototype inherited member** — an inherited member owned by
-          ``Object``/``Function``/``Array`` ``.prototype`` (``toString``,
-          ``valueOf``, …); by default left uninstrumented because hooking it would
-          fire on virtually every receiver. Pass
-          ``capture_universal_prototype_members=True`` to instead capture the
-          METHOD members here via a shared-prototype entry (accessors stay
-          untranslated) — see that parameter's warning;
-        * **resolution failure** — the legacy ``object`` string did not ``eval``
-          to a live node;
-        * **unwrapped by design** — a member stealth leaves unwrapped
-          (``STEALTH_UNWRAPPED_MEMBERS``).
+        dropped silently (see the module docstring).
     """
     if firefox_binary is None:
         firefox_binary = get_firefox_binary_path()
@@ -602,7 +589,10 @@ def legacy_settings_to_stealth(
     for node in result["reached"]:
         name = node["instrumentedName"]
         ctor = node["constructorName"]
-        if name not in cleaned_by_name and ctor in JS_BUILTIN_CONSTRUCTORS:
+        # The legacy entry, which differs from the node when it names a function.
+        settings_name = node.get("settingsName", name)
+        is_function_entry = settings_name != name
+        if ctor in JS_BUILTIN_CONSTRUCTORS and settings_name not in cleaned_by_name:
             untranslated.append(
                 UntranslatedEntry(
                     path=name,
@@ -622,7 +612,7 @@ def legacy_settings_to_stealth(
             # The whole node has no global interface prototype to hook.
             untranslated.append(
                 UntranslatedEntry(
-                    path=name,
+                    path=settings_name,
                     category="container",
                     reason=(
                         f"constructor is {ctor!r} (Object/Array/unknown); no "
@@ -635,7 +625,7 @@ def legacy_settings_to_stealth(
         if node["stealthOwnNames"] is None:
             untranslated.append(
                 UntranslatedEntry(
-                    path=name,
+                    path=settings_name,
                     category="container",
                     reason=(
                         f"no global exposes its interface {ctor!r}, so stealth "
@@ -657,10 +647,11 @@ def legacy_settings_to_stealth(
         # Inherit the logSettings of the root entry whose path is the prefix of
         # this node's path (the longest matching root). The walker prefixes child
         # paths with the root's instrumentedName.
-        root = cleaned_by_name.get(node.get("settingsName", name))
-        if root is None:
-            root = _root_for(name, cleaned_by_name)
+        root = cleaned_by_name.get(settings_name) or _root_for(name, cleaned_by_name)
         log_settings = root["logSettings"] if root else {}
+        if is_function_entry:
+            # They belong to the function, not to the object holding it.
+            log_settings = {**log_settings, "nonExistingPropertiesToInstrument": []}
         leaf_entry = _stealth_entry_from_node(node, log_settings)
         if ctor == "Object":
             leaf_entry["object"] = node["instanceObjectName"]
@@ -860,8 +851,13 @@ def _mark_action_required(
     requested = set()
     for entry in cleaned:
         name = entry["instrumentedName"]
+        # A function is reported as "parent.member", however it is written.
+        requested.add(re.sub(r"""\[(['"])([\w$]+)\1\]$""", r".\2", name))
         requested.add(name)
-        for member in entry["logSettings"]["propertiesToInstrument"] or []:
+        log_settings = entry["logSettings"]
+        for member in (log_settings["propertiesToInstrument"] or []) + log_settings[
+            "nonExistingPropertiesToInstrument"
+        ]:
             requested.add(f"{name}.{member}")
     return [
         replace(
@@ -917,22 +913,23 @@ def _untranslated_function(function: Dict[str, Any]) -> List[UntranslatedEntry]:
         hint = f"to record what its objects do, request {function['name']!r}"
     else:
         hint = "to record calls of the function itself, request it without members"
-    if function["requested"]:
-        return [
-            UntranslatedEntry(
-                path=f"{path}.{member}",
-                category="function",
-                reason=(
-                    f"{path} is a function, and stealth cannot hook the members of "
-                    f"a function object; {hint}"
-                ),
-            )
-            for member in function["requested"]
-        ]
-    if function["isRequested"]:
-        return []
+    untranslated = [
+        UntranslatedEntry(
+            path=f"{path}.{member}",
+            category="function",
+            reason=(
+                f"{path} is a function, and stealth cannot hook the members of "
+                f"a function object; {hint}"
+            ),
+        )
+        for member in function["members"]
+    ]
+    if untranslated or function["isRequested"]:
+        return untranslated
     if function["isConstructor"]:
         reason = f"is a constructor, which stealth cannot wrap; {hint}"
+    elif function["isFunctionMember"]:
+        reason = "is a member of a function object, which stealth cannot hook"
     else:
         reason = "is a function that stealth cannot address as a member of an object"
     return [UntranslatedEntry(path=path, reason=reason, category="function")]
