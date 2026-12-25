@@ -18,36 +18,89 @@ skip = ["venv", "Extension", "firefox-bin"]
 [tool.mypy]
 follow_imports = "silent"
 python_version = "3.14"
+disable_error_code = ["import-untyped"]
+check_untyped_defs = true
+disallow_incomplete_defs = true
+disallow_untyped_defs = true
+extra_checks = true
+implicit_reexport = false
+strict_equality = true
+warn_redundant_casts = true
+warn_return_any = true
+warn_unreachable = true
 warn_unused_configs = true
-ignore_missing_imports = true
-disallow_incomplete_defs = true
-disallow_untyped_defs = true
+warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
-module = "openwpm.storage.*"
-disallow_incomplete_defs = true
-disallow_untyped_defs = true
+module = "test.*"
+disallow_untyped_defs = false
+warn_return_any = false
 
 [[tool.mypy.overrides]]
-module = "openwpm.*"
+module = "test.storage.fixtures"
+implicit_reexport = true
+
+[[tool.mypy.overrides]]
+module = "pyvirtualdisplay.*"
+implicit_reexport = true
+
+# Existing debt. Shrink these lists; do not add to them.
+[[tool.mypy.overrides]]
+module = [
+    "openwpm.browser_manager",
+    "openwpm.commands.browser_commands",
+    "openwpm.commands.utils.XPathUtil",
+    "openwpm.commands.utils.webdriver_utils",
+    "openwpm.config",
+    "openwpm.deploy_browsers.selenium_firefox",
+    "openwpm.errors",
+    "openwpm.js_instrumentation",
+    "openwpm.mp_logger",
+    "openwpm.socket_interface",
+    "openwpm.task_manager",
+    "openwpm.utilities.build_cookie_table",
+    "openwpm.utilities.cookie",
+    "openwpm.utilities.platform_utils",
+    "openwpm.utilities.rediswq",
+]
+disallow_incomplete_defs = false
 disallow_untyped_defs = false
 
 [[tool.mypy.overrides]]
 module = [
-    "openwpm.utilities.*",
-    "openwpm.mp_logger",
     "openwpm.commands.browser_commands",
+    "openwpm.commands.utils.XPathUtil",
+    "openwpm.commands.utils.webdriver_utils",
+    "openwpm.deploy_browsers.selenium_firefox",
+    "openwpm.mp_logger",
+    "openwpm.socket_interface",
+    "openwpm.utilities.cookie",
+    "openwpm.utilities.platform_utils",
+    "test.manual_test",
+    "test.test_dataclass_validations",
 ]
-disallow_incomplete_defs = false
+check_untyped_defs = false
+
+[[tool.mypy.overrides]]
+module = [
+    "openwpm.config",
+    "openwpm.storage.storage_controller",
+    "test.test_http_instrumentation",
+]
+warn_unreachable = false
+
+[[tool.mypy.overrides]]
+module = "openwpm.js_instrumentation"
+warn_return_any = false
 
 [[tool.mypy.overrides]]
 module = "openwpm.browser_manager"
 allow_redefinition = true
-disallow_incomplete_defs = false
 
+# Neither exists in the environment.
 [[tool.mypy.overrides]]
-module = "test.*"
-allow_untyped_defs = true
+module = ["netlib.*", "selenium.webdriver.firefox.firefox_binary"]
+ignore_missing_imports = true
 
 [tool.coverage.run]
 concurrency = ["multiprocessing"]

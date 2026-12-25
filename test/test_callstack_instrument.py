@@ -60,7 +60,6 @@ def test_http_stacktrace(
     print("Printing callstacks contents")
     observed_records: set[str] = set()
     for row in rows:
-        assert not isinstance(row, tuple)
         print(row["call_stack"])
         url, call_stack = row["url"], row["call_stack"]
         test_urls = (

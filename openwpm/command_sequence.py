@@ -74,14 +74,14 @@ class CommandSequence:
         self.site_rank = site_rank
         self.callback = callback
 
-    def get(self, sleep=0, timeout=60):
+    def get(self, sleep: float = 0, timeout: int = 60) -> None:
         """goes to a url"""
         self.total_timeout += timeout
         command = GetCommand(self.url, sleep)
         self._commands_with_timeout.append((command, timeout))
         self.contains_get_or_browse = True
 
-    def browse(self, num_links=2, sleep=0, timeout=60):
+    def browse(self, num_links: int = 2, sleep: float = 0, timeout: int = 60) -> None:
         """browse a website and visit <num_links> links on the page"""
         self.total_timeout += timeout
         command = BrowseCommand(self.url, num_links, sleep)
@@ -100,7 +100,7 @@ class CommandSequence:
         command = DumpProfileCommand(tar_path, close_webdriver, compress)
         self._commands_with_timeout.append((command, timeout))
 
-    def save_screenshot(self, suffix="", timeout=30):
+    def save_screenshot(self, suffix: str = "", timeout: int = 30) -> None:
         """Save a screenshot of the current viewport."""
         self.total_timeout += timeout
         if not self.contains_get_or_browse:
@@ -111,7 +111,7 @@ class CommandSequence:
         command = SaveScreenshotCommand(suffix)
         self._commands_with_timeout.append((command, timeout))
 
-    def screenshot_full_page(self, suffix="", timeout=30):
+    def screenshot_full_page(self, suffix: str = "", timeout: int = 30) -> None:
         """Save a screenshot of the entire page.
 
         NOTE: geckodriver v0.15 only supports viewport screenshots. To
@@ -139,7 +139,7 @@ class CommandSequence:
         command = ScreenshotFullPageCommand(suffix)
         self._commands_with_timeout.append((command, timeout))
 
-    def dump_page_source(self, suffix="", timeout=30):
+    def dump_page_source(self, suffix: str = "", timeout: int = 30) -> None:
         """Dumps rendered source of current page to 'sources' directory."""
         self.total_timeout += timeout
         if not self.contains_get_or_browse:
@@ -150,7 +150,7 @@ class CommandSequence:
         command = DumpPageSourceCommand(suffix)
         self._commands_with_timeout.append((command, timeout))
 
-    def recursive_dump_page_source(self, suffix="", timeout=30):
+    def recursive_dump_page_source(self, suffix: str = "", timeout: int = 30) -> None:
         """Dumps rendered source of current page visit to 'sources' dir.
         Unlike `dump_page_source`, this includes iframe sources. Archive is
         stored in `manager_params.source_dump_path` and is keyed by the

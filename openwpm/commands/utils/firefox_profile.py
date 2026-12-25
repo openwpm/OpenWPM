@@ -4,14 +4,15 @@
 import os
 import time
 from glob import glob
+from pathlib import Path
 
 
-def tmp_sqlite_files_exist(path):
+def tmp_sqlite_files_exist(path: Path) -> bool:
     """Check if temporary sqlite files(wal, shm) exist in a given path."""
-    return glob(os.path.join(path, "*-wal")) or glob(os.path.join(path, "*-shm"))
+    return bool(glob(os.path.join(path, "*-wal")) or glob(os.path.join(path, "*-shm")))
 
 
-def sleep_until_sqlite_checkpoint(profile_dir, timeout=60):
+def sleep_until_sqlite_checkpoint(profile_dir: Path, timeout: int = 60) -> None:
     """
     We wait until all the shm and wal files are checkpointed to DB.
     https://www.sqlite.org/wal.html#ckpt.
