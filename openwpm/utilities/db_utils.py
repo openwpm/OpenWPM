@@ -35,6 +35,12 @@ def query_db(
 ) -> List[Tuple[Any, ...]]: ...
 
 
+@overload
+def query_db(
+    db: Path, query: str, params: Any = None, as_tuple: bool = False
+) -> Union[List[sqlite3.Row], List[Tuple[Any, ...]]]: ...
+
+
 def query_db(
     db: Path, query: str, params: Any = None, as_tuple: bool = False
 ) -> Union[List[sqlite3.Row], List[Tuple[Any, ...]]]:
@@ -79,6 +85,18 @@ def get_javascript_entries(
 ) -> List[Tuple[Any, ...]]: ...
 
 
+@overload
+def get_javascript_entries(
+    db: Path, all_columns: bool, as_tuple: Literal[True]
+) -> List[Tuple[Any, ...]]: ...
+
+
+@overload
+def get_javascript_entries(
+    db: Path, all_columns: bool = False, as_tuple: bool = False
+) -> Union[List[sqlite3.Row], List[Tuple[Any, ...]]]: ...
+
+
 def get_javascript_entries(
     db: Path, all_columns: bool = False, as_tuple: bool = False
 ) -> Union[List[sqlite3.Row], List[Tuple[Any, ...]]]:
@@ -87,8 +105,7 @@ def get_javascript_entries(
     else:
         select_columns = "script_url, symbol, operation, value, arguments"
 
-    query = f"SELECT {select_columns} FROM javascript"
-    return query_db(db, query, as_tuple=True) if as_tuple else query_db(db, query)
+    return query_db(db, f"SELECT {select_columns} FROM javascript", as_tuple=as_tuple)
 
 
 def any_command_failed(db: Path) -> bool:
