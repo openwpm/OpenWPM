@@ -155,17 +155,20 @@ class ArrowProvider(StructuredStorageProvider):
 
         assert lock == self.storing_lock and lock.locked()
 
-        for table_name, batches in self._batches.items():
-            table = pa.Table.from_batches(batches)
-            await self.write_table(table_name, table)
-        self._batches.clear()
+        try:
+            for table_name in list(self._batches):
+                table = pa.Table.from_batches(self._batches[table_name])
+                await self.write_table(table_name, table)
+                # Drop each table once written, or a retry after a failure
+                # would write it twice.
+                del self._batches[table_name]
 
-        for event in self.flush_events:
-            event.set()
-        self.flush_events.clear()
-
-        if not has_lock_arg:
-            lock.release()
+            for event in self.flush_events:
+                event.set()
+            self.flush_events.clear()
+        finally:
+            if not has_lock_arg:
+                lock.release()
 
     async def shutdown(self) -> None:
         for table_name, batches in self._batches.items():
