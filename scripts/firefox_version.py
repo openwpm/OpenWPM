@@ -35,7 +35,7 @@ _INDEX_URL = (
     "https://firefox-ci-tc.services.mozilla.com/api/index/v1/task/"
     "gecko.v2.mozilla-release.revision.{node}.firefox.{platform}-add-on-devel"
 )
-_PLATFORMS = ("linux64", "macosx64")
+_PLATFORMS = {"linux64": "target.tar.xz", "macosx64": "target.dmg"}
 
 # How many release tags to walk back before giving up looking for one with
 # unbranded builds. Generous enough to skip a run of unbuilt dot releases,
@@ -77,6 +77,17 @@ def has_unbranded_build(node: str) -> bool:
                 return False
             raise
     return True
+
+
+def fetch_checksum(node: str, platform: str) -> str:
+    """Return the SHA-256 that Mozilla published for the unbranded build."""
+    url = _INDEX_URL.format(node=node, platform=platform)
+    with urllib.request.urlopen(
+        f"{url}/artifacts/public/chain-of-trust.json", timeout=15
+    ) as resp:
+        artifacts = json.load(resp)["artifacts"]
+    checksum: str = artifacts[f"public/build/{_PLATFORMS[platform]}"]["sha256"]
+    return checksum
 
 
 def fetch_latest() -> tuple[str, str]:
@@ -176,6 +187,16 @@ def update_if_needed() -> bool:
         raise RuntimeError(
             f"Failed to update TAG line in {INSTALL_SCRIPT}: no matching line found"
         )
+    for platform in _PLATFORMS:
+        name = f"SHA256_{platform.removesuffix('64').upper()}"
+        new_text, count = re.subn(
+            rf"^{name}='[^']*'$",
+            f"{name}='{fetch_checksum(latest_hash, platform)}'",
+            new_text,
+            flags=re.MULTILINE,
+        )
+        if count != 1:
+            raise RuntimeError(f"Failed to update {name} in {INSTALL_SCRIPT}")
     INSTALL_SCRIPT.write_text(new_text)
     print(f"Updated {INSTALL_SCRIPT.name} to {latest_tag} ({latest_hash})")
 
