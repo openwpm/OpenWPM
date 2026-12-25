@@ -23,6 +23,7 @@ import base64
 import copy
 import json
 import logging
+import re
 import sqlite3
 import typing
 from pathlib import Path
@@ -1345,6 +1346,24 @@ class TestStealthBrowserPages:
         assert not db_utils.query_db(
             db_path, "SELECT document_url, script_url FROM javascript", as_tuple=True
         )
+
+    def test_https_only_error_is_not_instrumented(
+        self, tmp_path: Path, server: ServerUrls
+    ) -> None:
+        """Its script uses nothing the default surface records, hence the log."""
+        params = _stealth_params(tmp_path)
+        params[1][0].prefs.update(
+            {
+                "dom.security.https_only_mode": True,
+                "network.dns.localDomains": "insecure.test",
+                "extensions.openwpm.stealthVerbose": True,
+                "devtools.console.stdout.content": True,
+            }
+        )
+        _run_page(params, f"http://insecure.test:{server.port}/test_pages{COOKIE_PAGE}")
+        log = params[0].log_path.read_text()
+        assert re.search(r"realm observed .*url=about:httpsonlyerror", log)
+        assert "realm instrumented url=about:httpsonlyerror" not in log
 
 
 @pytest.mark.usefixtures("xpi", "server")
