@@ -207,6 +207,7 @@ def test_crawler_rejects_cookie_instrument(value):
         env={**os.environ, "COOKIE_INSTRUMENT": value},
         capture_output=True,
         text=True,
+        check=False,
     )
     assert result.returncode != 0
     assert "ConfigError: The environment variable COOKIE_INSTRUMENT" in result.stderr

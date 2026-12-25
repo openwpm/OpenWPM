@@ -2,7 +2,7 @@ import logging
 import os
 import subprocess
 from pathlib import Path
-from typing import Any, Callable, Generator, List, Literal, Protocol, Tuple, TypeAlias
+from typing import Any, Callable, Generator, Literal, Protocol, Tuple, TypeAlias
 
 import pytest
 

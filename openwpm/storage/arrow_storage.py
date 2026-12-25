@@ -113,7 +113,7 @@ class ArrowProvider(StructuredStorageProvider):
                     "Successfully created batch for table %s and "
                     "visit_id %s" % (table_name, visit_id)
                 )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 # Bad values raise ArrowInvalid, ValueError or OverflowError,
                 # depending on the value.
                 e.add_note(f"Lost {len(data)} records for table {table_name}")

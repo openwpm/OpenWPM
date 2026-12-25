@@ -151,6 +151,7 @@ def _npm_install(cwd: Path) -> tuple[str, bool]:
         cwd=cwd,
         capture_output=True,
         text=True,
+        check=False,
     )
     print(result.stdout, end="")
     combined = result.stdout + result.stderr
@@ -382,6 +383,7 @@ def bump_version_if_behind() -> None:
         capture_output=True,
         text=True,
         cwd=ROOT,
+        check=False,
     )
     if result.returncode != 0:
         print("  No matching git tag found; skipping VERSION bump")
@@ -447,6 +449,6 @@ if __name__ == "__main__":
     except subprocess.CalledProcessError as e:
         print(f"Command failed with exit code {e.returncode}: {e.cmd}", file=sys.stderr)
         sys.exit(1)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)

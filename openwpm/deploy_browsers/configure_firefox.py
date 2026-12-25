@@ -44,7 +44,7 @@ def optimize_prefs(fo: Options) -> None:
     Source of prefs:
     * https://support.mozilla.org/en-US/kb/how-stop-firefox-making-automatic-connections
     * https://github.com/pyllyukko/user.js/blob/master/user.js
-    """  # noqa
+    """
     # Startup / Speed
     fo.set_preference("browser.shell.checkDefaultBrowser", False)
     fo.set_preference("reader.parse-on-load.enabled", False)

@@ -51,6 +51,7 @@ def crawl(tmp_path: Path) -> Crawl:
             capture_output=True,
             text=True,
             timeout=60,
+            check=False,
         )
         events = [
             json.loads(line.removeprefix("EVENT "))

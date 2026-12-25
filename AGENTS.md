@@ -36,6 +36,7 @@ pytest -m slow    # Slow tests
 pre-commit run --all-files  # Run all hooks
 black .                      # Format Python
 isort .                      # Sort imports
+pre-commit run ruff-check --all-files  # Lint
 mypy openwpm                 # Type checking
 ```
 
