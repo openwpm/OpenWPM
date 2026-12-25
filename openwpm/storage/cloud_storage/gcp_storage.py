@@ -31,8 +31,9 @@ class GcsStructuredProvider(ArrowProvider):
         base_path: str,
         token: Optional[str] = None,
         sub_dir: str = "visits",
+        compression: str = "zstd",
     ) -> None:
-        super().__init__()
+        super().__init__(compression)
         self.project = project
         self.token = token
         self.base_path = f"{bucket_name}/{base_path}/{sub_dir}/{{table_name}}"
@@ -51,6 +52,7 @@ class GcsStructuredProvider(ArrowProvider):
             table,
             self.base_path.format(table_name=table_name),
             filesystem=self.file_system,
+            compression=self.compression,
         )
 
     async def shutdown(self) -> None:
