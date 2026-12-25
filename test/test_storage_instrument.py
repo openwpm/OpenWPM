@@ -1,4 +1,5 @@
 import gzip
+import shutil
 import time
 import zipfile
 from hashlib import sha256
@@ -435,7 +436,10 @@ def test_extension_restart(server: ServerUrls, xpi: None) -> None:
     options.add_argument("-headless")
     optimize_prefs(options)
     options.set_preference("security.allow_unsafe_subscript_loads", True)
-    service = Service(service_args=["--allow-system-access"])
+    service = Service(
+        executable_path=shutil.which("geckodriver"),
+        service_args=["--allow-system-access"],
+    )
     driver = Firefox(options=options, service=service)
 
     def changes(value: str) -> List[str]:
