@@ -228,11 +228,17 @@ export const dataReceiver = {
   },
 };
 
-export const saveRecord = function (instrument: string, record: object) {
-  const fields = record as InstrumentRecordFields;
-  fields.visit_id = visitID;
+export const getVisitId = () => visitID;
 
-  if (!visitID && !debugging) {
+export const saveRecord = function (
+  instrument: string,
+  record: object,
+  visitId: number | null = visitID,
+) {
+  const fields = record as InstrumentRecordFields;
+  fields.visit_id = visitId;
+
+  if (!visitId && !debugging) {
     // Navigations to about:blank can be triggered by OpenWPM. We drop those.
     if (instrument === "navigations" && fields.url === "about:blank") {
       logDebug(

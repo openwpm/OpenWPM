@@ -6,7 +6,12 @@
  * to type their constructors without coupling to the full module.
  */
 export interface DataReceiver {
-  saveRecord(instrument: string, record: object): void;
+  getVisitId(): number | null;
+  /**
+   * `visitId` defaults to the current visit. A handler that awaits before
+   * saving must pass the one it started with, the visit may have ended since.
+   */
+  saveRecord(instrument: string, record: object, visitId?: number | null): void;
   saveContent(content: string | Uint8Array, contentHash: string): Promise<void>;
   logInfo(msg: string): void;
   logDebug(msg: string): void;

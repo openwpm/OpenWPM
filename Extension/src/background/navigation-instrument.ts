@@ -101,6 +101,7 @@ export class NavigationInstrument {
     this.onCommittedListener = async (
       details: WebNavigationOnCommittedEventDetails,
     ) => {
+      const visitId = this.dataReceiver.getVisitId();
       const navigationId = NavigationInstrument.navigationId(
         details.processId,
         details.tabId,
@@ -137,7 +138,7 @@ export class NavigationInstrument {
         }
       }
 
-      this.dataReceiver.saveRecord("navigations", navigation);
+      this.dataReceiver.saveRecord("navigations", navigation, visitId);
     };
     browser.webNavigation.onCommitted.addListener(this.onCommittedListener);
   }
