@@ -33,6 +33,7 @@ def total_folder_size(startup: bool = False, root_dir: str = "/tmp") -> str:
 
     Args:
         startup (bool, optional): Runs the function on the total supplied folder.
+            Otherwise only files that belong to OpenWPM or Firefox are counted.
         root_dir (str, optional): The root directory that will be recursively checked.
     """
 
@@ -40,13 +41,14 @@ def total_folder_size(startup: bool = False, root_dir: str = "/tmp") -> str:
     if not startup:
         for dirpath, _, filenames in os.walk(root_dir):
             for file in filenames:
-                if (
-                    "firefox" in file
-                    or ".xpi" in file
-                    or "owpm" in file
-                    or "Temp" in file
+                path = os.path.join(dirpath, file)
+                # root_dir may be a shared /tmp. Profile files have generic
+                # names, only their directory says that they are ours.
+                relative_path = os.path.relpath(path, root_dir)
+                if any(
+                    marker in relative_path
+                    for marker in ("firefox", ".xpi", "owpm", "openwpm", "Temp")
                 ):
-                    path = os.path.join(dirpath, file)
                     # skip if it is symbolic link
                     if not os.path.islink(path):
                         running_total += _file_size(path)

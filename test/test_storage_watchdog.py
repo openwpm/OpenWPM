@@ -37,3 +37,18 @@ def test_folder_size_ignores_vanished_files(
 ) -> None:
     message = total_folder_size(startup, str(dir_with_vanishing_file))
     assert "100.0 B" in message
+
+
+def test_periodic_size_counts_profiles_but_not_foreign_files(tmp_path: Path) -> None:
+    profile = tmp_path / "firefox_profile_abc"
+    archive = tmp_path / "openwpm_profile_archive_abc"
+    foreign = tmp_path / "other"
+    for directory in (profile, archive, foreign):
+        directory.mkdir()
+    for name in ("cookies.sqlite", "places.sqlite", "prefs.js"):
+        (profile / name).write_bytes(b"x" * 100)
+    (archive / "profile.tar").write_bytes(b"x" * 100)
+    (foreign / "cookies.sqlite").write_bytes(b"x" * 100)
+
+    assert "500.0 B" in total_folder_size(True, str(tmp_path))
+    assert "400.0 B" in total_folder_size(False, str(tmp_path))
