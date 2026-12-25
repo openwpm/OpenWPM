@@ -401,7 +401,7 @@ class TaskManager:
 
         # Start command execution thread
         args = (self, command_sequence)
-        thread = threading.Thread(target=browser.execute_command_sequence, args=args)
+        thread = threading.Thread(target=browser.run_command_sequence, args=args)
         thread.name = f"BrowserManagerHandle-{browser.browser_id}"
         browser.command_thread = thread
         thread.daemon = True
