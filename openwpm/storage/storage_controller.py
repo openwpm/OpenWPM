@@ -18,6 +18,7 @@ from openwpm.utilities.multiprocess_utils import Process
 from ..config import BrowserParamsInternal, ManagerParamsInternal
 from ..socket_interface import ClientSocket, get_message_from_reader
 from ..types import BrowserId, VisitId
+from .parquet_schema import PQ_SCHEMAS
 from .storage_providers import (
     StructuredStorageProvider,
     TableName,
@@ -37,8 +38,9 @@ BATCH_COMMIT_TIMEOUT = 30  # commit a batch if no new records for N seconds
 
 STATUS_UPDATE_INTERVAL = 5  # seconds
 INVALID_VISIT_ID = VisitId(-1)
-CONFIG_TABLES = {TableName("task"), TableName("crawl")}
-"""Tables without a visit_id column, sent with INVALID_VISIT_ID"""
+VISIT_TABLES = {t for t, schema in PQ_SCHEMAS.items() if "visit_id" in schema.names}
+"""Tables that keep INVALID_VISIT_ID. The others, i.e. task, crawl and custom
+SQLite tables, may have no visit_id column."""
 # Finalizes and records of one visit arrive on two sockets, the TaskManager's
 # and the extension's, so records or a second finalize can follow the first.
 # They do so within seconds, so a bounded memory suffices.
@@ -177,7 +179,7 @@ class StorageController:
         self, table_name: TableName, visit_id: VisitId, data: Dict[str, Any]
     ) -> None:
         if visit_id == INVALID_VISIT_ID:
-            if table_name in CONFIG_TABLES:
+            if table_name not in VISIT_TABLES:
                 del data["visit_id"]
             elif table_name not in self._orphan_tables:
                 self._orphan_tables.add(table_name)
