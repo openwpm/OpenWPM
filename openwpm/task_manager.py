@@ -20,6 +20,7 @@ from openwpm.config import (
 
 from .browser_manager import BrowserManagerHandle
 from .command_sequence import CommandSequence
+from .deploy_browsers.deploy_firefox import check_extension
 from .errors import BrowserCrashError, CommandExecutionError
 from .js_instrumentation import (
     clean_js_instrumentation_settings,
@@ -75,6 +76,7 @@ class TaskManager:
         """
 
         validate_crawl_configs(manager_params_temp, browser_params_temp)
+        check_extension()
         manager_params = ManagerParamsInternal.from_dict(manager_params_temp.to_dict())
         browser_params = [
             BrowserParamsInternal.from_dict(bp.to_dict()) for bp in browser_params_temp

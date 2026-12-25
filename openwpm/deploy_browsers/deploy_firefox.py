@@ -3,6 +3,7 @@ import logging
 import os.path
 import subprocess
 import tempfile
+import zipfile
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -15,12 +16,30 @@ from selenium.webdriver.firefox.service import Service
 
 from ..commands.profile_commands import load_profile
 from ..config import BrowserParamsInternal, ConfigEncoder, ManagerParamsInternal
+from ..errors import ConfigError
 from ..utilities.platform_utils import get_firefox_binary_path
 from . import configure_firefox
 from .selenium_firefox import FirefoxLogInterceptor
 
 DEFAULT_SCREEN_RES = (1366, 768)
 logger = logging.getLogger("openwpm")
+
+
+EXTENSION_PATH = Path(__file__).parents[2] / "Extension" / "openwpm.xpi"
+
+
+def check_extension() -> None:
+    """Raises if the extension predates ``storage_instrument``.
+
+    It would not recognise the option and record no cookies, without an error.
+    """
+    with zipfile.ZipFile(EXTENSION_PATH) as xpi:
+        manifest = json.loads(xpi.read("manifest.json"))
+    if "storageInstrument" not in manifest.get("experiment_apis", {}):
+        raise ConfigError(
+            f"{EXTENSION_PATH} was built from an older version of OpenWPM and would "
+            "record no cookies. Rebuild it with scripts/build-extension.sh."
+        )
 
 
 def deploy_firefox(
@@ -33,8 +52,6 @@ def deploy_firefox(
     launches a firefox instance with parameters set by the input dictionary
     """
     firefox_binary_path = get_firefox_binary_path()
-
-    root_dir = os.path.dirname(__file__)  # directory of this file
 
     browser_profile_path = Path(
         tempfile.mkdtemp(prefix="firefox_profile_", dir=browser_params.tmp_profile_dir)
@@ -177,9 +194,7 @@ def deploy_firefox(
     )
 
     # Install extension
-    ext_loc = os.path.join(root_dir, "../../Extension/openwpm.xpi")
-    ext_loc = os.path.normpath(ext_loc)
-    driver.install_addon(ext_loc, temporary=True)
+    driver.install_addon(str(EXTENSION_PATH), temporary=True)
     logger.debug(
         "BROWSER %i: OpenWPM Firefox extension loaded" % browser_params.browser_id
     )
