@@ -96,7 +96,7 @@ class ServerSocket:
                 msg = self.receive_msg(client, msglen)
                 try:
                     msg = _parse(serialization, msg)
-                except (UnicodeDecodeError, ValueError):
+                except Exception:  # noqa: BLE001 - unpickling runs arbitrary code
                     print(
                         "Error de-serializing message: %s \n %s"
                         % (msg, traceback.format_exc())

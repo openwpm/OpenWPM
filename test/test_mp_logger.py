@@ -1,8 +1,14 @@
+import json
 import logging
 import os
+import threading
 import time
+from pathlib import Path
+
+import pytest
 
 from openwpm import mp_logger
+from openwpm.socket_interface import ClientSocket
 from openwpm.utilities.multiprocess_utils import Process
 
 CHILD_INFO_STR_1 = "Child %d - INFO1"
@@ -173,3 +179,59 @@ def test_child_process_logging(tmpdir):
     openwpm_logger.close()
     log_content = get_logfile_contents(log_file)
     assert "I'm logging an exception" in log_content
+
+
+class TwoArgumentError(Exception):
+    """pickle.loads calls it with the one argument that super() got"""
+
+    def __init__(self, message: str, detail: str) -> None:
+        super().__init__(message)
+        self.detail = detail
+
+
+def close_with_timeout(openwpm_logger: mp_logger.MPLogger) -> None:
+    closer = threading.Thread(target=openwpm_logger.close, daemon=True)
+    closer.start()
+    closer.join(40)
+    assert not closer.is_alive(), "close() hangs"
+
+
+@pytest.mark.pyonly
+def test_malformed_records_do_not_stop_logging(tmp_path: Path) -> None:
+    log_file = tmp_path / "openwpm.log"
+    openwpm_logger = mp_logger.MPLogger(log_file)
+    client = ClientSocket()
+    client.connect(*openwpm_logger.logger_address)
+    client.send(["EXT", json.dumps({"msg": "no level"})])
+    client.send(5)
+    client.close()
+    logger.info("bad argument: %s", TwoArgumentError("the argument", "detail"))
+    try:
+        raise TwoArgumentError("the exception", "detail")
+    except TwoArgumentError:
+        logger.error("bad exception", exc_info=True)
+    logger.info("still logging")
+    close_with_timeout(openwpm_logger)
+
+    log_content = log_file.read_text()
+    assert log_content.count("Malformed log record") == 2
+    assert "no level" in log_content
+    assert "bad argument: the argument" in log_content
+    assert "TwoArgumentError: the exception" in log_content
+    assert "still logging" in log_content
+
+
+@pytest.mark.pyonly
+def test_close_gives_up_on_a_stuck_listener(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(mp_logger, "CLOSE_TIMEOUT", 0.1, raising=False)
+    release = threading.Event()
+    monkeypatch.setattr(
+        mp_logger.MPLogger, "_process_record", lambda *_: release.wait()
+    )
+    openwpm_logger = mp_logger.MPLogger(tmp_path / "openwpm.log")
+    logger.info("a record")
+    close_with_timeout(openwpm_logger)
+    release.set()
+    assert "The log is incomplete" in capsys.readouterr().out
