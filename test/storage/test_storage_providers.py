@@ -9,6 +9,7 @@ from multiprocess import Process
 from pandas import DataFrame
 from pyarrow.parquet import ParquetDataset
 
+from openwpm.storage import arrow_storage
 from openwpm.storage.in_memory_storage import (
     MemoryArrowProvider,
     MemoryStructuredProvider,
@@ -156,3 +157,34 @@ def test_memory_unstructured_provider_is_readable_after_exit() -> None:
     provider.handle.poll_queue()
     (stored,) = provider.handle.storage["test"]
     assert len(stored) == len(blob)
+
+
+@pytest.mark.asyncio
+async def test_arrow_splits_records_that_exceed_a_batch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(arrow_storage, "MAX_BATCH_CHARACTERS", 1000)
+    values = ["x" * length for length in (400, 400, 400, 5000, 10, 10)]
+    provider = LocalArrowProvider(tmp_path)
+    await provider.init()
+    for value in values:
+        await provider.store_record(
+            TableName("storage_changes"),
+            VisitId(1),
+            {
+                "visit_id": 1,
+                "browser_id": 1,
+                "storage_type": "local",
+                "operation": "set",
+                "time_stamp": "now",
+                "new_value": value,
+            },
+        )
+    token = await provider.finalize_visit_id(VisitId(1))
+    batches = provider._batches[TableName("storage_changes")]
+    assert [batch.num_rows for batch in batches] == [2, 1, 1, 2]
+    await provider.flush_cache()
+    assert token is not None
+    await token
+    table = ParquetDataset(tmp_path / "storage_changes").read()
+    assert sorted(table["new_value"].to_pylist()) == sorted(values)
