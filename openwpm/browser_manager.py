@@ -72,6 +72,15 @@ def describe_exception(exc: BaseException) -> Tuple[str, str]:
     return message, json.dumps(Traceback(exc.__traceback__).to_dict())
 
 
+def select_critical(original: bytes, stand_in: bytes) -> bytes:
+    """Returns the pickled exception if this process can unpickle it"""
+    try:
+        pickle.loads(original)
+        return original
+    except Exception:  # noqa: BLE001 - runs code of the exception's class
+        return stand_in
+
+
 class BrowserManagerHandle:
     """The BrowserManagerHandle class is responsible for holding all the
     configuration and status information on BrowserManager process
@@ -174,7 +183,7 @@ class BrowserManagerHandle:
                 launch_status[result[1]] = True
                 return result[2]
             elif result[0] == "CRITICAL":
-                _, exc, tb = pickle.loads(result[2])
+                _, exc, tb = pickle.loads(select_critical(*result[2]))
                 raise exc.with_traceback(tb)
             elif result[0] == "FAILED":
                 raise BrowserCrashError("Browser spawn returned failure status")
@@ -403,6 +412,7 @@ class BrowserManagerHandle:
         assert self.command_queue is not None
         assert self.status_queue is not None
 
+        succeeded = False
         for command_and_timeout in command_sequence.get_commands_with_timeout():
             command, timeout = command_and_timeout
             command.set_visit_browser_id(self.curr_visit_id, self.browser_id)
@@ -445,7 +455,7 @@ class BrowserManagerHandle:
                 task_manager.failure_status = {
                     "ErrorType": "CriticalChildException",
                     "CommandSequence": command_sequence,
-                    "Exception": status[2],
+                    "Exception": select_critical(*status[2]),
                 }
                 error_text, tb = status[1]
             elif status[0] == "FAILED":
@@ -507,10 +517,8 @@ class BrowserManagerHandle:
                 self.logger.debug(
                     "BROWSER %i: Browser restart required" % self.browser_id
                 )
-            # Reset failure_count at the end of each successful command sequence
             elif type(command) is FinalizeCommand:
-                with task_manager.threadlock:
-                    task_manager.failure_count = 0
+                succeeded = True
 
             if self.restart_required:
                 task_manager.sock.finalize_visit_id(
@@ -554,6 +562,11 @@ class BrowserManagerHandle:
                 }
                 return
             self.restart_required = False
+
+        # Only now, as the checks above can fail too
+        if succeeded:
+            with task_manager.threadlock:
+                task_manager.failure_count = 0
 
     def run_command_sequence(
         self, task_manager: "TaskManager", command_sequence: CommandSequence
@@ -811,16 +824,16 @@ class BrowserManager(Process):
         success_filename.unlink()
         return extension_socket
 
-    def _pickle_critical(self, exc: BaseException) -> bytes:
+    def _pickle_critical(self, exc: BaseException) -> Tuple[bytes, bytes]:
+        """Returns the exception and a stand-in of the documented class, because
+        the parent may be unable to unpickle the exception's own class"""
+        base = next(c for c in self.critical_exceptions if isinstance(exc, c))
+        message = traceback.format_exception(exc)[-1].strip()
+        stand_in = pickle.dumps((base, base(message), exc.__traceback__))
         try:
-            pickled = pickle.dumps((type(exc), exc, exc.__traceback__))
-            pickle.loads(pickled)
-            return pickled
+            return pickle.dumps((type(exc), exc, exc.__traceback__)), stand_in
         except Exception:  # noqa: BLE001 - runs code of the exception's class
-            # A stand-in that callers catching the documented class still get
-            base = next(c for c in self.critical_exceptions if isinstance(exc, c))
-            message = traceback.format_exception(exc)[-1].strip()
-            return pickle.dumps((base, base(message), exc.__traceback__))
+            return b"", stand_in
 
     def run_impl(self) -> None:
         assert self.browser_params.browser_id is not None
