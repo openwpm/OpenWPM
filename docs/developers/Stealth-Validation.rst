@@ -6,8 +6,8 @@ Every way the stealth instrument could taint a study, the artefact guarding it
 `#1225 <https://github.com/openwpm/OpenWPM/pull/1225>`_, or a documented,
 measured limit) and what remains. Sign off by re-running the artefacts. Test ids
 are ``file::Class::test``; ``test_stealth.py`` is ``test/test_stealth.py``. The
-tests run on Firefox 157; the #1225 experiments and the out-of-tree probe below
-were measured on Firefox 155.0.1.
+tests run on the pinned Firefox; the #1225 experiments and the out-of-tree probe
+below were measured on Firefox 155.0.1.
 
 Most browser tests run one probe page in an uninstrumented Firefox ("clean")
 and under stealth and require equal observations: the strongest evidence here,
@@ -239,14 +239,14 @@ as it does not depend on knowing in advance what a page might look at.
      - ``TestStealthSymbolParity::test_symbols_match_legacy``, after
        ``db_utils.legacy_symbol``; ``test_db_utils.py``
      - Stealth adds shared members on node types legacy never listed; in a
-       migrated config, a member legacy reached through an instance path maps
-       to its receiver's interface (:ref:`stealth-what-changes`)
+       migrated config, an inherited method legacy reached through an instance
+       path maps to its receiver's interface (:ref:`stealth-what-changes`)
    * - A translated config covers less than the legacy one, silently
      - ``TestStealthRecursiveSweepParity``, ``TestStealthNarrowSweepCapture``,
        ``test_stealth.py::test_migration_golden_table``,
        ``test_stealth.py::test_migrator_reports_send_beacon``
-     - Plain-object nodes, universal-prototype members, inherited accessors
-       and ``sendBeacon`` are reported as untranslated (non-zero exit)
+     - Plain-object nodes, universal-prototype members and ``sendBeacon`` are
+       reported as untranslated (exit 1 if requested by name)
    * - Settings that behave differently
      - ``TestStealthLogSettings``, ``TestStealthLogFunctionsAsStrings``,
        ``TestStealthSweepDropsPreventSets``,

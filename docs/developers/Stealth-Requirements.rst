@@ -113,7 +113,7 @@ Detectability requirements
    * - **D9** †
      - No instrument helpers leak onto the page's ``Object``
      - probe the page's own ``Object``/``Object.prototype`` for the walk helpers
-     - env/config-dependent (legacy defines none either)
+     - defines ``getPropertyDescriptor`` on the page's ``Object`` ❌
      - helpers live only in the instrument's sandbox compartment
      - ``no_instrument_helpers_leaked``
    * - **D11** †
@@ -133,7 +133,7 @@ Detectability requirements
 
 ``TestStealthDetectability`` asserts stealth is clean on every parametrized
 vector (the 13 D1–D9 vectors, the 16 D10 rows, D11 and D12) and, as a control, that
-legacy trips D1, D2×3, D4, D5, D8 and D8b (❌ above; recorded legacy results,
+legacy trips D1, D2×3, D4, D5, D8, D8b and D9 (❌ above; recorded legacy results,
 re-asserted every run). The other vectors are stealth-only
 (``legacy_detectable=None``): legacy's result depends on the environment or
 configuration, or legacy does not touch the probed member.
