@@ -497,7 +497,7 @@ def test_unread_statuses_do_not_block_exit(
     fcntl.fcntl(pipe, fcntl.F_SETPIPE_SZ, 4096)
     controller_handle.launch()
     time.sleep(3)
-    controller_handle.shutdown_queue.put((SHUTDOWN_SIGNAL, True))
+    controller_handle.shutdown_queue.put(SHUTDOWN_SIGNAL)
     process = controller_handle.storage_controller
     assert isinstance(process, Process)
     process.join(20)

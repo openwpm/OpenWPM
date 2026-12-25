@@ -350,7 +350,7 @@ class TaskManager:
                 browser.shutdown_browser(during_init, force=not relaxed)
 
             self.sock.close()  # close socket to storage controller
-            self.storage_controller_handle.shutdown(relaxed=relaxed)
+            self.storage_controller_handle.shutdown()
         finally:
             # Otherwise the callback thread keeps the interpreter alive
             self._storage_closed.set()
