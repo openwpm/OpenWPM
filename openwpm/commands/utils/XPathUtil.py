@@ -48,7 +48,7 @@ class ExtractXPathError(Exception):
         return repr(self.value)
 
 
-def check_previous_tags(node, use_id=True):
+def check_previous_tags(node):
     # index of node
     counter = 1
     for tag in node.previous_siblings:
@@ -89,9 +89,7 @@ def ExtractXPath(element, use_id=True):
 
         # Check id first
         if use_id and parent.get("id") is not None:
-            return (
-                "//*/" + parent.name + '[@id="' + parent.get("id") + '"]/' + xpath
-            )  # noqa
+            return "//*/" + parent.name + '[@id="' + parent.get("id") + '"]/' + xpath
 
         xpath = check_previous_tags(parent) + "/" + xpath
 
@@ -113,7 +111,7 @@ def xp1_lowercase(string):
         "translate("
         + string
         + ", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')"
-    )  # noqa
+    )
 
 
 # Converts a string with a wildcard in it to an XPath 1.0
@@ -172,7 +170,7 @@ def main():
     if rsp.getcode() == 200:
         soup = bs(rsp.read(), "lxml")
         elements = soup.findAll(text=re.compile("[A-Za-z0-9]{10,}"))
-        for i in range(0, 5):
+        for _ in range(0, 5):
             element = choice(elements).parent
             print("HTML")
             print(element)

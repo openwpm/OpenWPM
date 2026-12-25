@@ -19,4 +19,6 @@ def sleep_until_sqlite_checkpoint(profile_dir, timeout=60):
     while timeout > 0 and tmp_sqlite_files_exist(profile_dir):
         time.sleep(1)
         timeout -= 1
-    print("Waited for %s seconds for sqlite checkpointing" % (60 - timeout))
+    print(  # noqa: T201
+        "Waited for %s seconds for sqlite checkpointing" % (60 - timeout)
+    )

@@ -80,7 +80,7 @@ def test_validated_bad__missing_instrumentedName(default_log_settings):
 
 def test_merge_and_validate_multiple_overlap_properties_to_instrument_properties_to_exclude(
     default_log_settings,
-):  # noqa
+):
     log_settings_1 = default_log_settings.copy()
     log_settings_2 = default_log_settings.copy()
     log_settings_1["propertiesToInstrument"] = ["name", "place"]
@@ -236,7 +236,7 @@ def test_merge_multiple_duped_properties(default_log_settings):
 
 def test_merge_multiple_duped_properties_different_log_settings(
     default_log_settings,
-):  # noqa
+):
     log_settings_1 = default_log_settings.copy()
     log_settings_2 = default_log_settings.copy()
     log_settings_1["depth"] = 3

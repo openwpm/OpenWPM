@@ -771,7 +771,7 @@ def _plan_node(
     )
 
 
-def legacy_settings_to_stealth(
+def legacy_settings_to_stealth(  # noqa: C901
     legacy_settings: List[Any],
     firefox_binary: Optional[Union[str, Path]] = None,
     capture_universal_prototype_members: bool = False,
@@ -1126,7 +1126,7 @@ def _shared_prototype_entries(
                 "nonExistingPropertiesToInstrument": [],
                 "excludedProperties": [],
                 "overwrittenProperties": [],
-                **dict(zip(_FLAGS, flags)),
+                **dict(zip(_FLAGS, flags, strict=True)),
                 "receiverInterfaces": list(receivers),
             },
         }
@@ -1322,7 +1322,7 @@ def _main(argv: Optional[List[str]] = None) -> int:
             "wrote %d stealth entries to %s", len(stealth_settings), args.output
         )
     else:
-        print(output)
+        print(output)  # noqa: T201
 
     if untranslated and args.verbose:
         logger.info(

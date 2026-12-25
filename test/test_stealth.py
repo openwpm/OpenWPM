@@ -1671,6 +1671,7 @@ class TestStealthDisruption:
                 "./assigned/@scope/pkg/i.js",
                 "lodash@npm:4.17/index.js",
             ),
+            strict=True,
         ):
             assert key in name
 

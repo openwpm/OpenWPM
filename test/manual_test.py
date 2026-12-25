@@ -21,10 +21,10 @@ from .utilities import start_server
 
 # import commonly used modules and utilities so they can be easily accessed
 # in the interactive session
-from openwpm.commands.utils import webdriver_utils as wd_util  # noqa isort:skip
-import domain_utils as du  # noqa isort:skip
-from selenium.common.exceptions import *  # noqa isort:skip
-from selenium.webdriver.common.keys import Keys  # noqa isort:skip
+from openwpm.commands.utils import webdriver_utils as wd_util  # noqa: F401 isort:skip
+import domain_utils as du  # noqa: F401 isort:skip
+from selenium.common.exceptions import *  # noqa: F403 isort:skip
+from selenium.webdriver.common.keys import Keys  # noqa: F401 isort:skip
 
 OPENWPM_LOG_PREFIX = "console.log: openwpm: "
 INSERT_PREFIX = "Array"
@@ -209,7 +209,7 @@ def start_webext():
 )
 def main(selenium, no_extension, browser_params, browser_params_file):
     if selenium:
-        driver = start_webdriver(  # noqa
+        driver = start_webdriver(  # noqa: F841
             with_extension=not no_extension,
             load_browser_params=browser_params,
             browser_params_file=browser_params_file,
@@ -220,7 +220,7 @@ def main(selenium, no_extension, browser_params, browser_params_file):
             "  * The webdriver and server will close automatically\n"
             "  * Use `exit` to quit the ipython shell\n"
         )
-        logger = Logger()  # noqa
+        logger = Logger()  # noqa: F841
         IPython.embed()
     else:
         start_webext()
