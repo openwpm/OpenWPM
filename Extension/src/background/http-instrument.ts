@@ -1,9 +1,11 @@
+import { logRejection } from "../lib/data-receiver";
 import { incrementedEventOrdinal } from "../lib/extension-session-event-ordinal";
 import { extensionSessionUuid } from "../lib/extension-session-uuid";
 import { HttpPostParser, ParsedPostRequest } from "../lib/http-post-parser";
 import { PendingRequest } from "../lib/pending-request";
 import { PendingResponse } from "../lib/pending-response";
 import { boolToInt, escapeString, escapeUrl } from "../lib/string-utils";
+import { getTab } from "../lib/tabs";
 import { HttpRedirect, HttpRequest, HttpResponse } from "../schema";
 import { WebRequestOnBeforeSendHeadersEventDetails } from "../types/browser-web-request-event-details";
 import ResourceType = browser.webRequest.ResourceType;
@@ -124,10 +126,14 @@ export class HttpInstrument {
       }
       const pendingRequest = this.getPendingRequest(details.requestId);
       pendingRequest.resolveOnBeforeSendHeadersEventDetails(details);
-      this.onBeforeSendHeadersHandler(
-        details,
-        crawlID,
-        incrementedEventOrdinal(),
+      logRejection(
+        this.dataReceiver,
+        "onBeforeSendHeaders",
+        this.onBeforeSendHeadersHandler(
+          details,
+          crawlID,
+          incrementedEventOrdinal(),
+        ),
       );
     };
     browser.webRequest.onBeforeSendHeaders.addListener(
@@ -141,7 +147,15 @@ export class HttpInstrument {
       if (requestStemsFromExtension(details)) {
         return;
       }
-      this.onBeforeRedirectHandler(details, crawlID, incrementedEventOrdinal());
+      logRejection(
+        this.dataReceiver,
+        "onBeforeRedirect",
+        this.onBeforeRedirectHandler(
+          details,
+          crawlID,
+          incrementedEventOrdinal(),
+        ),
+      );
     };
     browser.webRequest.onBeforeRedirect.addListener(
       this.onBeforeRedirectListener,
@@ -156,11 +170,15 @@ export class HttpInstrument {
       }
       const pendingResponse = this.getPendingResponse(details.requestId);
       pendingResponse.resolveOnCompletedEventDetails(details);
-      this.onCompletedHandler(
-        details,
-        crawlID,
-        incrementedEventOrdinal(),
-        saveContentOption,
+      logRejection(
+        this.dataReceiver,
+        "onCompleted",
+        this.onCompletedHandler(
+          details,
+          crawlID,
+          incrementedEventOrdinal(),
+          saveContentOption,
+        ),
       );
     };
     browser.webRequest.onCompleted.addListener(
@@ -241,14 +259,11 @@ export class HttpInstrument {
     eventOrdinal: number,
   ) {
     const visitId = this.dataReceiver.getVisitId();
-    const tab =
-      details.tabId > -1
-        ? await browser.tabs.get(details.tabId)
-        : { windowId: undefined, incognito: false, url: undefined };
+    const tab = await getTab(details.tabId);
 
     const update = {} as HttpRequest;
 
-    update.incognito = boolToInt(tab.incognito);
+    update.incognito = tab.incognito;
     update.browser_id = crawlID;
     update.extension_session_uuid = extensionSessionUuid;
     update.event_ordinal = eventOrdinal;
@@ -537,12 +552,9 @@ export class HttpInstrument {
     const responseStatus = details.statusCode;
     const responseStatusText = details.statusLine;
 
-    const tab =
-      details.tabId > -1
-        ? await browser.tabs.get(details.tabId)
-        : { windowId: undefined, incognito: false };
+    const tab = await getTab(details.tabId);
     const httpRedirect: HttpRedirect = {
-      incognito: boolToInt(tab.incognito),
+      incognito: tab.incognito,
       browser_id: crawlID,
       old_request_url: escapeUrl(details.url),
       old_request_id: details.requestId,
@@ -615,14 +627,11 @@ export class HttpInstrument {
     );
     */
 
-    const tab =
-      details.tabId > -1
-        ? await browser.tabs.get(details.tabId)
-        : { windowId: undefined, incognito: false };
+    const tab = await getTab(details.tabId);
 
     const update = {} as HttpResponse;
 
-    update.incognito = boolToInt(tab.incognito);
+    update.incognito = tab.incognito;
     update.browser_id = crawlID;
     update.extension_session_uuid = extensionSessionUuid;
     update.event_ordinal = eventOrdinal;
@@ -666,7 +675,7 @@ export class HttpInstrument {
     update.location = parsedHeaders.location;
 
     if (this.shouldSaveContent(saveContent, details.type)) {
-      this.logWithResponseBody(details, update, visitId);
+      await this.logWithResponseBody(details, update, visitId);
     } else {
       this.dataReceiver.saveRecord("http_responses", update, visitId);
     }

@@ -1,4 +1,4 @@
-import { DataReceiver } from "../lib/data-receiver";
+import { DataReceiver, logRejection } from "../lib/data-receiver";
 import { DnsResolved } from "../schema";
 import { allTypes } from "./http-instrument";
 import {
@@ -50,7 +50,11 @@ export class DnsInstrument {
         return;
       }
 
-      this.onHeadersReceivedDnsHandler(details, crawlID);
+      logRejection(
+        this.dataReceiver,
+        "onHeadersReceived",
+        this.onHeadersReceivedDnsHandler(details, crawlID),
+      );
     };
 
     browser.webRequest.onHeadersReceived.addListener(

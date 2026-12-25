@@ -71,3 +71,33 @@ def test_late_record_keeps_its_visit(
             visit_ids = {row["visit_id"] for row in _rows(db, table, page)}
             assert visit_ids == {visits[url]}, (table, page)
     assert not db_utils.query_db(db, "SELECT * FROM incomplete_visits")
+
+
+def test_rows_survive_closed_tab(
+    default_params: FullConfig,
+    task_manager_creator: TaskManagerCreator,
+    server: ServerUrls,
+) -> None:
+    """The tab closes before its details are looked up."""
+    params = _config(
+        default_params,
+        """
+        const get = browser.tabs.get;
+        browser.tabs.get = async (tabId) => {
+          await new Promise((resolve) => setTimeout(resolve, 3000));
+          return get(tabId);
+        };
+        """,
+    )
+    manager, db = task_manager_creator(params)
+    manager.get(
+        f"{server.base_nopath}/MAGIC_REDIRECT/simple_a?dst=/test_pages/simple_a.html"
+    )
+    manager.close()
+
+    for table in URL_COLUMNS.keys() - {"dns_responses"}:
+        rows = _rows(db, table, "simple_a")
+        assert rows, table
+        for row in rows:
+            assert row["tab_id"] > 0
+            assert (row["window_id"], row["incognito"]) == (None, None)
