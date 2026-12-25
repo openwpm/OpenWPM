@@ -573,9 +573,7 @@ class TestJSInstrumentScriptUrlWithAt(OpenWPMJSTest):
 
 
 class TestJSInstrumentFuncNameWithAt(OpenWPMJSTest):
-    STEALTH_UNSUPPORTED_REASON = (
-        "The stealth instrument still splits the frame at the first '@'."
-    )
+    STEALTH_UNSUPPORTED_REASON = None
 
     JS_INSTRUMENT_SETTINGS: List[Union[str, dict]] = [
         {"window.navigator": ["userAgent"]}
