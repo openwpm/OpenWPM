@@ -1,7 +1,13 @@
 from pathlib import Path
 from typing import List, Optional, Set, Tuple, Union
+from urllib.parse import urlencode
 
+from openwpm.command_sequence import CommandSequence
+from openwpm.commands.browser_commands import BrowseCommand, GetCommand
+from openwpm.commands.types import BaseCommand
 from openwpm.config import BrowserParams, ManagerParams
+from openwpm.storage.sql_provider import SQLiteStorageProvider
+from openwpm.task_manager import TaskManager
 from openwpm.utilities import db_utils
 
 from .openwpm_jstest import OpenWPMJSTest
@@ -600,6 +606,195 @@ class TestJSInstrumentFlush(OpenWPMJSTest):
 
     def test_queue_is_flushed_on_navigation(self):
         db = self.visit("/js_instrument/record_then_navigate.html", sleep_after=5)
+        assert [row["symbol"] for row in self._js_rows(db)] == [
+            "window.navigator.userAgent"
+        ]
+
+
+class RecordSessionCommand(BaseCommand):
+    """Appends the WebDriver session id, which changes on a browser restart"""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def execute(self, webdriver, browser_params, manager_params, extension_socket):
+        with self.path.open("a") as f:
+            f.write(f"{webdriver.session_id}\n")
+
+
+class TestJSInstrumentBlockedByCSP(OpenWPMJSTest):
+    STEALTH_UNSUPPORTED_REASON = (
+        "The stealth instrument does not inject a page script, so a CSP cannot "
+        "block it."
+    )
+
+    JS_INSTRUMENT_SETTINGS: List[Union[str, dict]] = [
+        {"window.navigator": ["userAgent"]}
+    ]
+
+    def csp_url(self, policy: str, page: str = "js_instrument/csp.html") -> str:
+        query = urlencode({"csp": policy})
+        return f"{self.server.base_nopath}/MAGIC_CSP/test_pages/{page}?{query}"
+
+    def crawl(self, *sequences: CommandSequence) -> Path:
+        """Run the sequences in one browser, tolerating no command failure"""
+        manager_params, browser_params = self.get_config(None)
+        manager_params.num_browsers = 1
+        manager_params.failure_limit = 0
+        browser_params[0].http_instrument = True
+        db = self.tmpdir / "crawl-data.sqlite"
+        with TaskManager(
+            manager_params, browser_params[:1], SQLiteStorageProvider(db), None
+        ) as manager:
+            for sequence in sequences:
+                manager.execute_command_sequence(sequence)
+        return db
+
+    def visit_policies(self, *policies: str) -> Tuple[Path, List[Tuple[str, str]]]:
+        """Returns the outcome of each policy's GetCommand"""
+        sequences = []
+        for policy in policies:
+            sequence = CommandSequence(self.csp_url(policy), blocking=True)
+            sequence.append_command(GetCommand(sequence.url, 0), timeout=60)
+            sequence.append_command(
+                RecordSessionCommand(self.tmpdir / "sessions"), timeout=10
+            )
+            sequences.append(sequence)
+        db = self.crawl(*sequences)
+        rows = db_utils.query_db(
+            db,
+            "SELECT command_status, error FROM crawl_history "
+            "WHERE command = 'GetCommand' ORDER BY rowid",
+            as_tuple=True,
+        )
+        return db, [(status, error or "") for status, error in rows]
+
+    def test_blocked_instrument_is_reported(self):
+        policies = [
+            "script-src 'self'",
+            "default-src 'none'; script-src 'self'",
+            # Inline event handlers can run.
+            "script-src-elem 'none'; script-src-attr 'unsafe-inline'",
+            "sandbox allow-scripts; script-src 'self'",
+            # Only the first of duplicate directives counts.
+            "script-src 'self'; script-src 'none'",
+            # The page script runs, but its eval does not.
+            "script-src 'self' 'unsafe-inline'",
+            "require-trusted-types-for 'script'",
+        ]
+        db, commands = self.visit_policies(*policies)
+        assert len(commands) == len(policies)
+        for policy, (status, error) in zip(policies, commands):
+            assert status == "error", policy
+            assert "JS instrumentation failed for" in error, policy
+
+        # The rest of the visit ran, always in the same browser.
+        sessions = (self.tmpdir / "sessions").read_text().splitlines()
+        assert len(sessions) == len(policies)
+        assert len(set(sessions)) == 1
+        assert not db_utils.query_db(db, "SELECT visit_id FROM incomplete_visits")
+
+    def test_page_can_neither_see_nor_erase_the_failure(self):
+        page = "js_instrument/wipe_attributes.html"
+        sequences = []
+        for policy in ["script-src 'self'", "script-src 'self' 'unsafe-inline'"]:
+            sequence = CommandSequence(self.csp_url(policy, page), blocking=True)
+            sequence.append_command(GetCommand(sequence.url, 1), timeout=60)
+            sequences.append(sequence)
+        db = self.crawl(*sequences)
+        rows = db_utils.query_db(
+            db,
+            "SELECT error FROM crawl_history WHERE command = 'GetCommand'",
+            as_tuple=True,
+        )
+        assert len(rows) == 2
+        for (error,) in rows:
+            assert "JS instrumentation failed for" in (error or "")
+        seen = db_utils.query_db(
+            db,
+            "SELECT url FROM http_requests WHERE url LIKE '%/attributes-%'",
+            as_tuple=True,
+        )
+        assert [url.rsplit("/", 1)[1] for (url,) in seen] == ["attributes-"] * 2
+
+    def test_page_without_any_script_is_ok(self):
+        policies = [
+            "script-src 'none'",
+            "default-src 'none'",
+            "script-src-elem 'none'; script-src-attr 'none'",
+            # Hosts do not allow inline event handlers.
+            "script-src-elem 'none'; script-src-attr 'self'",
+            "sandbox",
+        ]
+        db, commands = self.visit_policies(*policies)
+        assert commands == [("ok", "")] * len(policies)
+        assert not self._js_rows(db)
+
+    def test_allowed_inline_script_is_ok(self):
+        db, commands = self.visit_policies(
+            "script-src 'self' 'unsafe-inline' 'unsafe-eval'"
+        )
+        assert commands == [("ok", "")]
+        assert self._js_rows(db)
+
+    def test_browse_command_still_follows_links(self):
+        url = self.csp_url("script-src 'self'", "simple_a.html")
+        sequence = CommandSequence(url, blocking=True)
+        sequence.append_command(BrowseCommand(url, num_links=1, sleep=0), timeout=60)
+        db = self.crawl(sequence)
+        rows = db_utils.query_db(
+            db,
+            "SELECT command_status FROM crawl_history WHERE command = 'BrowseCommand'",
+        )
+        assert [row["command_status"] for row in rows] == ["error"]
+        documents = db_utils.query_db(
+            db,
+            "SELECT DISTINCT url FROM http_requests "
+            "WHERE resource_type = 'main_frame'",
+        )
+        assert len(documents) == 2
+
+    def test_browse_command_reports_blocked_link(self):
+        url = f"{self.server.base}/js_instrument/link_to_blocked.html"
+        sequence = CommandSequence(url, blocking=True)
+        sequence.append_command(BrowseCommand(url, num_links=1, sleep=0), timeout=60)
+        db = self.crawl(sequence)
+        rows = db_utils.query_db(
+            db,
+            "SELECT error FROM crawl_history WHERE command = 'BrowseCommand'",
+            as_tuple=True,
+        )
+        assert len(rows) == 1
+        assert "JS instrumentation failed for" in (rows[0][0] or "")
+
+    def test_blocked_page_is_reported_after_going_back_to_it(self):
+        url = self.csp_url("script-src 'self'", "js_instrument/leave_and_return.html")
+        sequence = CommandSequence(url, blocking=True)
+        sequence.append_command(GetCommand(url, 8), timeout=60)
+        db = self.crawl(sequence)
+        rows = db_utils.query_db(
+            db,
+            "SELECT error FROM crawl_history WHERE command = 'GetCommand'",
+            as_tuple=True,
+        )
+        assert len(rows) == 1
+        assert "JS instrumentation failed for" in (rows[0][0] or "")
+        visited = db_utils.query_db(
+            db,
+            "SELECT url FROM http_requests WHERE url LIKE '%/go_back.html'",
+        )
+        assert len(visited) == 1
+
+
+class TestJSInstrumentSVGDocument(OpenWPMJSTest):
+    STEALTH_UNSUPPORTED_REASON = None
+
+    JS_INSTRUMENT_SETTINGS: List[Union[str, dict]] = [
+        {"window.navigator": ["userAgent"]}
+    ]
+
+    def test_script_is_recorded(self):
+        db = self.visit("/js_instrument/script_in_svg.svg")
         assert [row["symbol"] for row in self._js_rows(db)] == [
             "window.navigator.userAgent"
         ]

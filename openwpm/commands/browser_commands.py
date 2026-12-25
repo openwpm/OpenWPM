@@ -8,6 +8,7 @@ import time
 import traceback
 from glob import glob
 from hashlib import md5
+from typing import Optional
 
 from PIL import Image
 from selenium.common.exceptions import (
@@ -20,8 +21,8 @@ from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 
-from ..config import BrowserParams, ManagerParams
-from ..errors import CommandExecutionError
+from ..config import BrowserParamsInternal, ManagerParams
+from ..errors import CommandExecutionError, InstrumentBlockedError
 from ..socket_interface import ClientSocket
 from .types import BaseCommand
 from .utils.webdriver_utils import (
@@ -37,6 +38,7 @@ from .utils.webdriver_utils import (
 NUM_MOUSE_MOVES = 10  # Times to randomly move the mouse
 RANDOM_SLEEP_LOW = 1  # low (in sec) for random sleep between page loads
 RANDOM_SLEEP_HIGH = 7  # high (in sec) for random sleep between page loads
+JS_INSTRUMENT_STATUS_TIMEOUT = 10  # seconds
 logger = logging.getLogger("openwpm")
 
 
@@ -111,7 +113,7 @@ class GetCommand(BaseCommand):
     def execute(
         self,
         webdriver: Firefox,
-        browser_params: BrowserParams,
+        browser_params: BrowserParamsInternal,
         manager_params: ManagerParams,
         extension_socket: ClientSocket,
     ) -> None:
@@ -140,32 +142,54 @@ class GetCommand(BaseCommand):
 
         close_other_windows(webdriver)
 
-        if browser_params.js_instrument:
-            _check_js_instrumentation_status(webdriver, self)
+        blocked = _check_js_instrumentation_status(
+            self, browser_params, extension_socket
+        )
 
         if browser_params.bot_mitigation:
             bot_mitigation(webdriver)
 
+        if blocked:
+            raise blocked
 
-def _check_js_instrumentation_status(webdriver: Firefox, command: BaseCommand) -> None:
-    try:
-        error = webdriver.execute_script(
-            "var el = document && document.documentElement;"
-            "if (!el) return null;"
-            "var e = el.getAttribute('data-openwpm-instrument-error');"
-            "el.removeAttribute('data-openwpm-instrument-error');"
-            "return e;"
-        )
-    except WebDriverException as exc:
-        logger.warning(
-            "BROWSER %i: could not check JS instrumentation status; "
-            "the probe failed to run: %s",
-            command.browser_id,
-            exc,
-        )
-        return
-    if error:
-        raise CommandExecutionError(f"JS instrumentation failed for {error}", command)
+
+def _check_js_instrumentation_status(
+    command: BaseCommand,
+    browser_params: BrowserParamsInternal,
+    extension_socket: ClientSocket,
+) -> Optional[InstrumentBlockedError]:
+    """Raises if the instrument is broken, returns an error if the page blocked it"""
+    if not browser_params.js_instrument or extension_socket is None:
+        return None
+    assert browser_params.profile_path is not None
+    path = browser_params.profile_path / "js_instrument_status.json"
+    path.unlink(missing_ok=True)
+    extension_socket.send(
+        {"action": "JSInstrumentStatus", "visit_id": command.visit_id}
+    )
+    deadline = time.monotonic() + JS_INSTRUMENT_STATUS_TIMEOUT
+    status = None
+    # A late answer to an earlier request carries another visit_id.
+    while status is None or status["visit_id"] != command.visit_id:
+        if time.monotonic() > deadline:
+            logger.warning(
+                "BROWSER %i: could not check JS instrumentation status; "
+                "the extension did not answer",
+                command.browser_id,
+            )
+            return None
+        time.sleep(0.01)
+        if path.exists():
+            status = json.loads(path.read_text())
+    path.unlink()
+
+    failure = status["failure"]
+    if failure is None:
+        return None
+    message = f"JS instrumentation failed for {failure['message']}"
+    if failure["blocked"]:
+        return InstrumentBlockedError(message, command)
+    raise CommandExecutionError(message, command)
 
 
 class BrowseCommand(BaseCommand):
@@ -192,12 +216,16 @@ class BrowseCommand(BaseCommand):
         # First get the site
         get_command = GetCommand(self.url, self.sleep)
         get_command.set_visit_browser_id(self.visit_id, self.browser_id)
-        get_command.execute(
-            webdriver,
-            browser_params,
-            manager_params,
-            extension_socket,
-        )
+        blocked = None
+        try:
+            get_command.execute(
+                webdriver,
+                browser_params,
+                manager_params,
+                extension_socket,
+            )
+        except InstrumentBlockedError as e:
+            blocked = e
 
         # Then visit a few subpages
         for _ in range(self.num_links):
@@ -218,6 +246,9 @@ class BrowseCommand(BaseCommand):
                 links[r].click()
                 wait_until_loaded(webdriver, 300)
                 time.sleep(max(1, self.sleep))
+                blocked = blocked or _check_js_instrumentation_status(
+                    self, browser_params, extension_socket
+                )
                 if browser_params.bot_mitigation:
                     bot_mitigation(webdriver)
                 webdriver.back()
@@ -236,6 +267,9 @@ class BrowseCommand(BaseCommand):
                     wait_until_loaded(webdriver, 300)
                 except Exception:
                     break
+
+        if blocked:
+            raise blocked
 
 
 class SaveScreenshotCommand(BaseCommand):

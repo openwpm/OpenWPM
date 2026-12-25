@@ -10,6 +10,13 @@ class CommandExecutionError(Exception):
         super(CommandExecutionError, self).__init__(message, command, *args)
 
 
+class InstrumentBlockedError(CommandExecutionError):
+    """Raise when the visited page prevents an instrument from running
+
+    The browser is still healthy, so the visit goes on.
+    """
+
+
 class ProfileLoadError(Exception):
     """Raise for errors that occur while loading profile"""
 

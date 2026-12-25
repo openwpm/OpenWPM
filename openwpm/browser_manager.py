@@ -29,6 +29,7 @@ from .deploy_browsers import deploy_firefox
 from .errors import (
     BrowserConfigError,
     BrowserCrashError,
+    InstrumentBlockedError,
     ProfileLoadError,
 )
 from .socket_interface import ClientSocket
@@ -409,6 +410,7 @@ class BrowserManagerHandle:
             error_text = None
             tb = None
             status = None
+            blocked = False
             try:
                 status = self.status_queue.get(True, self.current_timeout)
             except EmptyQueue:
@@ -442,6 +444,14 @@ class BrowserManagerHandle:
                 error_text, tb = self._unpack_pickled_error(status[1])
                 self.logger.info(
                     "BROWSER %i: Received failure status while executing "
+                    "command: %s" % (self.browser_id, repr(command))
+                )
+            elif status[0] == "BLOCKED":
+                blocked = True
+                command_status = "error"
+                error_text, tb = self._unpack_pickled_error(status[1])
+                self.logger.info(
+                    "BROWSER %i: Page blocked an instrument while executing "
                     "command: %s" % (self.browser_id, repr(command))
                 )
             elif status[0] == "NETERROR":
@@ -480,7 +490,7 @@ class BrowserManagerHandle:
                 )
                 return
 
-            if command_status != "ok":
+            if command_status != "ok" and not blocked:
                 if not is_dns_error(command_status, error_text):
                     with task_manager.threadlock:
                         task_manager.failure_count += 1
@@ -813,6 +823,8 @@ class BrowserManager(Process):
                         extension_socket,
                     )
                     self.status_queue.put("OK")
+                except InstrumentBlockedError:
+                    self.status_queue.put(("BLOCKED", pickle.dumps(sys.exc_info())))
                 except WebDriverException:
                     # We handle WebDriverExceptions separately here because they
                     # are quite common, and we often still have a handle to the

@@ -34,7 +34,10 @@ export function pageScript(
     t0 = performance.now();
     console.log("Begin loading JS instrumentation.");
   }
-  instrumentJS(jsInstrumentationSettings);
+  // Read before instrumentJS, so that an instrumented setAttribute does not log.
+  const setAttribute = currentScript?.setAttribute.bind(currentScript);
+  const failure = instrumentJS(jsInstrumentationSettings);
+  setAttribute?.("data-result", JSON.stringify(failure));
   if (testing === "true") {
     const t1 = performance.now();
     console.log(`Call to instrumentJS took ${t1 - t0} milliseconds.`);

@@ -5,6 +5,7 @@ import { extensionSessionUuid } from "../lib/extension-session-uuid";
 import { boolToInt, escapeString, escapeUrl } from "../lib/string-utils";
 import { JavascriptOperation } from "../schema";
 import {
+  InstrumentFailure,
   JSInstrumentRequest,
   JSLogMessageContent,
 } from "../lib/js-instruments";
@@ -18,6 +19,13 @@ interface JsInstrumentationMessage {
   namespace?: string;
   type?: string;
   data: JSLogMessageContent & { timeStamp: string };
+}
+
+/** Sent by the content script once per document, and again to retract a failure. */
+interface JsInstrumentationStatus {
+  namespace: "javascript-instrumentation";
+  type: "status";
+  failure: InstrumentFailure | null;
 }
 
 /**
@@ -90,13 +98,15 @@ export class JavascriptInstrument {
   }
   private readonly dataReceiver: DataReceiver;
   private onMessageListener?: (
-    message: JsInstrumentationMessage,
+    message: JsInstrumentationMessage | JsInstrumentationStatus,
     sender: MessageSender,
   ) => void;
   private configured: boolean = false;
   private legacy: boolean = true;
   private pendingRecords: JavascriptOperation[] = [];
   private crawlID?: number;
+  /** By tab, for its latest top-level document */
+  private readonly failures = new Map<number, InstrumentFailure>();
   private stealthRecordListener?: (record: StealthRecord) => void;
 
   constructor(dataReceiver: DataReceiver, legacy: boolean = true) {
@@ -109,17 +119,55 @@ export class JavascriptInstrument {
    */
   public listen() {
     this.onMessageListener = (
-      message: JsInstrumentationMessage,
+      message: JsInstrumentationMessage | JsInstrumentationStatus,
       sender: MessageSender,
     ) => {
-      if (
+      if (message.type === "status") {
+        this.handleStatus(message as JsInstrumentationStatus, sender);
+      } else if (
         message.namespace &&
         message.namespace === "javascript-instrumentation"
       ) {
-        this.handleJsInstrumentationMessage(message, sender);
+        this.handleJsInstrumentationMessage(
+          message as JsInstrumentationMessage,
+          sender,
+        );
       }
     };
     browser.runtime.onMessage.addListener(this.onMessageListener);
+  }
+
+  private handleStatus(
+    { failure }: JsInstrumentationStatus,
+    sender: MessageSender,
+  ) {
+    const tabId = sender.tab?.id;
+    if (sender.frameId !== 0 || tabId === undefined) {
+      return;
+    }
+    if (failure) {
+      this.failures.set(tabId, failure);
+    } else {
+      this.failures.delete(tabId);
+    }
+  }
+
+  /**
+   * Writes the failure in the open tab, if any, to where GetCommand reads it.
+   */
+  public async writeStatus(visitId: number | undefined) {
+    const tabs = await browser.tabs.query({});
+    const openTabs = new Set(tabs.map((tab) => tab.id));
+    for (const tabId of this.failures.keys()) {
+      if (!openTabs.has(tabId)) {
+        this.failures.delete(tabId);
+      }
+    }
+    const [failure = null] = this.failures.values();
+    await browser.profileDirIO.writeFile(
+      "js_instrument_status.json",
+      JSON.stringify({ visit_id: visitId, failure }),
+    );
   }
 
   /**
