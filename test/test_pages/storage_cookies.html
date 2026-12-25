@@ -1,0 +1,47 @@
+<!doctype html>
+<html>
+<head>
+<title>cookie activity</title>
+</head>
+<body>
+<script>
+const third = `http://127.0.0.1:${location.port}`;
+const setCookie = (...cookies) =>
+    "/SET_COOKIE/?" + cookies.map((cookie) => "c=" + encodeURIComponent(cookie)).join("&");
+const load = (src) => new Promise((resolve) => {
+    const frame = document.createElement("iframe");
+    frame.onload = resolve;
+    frame.src = src;
+    document.body.append(frame);
+});
+
+(async () => {
+    if (location.search === "?nested") {
+        // A same-site frame below a cross-site one: a partition of its own.
+        await load(`http://localhost:${location.port}` + setCookie("nested=1; SameSite=None; Secure"));
+        return;
+    }
+    document.cookie = "session=s";
+    document.cookie = "persistent=old; expires=Tue, 31 Dec 2030 00:00:00 UTC; path=/";
+    document.cookie = "persistent=new; expires=Tue, 31 Dec 2030 00:00:00 UTC; path=/";
+    document.cookie = "deleted=last value; max-age=1000";
+    document.cookie = "deleted=; max-age=0";
+    document.cookie = "strict=n\u00e4\u4f60; SameSite=Strict; path=/test_pages";
+    document.cookie = "short=1; max-age=1";
+    await fetch(setCookie(
+        "http_only=h; HttpOnly; SameSite=Lax",
+        "empty="));
+    await load(third + setCookie(
+        "third=t; SameSite=None; Secure",
+        "chips=c; SameSite=None; Secure; Partitioned"));
+    await load(`http://www.site.localhost:${location.port}` + setCookie(
+        "domain=d; Domain=site.localhost; Max-Age=1000; SameSite=None; Secure"));
+    await load(third + location.pathname + "?nested");
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    // Notices that "short" has expired.
+    document.cookie = "short=2";
+    document.title = "done";
+})();
+</script>
+</body>
+</html>
