@@ -15,6 +15,7 @@
 
 # Arguments:
 # --skip-create: Doesn't change the openwpm conda environment
+# --skip-firefox: Keeps the existing firefox-bin
 
 
 set -e
@@ -28,7 +29,20 @@ fi
 # Make conda available to shell script
 eval "$(conda shell.bash hook)"
 
-if [ "$1" != "--skip-create" ]; then
+SKIP_CREATE=false
+SKIP_FIREFOX=false
+for arg in "$@"; do
+  case "$arg" in
+  --skip-create) SKIP_CREATE=true ;;
+  --skip-firefox) SKIP_FIREFOX=true ;;
+  *)
+    echo "Error: unknown argument $arg"
+    exit 1
+    ;;
+  esac
+done
+
+if [ "$SKIP_CREATE" = false ]; then
   echo 'Creating / Overwriting openwpm conda environment.'
   # `PYTHONNOUSERSITE` set so python ignores local user site libraries when building the env
   # See: https://github.com/openwpm/OpenWPM/pull/682#issuecomment-645648939
@@ -47,8 +61,10 @@ fi
 echo 'Activating environment.'
 conda activate openwpm
 
-echo 'Installing firefox.'
-./scripts/install-firefox.sh
+if [ "$SKIP_FIREFOX" = false ]; then
+  echo 'Installing firefox.'
+  ./scripts/install-firefox.sh
+fi
 
 echo 'Building extension.'
 ./scripts/build-extension.sh
