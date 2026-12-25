@@ -236,6 +236,8 @@ function isContentWindow(win) {
     principal &&
     !principal.isSystemPrincipal &&
     !principal.addonPolicy &&
+    // The PDF and JSON viewers: their documentURI is the file's own URL.
+    !principal.schemeIs("resource") &&
     !BROWSER_PAGE.test(win.document.documentURI),
   );
 }
