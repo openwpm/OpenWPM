@@ -74,9 +74,10 @@ def legacy_symbol(symbol: str, receiver: Optional[str]) -> str:
     interface label other than ``receiver``, it is replaced by ``receiver``.
     Anything else, legacy rows (``receiver`` NULL) and instance paths
     (``window.document.cookie``) included, is returned unchanged, so mixed
-    datasets can be mapped. So is a row with receiver ``Window``: that is what a
-    call without ``this`` records (``const { arc } = ctx; arc()``), and legacy
-    names window members ``window.<member>``.
+    datasets can be mapped. So is a row with receiver ``Window``, which is what a
+    call without ``this`` records (``const { arc } = ctx; arc()``), unless the
+    owner is ``EventTarget``, which ``Window`` inherits from: legacy names window
+    members ``window.<member>``.
 
     Limits:
 
@@ -90,6 +91,8 @@ def legacy_symbol(symbol: str, receiver: Optional[str]) -> str:
       reached through several paths, so the row does not determine the path.
     """
     owner, dot, member = symbol.rpartition(".")
+    if receiver == "Window" and owner == "EventTarget":
+        return f"window.{member}"
     if (
         receiver
         and receiver != "Window"
