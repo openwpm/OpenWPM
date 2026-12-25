@@ -4841,6 +4841,36 @@ def test_object_requested_by_two_entries_keeps_the_flags_of_both() -> None:
     assert set(flags.values()) == {(True, False)}
 
 
+def test_member_requested_through_aliases_is_listed_once() -> None:
+    probe = {"nonExistingPropertiesToInstrument": ["probe"]}
+    settings, untranslated = legacy_settings_to_stealth(
+        [
+            "window.fetch",
+            {"window.self.fetch": {"logCallStack": True}},
+            {"window.navigator": {"propertiesToInstrument": ["userAgent"], **probe}},
+            {"Navigator": {"propertiesToInstrument": ["platform"], **probe}},
+        ]
+    )
+    assert [
+        (
+            e["object"],
+            e["instrumentedName"],
+            e["logSettings"]["propertiesToInstrument"],
+            e["logSettings"]["nonExistingPropertiesToInstrument"],
+            e["logSettings"]["logCallStack"],
+        )
+        for e in settings
+    ] == [
+        ("window", "window", ["fetch"], [], True),
+        ("Navigator", "window.navigator", ["userAgent"], ["probe"], False),
+        ("Navigator", "Navigator", ["platform"], [], False),
+    ]
+    assert {(u.path, u.category) for u in untranslated} == {
+        ("window.self.fetch", "renamed"),
+        ("Navigator.probe", "renamed"),
+    }
+
+
 @pytest.mark.pyonly
 def test_invalid_output_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(

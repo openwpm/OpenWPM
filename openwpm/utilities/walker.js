@@ -443,6 +443,9 @@ const functions = [];
 // needed to hook its own members, or null. Mirrors getPageObjectInContext in
 // Extension/src/stealth/instrument.ts, which prefers window[name].prototype.
 function instanceName(expression, object) {
+  if (object === window) {
+    return "window"; // whichever alias (self, top, ...) names it
+  }
   const name = expression.replace(/^window\./, "");
   try {
     return window[name] === object && !object.prototype ? name : null;
