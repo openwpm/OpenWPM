@@ -41,7 +41,9 @@ function forbidsAllScripts(policy: string): boolean {
     directives.get("script-src") ??
     directives.get("default-src");
   return (
-    !!sourcesOf("script-src-elem")?.every((source) => source === "'none'") &&
+    !!sourcesOf("script-src-elem")?.every((source) =>
+      ["'none'", "'report-sample'"].includes(source),
+    ) &&
     // Handlers need 'unsafe-inline' or 'unsafe-hashes'.
     !!sourcesOf("script-src-attr")?.every(
       (source) => !source.startsWith("'unsafe-"),
@@ -83,6 +85,7 @@ function insertScript(
     blocked: true,
   });
   // Only the violation event, which is dispatched later, exposes the policy.
+  // A page can fake this by adding such a policy itself, in a <meta>.
   window.addEventListener(
     "securitypolicyviolation",
     (e) => {

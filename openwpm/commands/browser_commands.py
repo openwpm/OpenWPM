@@ -169,15 +169,13 @@ def _check_js_instrumentation_status(
     )
     deadline = time.monotonic() + JS_INSTRUMENT_STATUS_TIMEOUT
     status = None
-    # A late answer to an earlier request carries another visit_id.
+    # Never take an answer left over from another visit.
     while status is None or status["visit_id"] != command.visit_id:
         if time.monotonic() > deadline:
-            logger.warning(
-                "BROWSER %i: could not check JS instrumentation status; "
-                "the extension did not answer",
-                command.browser_id,
+            raise CommandExecutionError(
+                "JS instrumentation status unknown: the extension did not answer",
+                command,
             )
-            return None
         time.sleep(0.01)
         if path.exists():
             status = json.loads(path.read_text())
@@ -253,6 +251,8 @@ class BrowseCommand(BaseCommand):
                     bot_mitigation(webdriver)
                 webdriver.back()
                 wait_until_loaded(webdriver, 300)
+            except CommandExecutionError:
+                raise
             except Exception as e:
                 logger.error(
                     "BROWSER %i: Error visiting internal link %s",
