@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+<head>
+<title>storage_changes frame</title>
+</head>
+<body>
+<script>
+const name = location.search.slice(1);
+let outcome = "ok";
+try {
+    localStorage[name] = "x";
+    sessionStorage[name] = "x";
+} catch (e) {
+    outcome = e.name;
+}
+parent.postMessage(`${name} ${outcome}`, "*");
+</script>
+</body>
+</html>

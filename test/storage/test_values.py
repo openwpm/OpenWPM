@@ -182,6 +182,30 @@ def generate_test_values() -> dt_test_values:
         "time_stamp": random_word(12),
     }
     test_values[TableName("javascript_cookies")] = fields
+    # storage_changes
+    fields = {
+        "browser_id": random.randint(0, 2**31 - 1),
+        "visit_id": random.randint(0, 2**63 - 1),
+        "extension_session_uuid": random_word(12),
+        "event_ordinal": random.randint(0, 2**63 - 1),
+        "window_id": random.randint(0, 2**63 - 1),
+        "tab_id": random.randint(0, 2**63 - 1),
+        "frame_id": random.randint(0, 2**63 - 1),
+        "document_url": random_word(12),
+        "top_level_url": random_word(12),
+        "storage_type": random_word(12),
+        "origin": random_word(12),
+        "partition_key": random_word(12),
+        "operation": random_word(12),
+        "key": random_word(12),
+        "key_full_length": random.randint(0, 2**63 - 1),
+        "old_value": random_word(12),
+        "old_value_full_length": random.randint(0, 2**63 - 1),
+        "new_value": random_word(12),
+        "new_value_full_length": random.randint(0, 2**63 - 1),
+        "time_stamp": random_word(12),
+    }
+    test_values[TableName("storage_changes")] = fields
     # navigations
     fields = {
         "incognito": random.randint(0, 2**31 - 1),

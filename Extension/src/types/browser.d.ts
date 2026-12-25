@@ -51,3 +51,38 @@ declare namespace browser.stealthInstrument {
     removeListener(receiver: (record: any) => void): void;
   };
 }
+
+/** Reports every localStorage and sessionStorage change made by a page. */
+declare namespace browser.storageInstrument {
+  export interface Text {
+    /** UTF-8 if a Uint8Array. */
+    data: string | Uint8Array<ArrayBuffer> | null;
+    /** Length in UTF-16 units before `data` was cut; absent if it is complete. */
+    fullLength?: number;
+  }
+  export interface StorageChange {
+    storageType: "local" | "session";
+    /** Null when the whole storage was cleared. */
+    key: Text;
+    oldValue: Text;
+    /** Null when the key was removed. */
+    newValue: Text;
+    timeStamp: number;
+    documentUrl: string;
+    // Absent if the window is unknown.
+    origin?: string;
+    partitionKey?: string;
+    topLevelUrl?: string;
+    frameId?: number;
+    tabId?: number;
+    windowId?: number;
+  }
+  export function enable(
+    maxKeyLength: number,
+    maxValueLength: number,
+  ): Promise<void>;
+  export const onChanged: {
+    addListener(receiver: (change: StorageChange) => void): void;
+    removeListener(receiver: (change: StorageChange) => void): void;
+  };
+}

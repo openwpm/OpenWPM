@@ -193,3 +193,28 @@ export interface JavascriptCookieRecord extends JavascriptCookie {
   record_type?: "deleted" | "added-or-changed" | "manual-export";
   change_cause?: OnChangedCause;
 }
+
+/** A change to a page's localStorage or sessionStorage. */
+export interface StorageChangeRecord {
+  id?: number;
+  browser_id?: number;
+  visit_id?: number;
+  extension_session_uuid?: string;
+  event_ordinal?: number;
+  window_id?: number;
+  tab_id?: number;
+  frame_id?: number;
+  document_url?: string;
+  top_level_url?: string;
+  storage_type: "local" | "session";
+  origin?: string;
+  partition_key?: string;
+  operation: "set" | "remove" | "clear";
+  key?: string;
+  key_full_length?: number;
+  old_value?: string;
+  old_value_full_length?: number;
+  new_value?: string;
+  new_value_full_length?: number;
+  time_stamp: DateTime;
+}

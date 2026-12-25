@@ -184,6 +184,35 @@ CREATE TABLE IF NOT EXISTS javascript_cookies(
 );
 
 /*
+# storage_changes
+# Longer keys and values are cut to 65536 UTF-16 units (65535 where a surrogate
+# pair would be split). Then, and only then, *_full_length is the length they had.
+ */
+CREATE TABLE IF NOT EXISTS storage_changes(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  browser_id INTEGER NOT NULL,
+  visit_id INTEGER NOT NULL,
+  extension_session_uuid TEXT,
+  event_ordinal INTEGER,
+  window_id INTEGER,
+  tab_id INTEGER,
+  frame_id INTEGER,
+  document_url TEXT,
+  top_level_url TEXT,
+  storage_type TEXT NOT NULL,
+  origin TEXT,
+  partition_key TEXT,
+  operation TEXT NOT NULL,
+  key TEXT,
+  key_full_length INTEGER,
+  old_value TEXT,
+  old_value_full_length INTEGER,
+  new_value TEXT,
+  new_value_full_length INTEGER,
+  time_stamp DATETIME NOT NULL
+);
+
+/*
 # Navigations
  */
 CREATE TABLE IF NOT EXISTS navigations(

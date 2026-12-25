@@ -53,6 +53,14 @@
         "paths": [["stackDump"]]
       }
     },
+    "storageInstrument": {
+      "schema": "./privileged/storageInstrument/schema.json",
+      "parent": {
+        "scopes": ["addon_parent"],
+        "script": "./privileged/storageInstrument/api.js",
+        "paths": [["storageInstrument"]]
+      }
+    },
     "stealthInstrument": {
       "schema": "./privileged/stealthInstrument/schema.json",
       "parent": {

@@ -1,0 +1,88 @@
+<!doctype html>
+<html>
+<head>
+<title>storage_changes probe</title>
+</head>
+<body>
+<div id="results"></div>
+<script>
+// Every event a page could notice the instrument by.
+const events = [];
+for (const type of ["MozLocalStorageChanged", "MozSessionStorageChanged", "MozStorageChanged", "dom-storage2-changed", "storage"]) {
+    for (const target of [window, document, document.documentElement]) {
+        target.addEventListener(type, (e) => events.push([type, e.key, e.newValue]), true);
+    }
+}
+
+function writes(storage) {
+    storage.prop = "1";
+    storage["bracket"] = "2";
+    storage.setItem("call", "3");
+    storage.call = "3"; // unchanged
+    storage.call = "4";
+    delete storage.prop;
+    storage.removeItem("bracket");
+    storage.removeItem("missing"); // unchanged
+    storage.setItem("n\u00e4me", "\ud83d\ude00 \ud800 \u0000end");
+    storage.setItem("constructor", "shadowed");
+    storage.clear();
+    storage.clear(); // unchanged
+}
+
+const loaded = (frame) => new Promise((resolve) => {
+    frame.onload = resolve;
+    document.body.append(frame);
+});
+const messages = [];
+addEventListener("message", (e) => messages.push(e.data));
+const until = async (condition) => {
+    while (!condition()) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+};
+
+(async () => {
+    writes(localStorage);
+    writes(sessionStorage);
+
+    const child = "/test_pages/storage_changes_frame.html";
+    const same = document.createElement("iframe");
+    same.src = child + "?same";
+    await loaded(same);
+    const third = document.createElement("iframe");
+    third.src = `http://127.0.0.1:${location.port}${child}?third`;
+    await loaded(third);
+
+    const srcdoc = document.createElement("iframe");
+    srcdoc.srcdoc = "<script>localStorage.srcdoc = 'x';<\/script>";
+    await loaded(srcdoc);
+    const sandboxed = document.createElement("iframe");
+    sandboxed.sandbox = "allow-scripts";
+    sandboxed.src = child + "?sandboxed";
+    await loaded(sandboxed);
+
+    const blank = document.createElement("iframe");
+    document.body.append(blank);
+    blank.contentWindow.localStorage.blank = "x";
+    const removed = document.createElement("iframe");
+    document.body.append(removed);
+    removed.contentWindow.localStorage.removed = "x";
+    removed.remove();
+
+    // Two same-origin documents, both with an open localStorage.
+    same.contentWindow.localStorage.shared = "child";
+    localStorage.shared = "parent";
+
+    // Changes are attributed asynchronously, to the document's URL by then.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    history.pushState(null, "", "?pushed");
+    localStorage.pushed = "x";
+
+    await until(() => messages.length === 3);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    document.getElementById("results").setAttribute(
+        "data-results", JSON.stringify({ events, messages: messages.sort() }));
+})();
+</script>
+</body>
+</html>
