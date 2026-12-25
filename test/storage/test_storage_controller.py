@@ -199,6 +199,9 @@ async def test_completion_waits_for_late_records(mp_logger: MPLogger) -> None:
     assert token.done()
 
 
+COOKIE_CHANGE = {"storage_type": "cookie", "operation": "set", "time_stamp": "now"}
+
+
 @pytest.mark.pyonly
 @pytest.mark.asyncio
 @pytest.mark.parametrize("config_finalized", [True, False])
@@ -239,7 +242,7 @@ async def test_records_between_visits_are_kept(
         await controller._handle_meta(VisitId(visit_id), finalize)
     for request_id in (3, 4):
         await store("callstacks", -1, request_id=request_id)
-    await store("javascript_cookies", -1)
+    await store("storage_changes", -1, **COOKIE_CHANGE)
     if config_finalized:
         # Stored during the crawl, not only at shutdown.
         await asyncio.gather(*controller._late_flush_tasks)
@@ -250,18 +253,18 @@ async def test_records_between_visits_are_kept(
     problems = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
     assert len(problems) == 2
     assert "callstacks" in problems[0]
-    assert "javascript_cookies" in problems[1]
+    assert "storage_changes" in problems[1]
 
     with sqlite3.connect(db if provider == "sqlite" else ":memory:") as con:
         if provider == "arrow":
             assert not (tmp_path / "incomplete_visits").exists()
-            for table in ("crawl", "site_visits", "callstacks", "javascript_cookies"):
+            for table in ("crawl", "site_visits", "callstacks", "storage_changes"):
                 pq.read_table(tmp_path / table).to_pandas().to_sql(table, con)
         else:
             assert not con.execute("SELECT * FROM incomplete_visits").fetchall()
         callstacks = con.execute("SELECT visit_id, request_id FROM callstacks")
         assert sorted(callstacks) == [(-1, 3), (-1, 4), (1, 1), (2, 2)]
-        cookies = con.execute("SELECT visit_id FROM javascript_cookies")
+        cookies = con.execute("SELECT visit_id FROM storage_changes")
         assert cookies.fetchall() == [(-1,)]
         assert con.execute("SELECT browser_id FROM crawl").fetchall() == [(1,)]
         # The join analyses use to attribute records to sites
@@ -298,7 +301,7 @@ async def test_bad_record_does_not_affect_later_flushes(
     await store("crawl", task_id=1, browser_params="{}")
     await controller._handle_meta(INVALID_VISIT_ID, FINALIZE)
     # One flush with a good table before and after the bad one
-    await store("javascript_cookies")
+    await store("storage_changes", **COOKIE_CHANGE)
     await store("callstacks", request_id=bad_request_id)
     await store("crawl_history", command="good")
     await asyncio.gather(*controller._late_flush_tasks, return_exceptions=True)
@@ -307,7 +310,7 @@ async def test_bad_record_does_not_affect_later_flushes(
         await asyncio.gather(*controller._late_flush_tasks, return_exceptions=True)
     await provider.flush_cache()
 
-    assert pq.read_table(tmp_path / "javascript_cookies").num_rows == 1
+    assert pq.read_table(tmp_path / "storage_changes").num_rows == 1
     assert pq.read_table(tmp_path / "crawl_history").num_rows == 1
     callstacks = pq.read_table(tmp_path / "callstacks")
     assert sorted(callstacks["request_id"].to_pylist()) == [0, 1, 2]

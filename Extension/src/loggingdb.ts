@@ -215,7 +215,7 @@ export const logCritical = function (msg: string) {
 /**
  * The bookkeeping fields this module reads or stamps onto every record before
  * persisting it. Instruments build concrete, fully typed records (e.g.
- * `JavascriptCookieRecord`); we view them through this narrow shape.
+ * `StorageChangeRecord`); we view them through this narrow shape.
  */
 interface InstrumentRecordFields {
   visit_id?: number | null;

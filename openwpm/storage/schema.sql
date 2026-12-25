@@ -158,33 +158,12 @@ CREATE TABLE IF NOT EXISTS javascript(
 );
 
 /*
-# javascript_cookies
- */
-CREATE TABLE IF NOT EXISTS javascript_cookies(
-    id INTEGER PRIMARY KEY ASC,
-    browser_id INTEGER NOT NULL,
-    visit_id INTEGER NOT NULL,
-    extension_session_uuid TEXT,
-    event_ordinal INTEGER,
-    record_type TEXT,
-    change_cause TEXT,
-    expiry DATETIME,
-    is_http_only INTEGER,
-    is_host_only INTEGER,
-    is_session INTEGER,
-    host TEXT,
-    is_secure INTEGER,
-    name TEXT,
-    path TEXT,
-    value TEXT,
-    same_site TEXT,
-    first_party_domain TEXT,
-    store_id STRING,
-    time_stamp DATETIME
-);
-
-/*
 # storage_changes
+# storage_type: cookie, local, session
+# operation: set, remove, clear (local, session), snapshot (cookie export)
+# Cookies have no window, document or origin. A cookie removed with change_cause
+# "overwrite" is described by its replacement, whose value is in new_value.
+# Lone surrogates in local and session keys and values are written as \uXXXX.
 # Longer keys and values are cut to 65536 UTF-16 units (65535 where a surrogate
 # pair would be split). Then, and only then, *_full_length is the length they had.
  */
@@ -209,6 +188,17 @@ CREATE TABLE IF NOT EXISTS storage_changes(
   old_value_full_length INTEGER,
   new_value TEXT,
   new_value_full_length INTEGER,
+  change_cause TEXT,
+  expiry DATETIME,
+  is_http_only INTEGER,
+  is_host_only INTEGER,
+  is_session INTEGER,
+  host TEXT,
+  is_secure INTEGER,
+  path TEXT,
+  same_site TEXT,
+  first_party_domain TEXT,
+  store_id TEXT,
   time_stamp DATETIME NOT NULL
 );
 

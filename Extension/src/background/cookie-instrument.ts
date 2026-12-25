@@ -1,14 +1,36 @@
 import { DataReceiver } from "../lib/data-receiver";
 import { incrementedEventOrdinal } from "../lib/extension-session-event-ordinal";
 import { extensionSessionUuid } from "../lib/extension-session-uuid";
-import { boolToInt, escapeString } from "../lib/string-utils";
-import { JavascriptCookie, JavascriptCookieRecord } from "../schema";
+import { escapeString } from "../lib/string-utils";
+import { StorageChangeRecord } from "../schema";
 import Cookie = browser.cookies.Cookie;
 import OnChangedCause = browser.cookies.OnChangedCause;
 
-export const transformCookieObjectToMatchOpenWPMSchema = (cookie: Cookie) => {
-  const javascriptCookie = {} as JavascriptCookie;
+/**
+ * The cookie's partition in the form Firefox and web storage records use:
+ * `(scheme,site[,port][,f])`, or "" if it is not partitioned.
+ */
+const partitionKeyOf = ({ domain, partitionKey }: Cookie): string => {
+  const parts = partitionKey?.topLevelSite?.match(
+    /^([^:]+):\/\/(.*?)(?::(\d+))?$/,
+  );
+  if (!parts) {
+    return "";
+  }
+  const [, scheme, site, port] = parts;
+  const sameSite = `.${domain}`.endsWith(`.${site}`);
+  const key = [scheme, site];
+  if (port) {
+    key.push(port);
+  }
+  // The API also sets hasCrossSiteAncestor for every cross-site cookie.
+  if (sameSite && partitionKey?.hasCrossSiteAncestor) {
+    key.push("f");
+  }
+  return `(${key.join(",")})`;
+};
 
+const cookieColumns = (cookie: Cookie) => {
   // Expiry time (in seconds)
   // May return ~Max(int64). I believe this is a session
   // cookie which doesn't expire. Sessions cookies with
@@ -22,23 +44,22 @@ export const transformCookieObjectToMatchOpenWPMSchema = (cookie: Cookie) => {
     const expiryTimeDate = new Date(expiryTime * 1000); // requires milliseconds
     expiryTimeString = expiryTimeDate.toISOString();
   }
-  javascriptCookie.expiry = expiryTimeString;
-  javascriptCookie.is_http_only = boolToInt(cookie.httpOnly);
-  javascriptCookie.is_host_only = boolToInt(cookie.hostOnly);
-  javascriptCookie.is_session = boolToInt(cookie.session);
-
-  javascriptCookie.host = escapeString(cookie.domain);
-  javascriptCookie.is_secure = boolToInt(cookie.secure);
-  javascriptCookie.name = escapeString(cookie.name);
-  javascriptCookie.path = escapeString(cookie.path);
-  javascriptCookie.value = escapeString(cookie.value);
-  javascriptCookie.same_site = escapeString(cookie.sameSite);
-  javascriptCookie.first_party_domain = escapeString(cookie.firstPartyDomain);
-  javascriptCookie.store_id = escapeString(cookie.storeId);
-
-  javascriptCookie.time_stamp = new Date().toISOString();
-
-  return javascriptCookie;
+  return {
+    storage_type: "cookie" as const,
+    partition_key: escapeString(partitionKeyOf(cookie)),
+    key: escapeString(cookie.name),
+    expiry: expiryTimeString,
+    is_http_only: cookie.httpOnly,
+    is_host_only: cookie.hostOnly,
+    is_session: cookie.session,
+    host: escapeString(cookie.domain),
+    is_secure: cookie.secure,
+    path: escapeString(cookie.path),
+    same_site: escapeString(cookie.sameSite),
+    first_party_domain: escapeString(cookie.firstPartyDomain),
+    store_id: escapeString(cookie.storeId),
+    time_stamp: new Date().toISOString(),
+  };
 };
 
 export class CookieInstrument {
@@ -65,16 +86,22 @@ export class CookieInstrument {
       /** The underlying reason behind the cookie's change. */
       cause: OnChangedCause;
     }) => {
-      const eventType = changeInfo.removed ? "deleted" : "added-or-changed";
-      const update: JavascriptCookieRecord = {
-        record_type: eventType,
-        change_cause: changeInfo.cause,
+      const { removed, cookie, cause } = changeInfo;
+      const value = escapeString(cookie.value);
+      const update: StorageChangeRecord = {
+        operation: removed ? "remove" : "set",
+        // An overwrite is reported as a removal and an addition that both carry
+        // the new cookie; its old value is not available.
+        ...(removed && cause !== "overwrite"
+          ? { old_value: value }
+          : { new_value: value }),
+        change_cause: cause,
         browser_id: crawlID,
         extension_session_uuid: extensionSessionUuid,
         event_ordinal: incrementedEventOrdinal(),
-        ...transformCookieObjectToMatchOpenWPMSchema(changeInfo.cookie),
+        ...cookieColumns(cookie),
       };
-      this.dataReceiver.saveRecord("javascript_cookies", update);
+      this.dataReceiver.saveRecord("storage_changes", update);
     };
     browser.cookies.onChanged.addListener(this.onChangedListener);
   }
@@ -83,13 +110,14 @@ export class CookieInstrument {
     const allCookies = await browser.cookies.getAll({});
     await Promise.all(
       allCookies.map((cookie: Cookie) => {
-        const update: JavascriptCookieRecord = {
-          record_type: "manual-export",
+        const update: StorageChangeRecord = {
+          operation: "snapshot",
+          new_value: escapeString(cookie.value),
           browser_id: crawlID,
           extension_session_uuid: extensionSessionUuid,
-          ...transformCookieObjectToMatchOpenWPMSchema(cookie),
+          ...cookieColumns(cookie),
         };
-        return this.dataReceiver.saveRecord("javascript_cookies", update);
+        return this.dataReceiver.saveRecord("storage_changes", update);
       }),
     );
   }

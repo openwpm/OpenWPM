@@ -11,16 +11,17 @@ from .conftest import FullConfig, TaskManagerCreator
 from .utilities import BASE_TEST_URL_DOMAIN, ServerUrls
 
 expected_js_cookie = (
-    "added-or-changed",  # record_type
+    "set",  # operation
     "explicit",  # change_cause
     0,  # is_http_only
     1,  # is_host_only
     0,  # is_session
     "%s" % BASE_TEST_URL_DOMAIN,  # host
     0,  # is_secure
-    "test_cookie",  # name
+    "test_cookie",  # key
     "/",  # path
-    "Test-0123456789",  # value
+    None,  # old_value
+    "Test-0123456789",  # new_value
     "unspecified",  # same_site
 )
 
@@ -45,9 +46,10 @@ def test_js_profile_cookies(
     qry_res = db_utils.query_db(
         db,
         (
-            "SELECT record_type, change_cause, is_http_only, "
-            "is_host_only, is_session, host, is_secure, name, path, "
-            "value, same_site FROM javascript_cookies"
+            "SELECT operation, change_cause, is_http_only, "
+            "is_host_only, is_session, host, is_secure, key, path, "
+            "old_value, new_value, same_site FROM storage_changes "
+            "WHERE storage_type = 'cookie'"
         ),
         as_tuple=True,
     )
