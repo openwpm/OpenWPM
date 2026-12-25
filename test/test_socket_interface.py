@@ -199,3 +199,17 @@ def test_send_rejects_oversized_payload() -> None:
             client.close()
     finally:
         server.close()
+
+
+def test_malformed_message_does_not_end_the_connection() -> None:
+    server = ServerSocket()
+    server.start_accepting()
+    client = ClientSocket()
+    client.connect(*server.sock.getsockname())
+    try:
+        client.sock.sendall(struct.pack(">Lc", 1, b"j") + b"{")
+        client.send("still here")
+        assert _recv_one(server) == "still here"
+    finally:
+        client.close()
+        server.close()
