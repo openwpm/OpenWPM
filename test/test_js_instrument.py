@@ -1,11 +1,16 @@
 from pathlib import Path
 from typing import List, Optional, Set, Tuple, Union
+from unittest.mock import MagicMock
 from urllib.parse import urlencode
 
+import pytest
+
 from openwpm.command_sequence import CommandSequence
+from openwpm.commands import browser_commands
 from openwpm.commands.browser_commands import BrowseCommand, GetCommand
 from openwpm.commands.types import BaseCommand
 from openwpm.config import BrowserParams, ManagerParams
+from openwpm.errors import CommandExecutionError
 from openwpm.storage.sql_provider import SQLiteStorageProvider
 from openwpm.task_manager import TaskManager
 from openwpm.utilities import db_utils
@@ -720,6 +725,7 @@ class TestJSInstrumentBlockedByCSP(OpenWPMJSTest):
     def test_page_without_any_script_is_ok(self):
         policies = [
             "script-src 'none'",
+            "script-src 'none' 'report-sample'",
             "default-src 'none'",
             "script-src-elem 'none'; script-src-attr 'none'",
             # Hosts do not allow inline event handlers.
@@ -729,6 +735,20 @@ class TestJSInstrumentBlockedByCSP(OpenWPMJSTest):
         db, commands = self.visit_policies(*policies)
         assert commands == [("ok", "")] * len(policies)
         assert not self._js_rows(db)
+
+    def test_failure_does_not_leak_into_the_next_visit(self):
+        _, commands = self.visit_policies(
+            "script-src 'self'", "script-src 'self' 'unsafe-inline' 'unsafe-eval'"
+        )
+        assert [status for status, _ in commands] == ["error", "ok"]
+
+    def test_blocked_iframe_does_not_fail_the_page(self):
+        url = f"{self.server.base}/js_instrument/embeds_blocked.html"
+        sequence = CommandSequence(url, blocking=True)
+        sequence.append_command(GetCommand(url, 1), timeout=60)
+        db = self.crawl(sequence)
+        assert not db_utils.any_command_failed(db)
+        assert self._js_rows(db)
 
     def test_allowed_inline_script_is_ok(self):
         db, commands = self.visit_policies(
@@ -798,3 +818,25 @@ class TestJSInstrumentSVGDocument(OpenWPMJSTest):
         assert [row["symbol"] for row in self._js_rows(db)] == [
             "window.navigator.userAgent"
         ]
+
+
+@pytest.mark.pyonly
+@pytest.mark.parametrize("while_browsing", [False, True])
+def test_silent_extension_is_an_error(tmp_path, monkeypatch, while_browsing):
+    monkeypatch.setattr(browser_commands, "JS_INSTRUMENT_STATUS_TIMEOUT", 0.05)
+    monkeypatch.setattr(browser_commands, "tab_restart_browser", MagicMock())
+    monkeypatch.setattr(browser_commands, "close_other_windows", MagicMock())
+    command: BaseCommand = GetCommand("http://localhost", 0)
+    if while_browsing:
+        # Only the linked page's check is reached.
+        monkeypatch.setattr(GetCommand, "execute", MagicMock())
+        monkeypatch.setattr(browser_commands, "get_intra_links", lambda *_: [link])
+        monkeypatch.setattr(browser_commands, "is_displayed", lambda _: True)
+        monkeypatch.setattr(browser_commands, "wait_until_loaded", MagicMock())
+        link = MagicMock()
+        command = BrowseCommand("http://localhost", 1, 0)
+    command.set_visit_browser_id(1, 1)
+    browser_params = MagicMock(js_instrument=True, bot_mitigation=False)
+    browser_params.profile_path = tmp_path
+    with pytest.raises(CommandExecutionError, match="did not answer"):
+        command.execute(MagicMock(), browser_params, MagicMock(), MagicMock())
