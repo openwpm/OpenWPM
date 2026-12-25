@@ -4826,8 +4826,8 @@ def test_migration_reports_aliases_and_nested_builtins(
 
 
 def test_migration_emits_only_hookable_window_members() -> None:
-    """Constructors, constants, non-configurable members and the walked page's
-    own globals are not emitted: the instrument cannot hook them."""
+    """Constructors, constants and non-configurable members are not emitted: the
+    instrument cannot hook them."""
     settings, untranslated = legacy_settings_to_stealth(["window"])
     members = {
         member
@@ -4859,6 +4859,32 @@ def test_migration_emits_only_hookable_window_members() -> None:
     assert "constructor" in reasons["window.AudioContext"]
     assert "plain value" in reasons["window.Math"]
     assert "non-configurable" in reasons["window.document"]
+
+
+def test_migration_leaves_out_globals_of_the_walked_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        js_settings_migrator,
+        "_WALK_URL",
+        "data:text/html,<script>window.pageGlobal = () => {}</script>",
+    )
+    settings, untranslated = legacy_settings_to_stealth(["window"])
+    members = {m for e in settings for m in e["logSettings"]["propertiesToInstrument"]}
+    assert "atob" in members
+    assert "pageGlobal" not in members
+    assert "window.pageGlobal" not in {u.path for u in untranslated}
+
+
+@pytest.mark.pyonly
+def test_merged_settings_keep_their_order() -> None:
+    from openwpm.js_instrumentation import clean_js_instrumentation_settings
+
+    names = ["width", "height", "colorDepth", "pixelDepth", "top", "left"]
+    settings = clean_js_instrumentation_settings(
+        [{"Screen": names[:4]}, {"Screen": names[2:]}]
+    )
+    assert settings[0]["logSettings"]["propertiesToInstrument"] == names
 
 
 @pytest.mark.pyonly
