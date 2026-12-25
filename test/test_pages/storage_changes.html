@@ -50,7 +50,9 @@ const until = async (condition) => {
     same.src = child + "?same";
     await loaded(same);
     const third = document.createElement("iframe");
-    third.src = `http://127.0.0.1:${location.port}${child}?third`;
+    const thirdUrl = new URL(child + "?third", location.href);
+    thirdUrl.hostname = "127.0.0.1";
+    third.src = thirdUrl.href;
     await loaded(third);
 
     const srcdoc = document.createElement("iframe");

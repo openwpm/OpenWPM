@@ -30,6 +30,17 @@ class ServerUrls:
         return self.base.split("//")[1]
 
 
+COOKIES = {
+    "same_site": ["http_only=h; HttpOnly; SameSite=Lax", "empty="],
+    "cross_site": [
+        "third=t; SameSite=None; Secure",
+        "chips=c; SameSite=None; Secure; Partitioned",
+    ],
+    "nested": ["nested=1; SameSite=None; Secure"],
+    "domain": ["domain=d; Domain=site.localhost; Max-Age=1000; SameSite=None; Secure"],
+}
+
+
 class MyTCPServer(socketserver.TCPServer):
     """Subclass TCPServer to be able to reuse the same port (Errno 98)."""
 
@@ -136,14 +147,14 @@ class MyHandler(SimpleHTTPRequestHandler):
                 time.sleep(0.5)
             return
 
-        # 4. Answer `/SET_COOKIE/?c=<cookie>&c=<cookie>...` with a `Set-Cookie`
-        # header per `c`, and a document that also writes to localStorage.
+        # 4. Answer `/SET_COOKIE/<name>` with the cookies COOKIES[name], and a
+        # document that also writes to localStorage.
         if self.path.startswith("/SET_COOKIE/"):
             body = b"<!doctype html><script>localStorage.beside_cookie = 1</script>"
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.send_header("Content-Length", str(len(body)))
-            for cookie in parse_qs(urlparse(self.path).query).get("c", []):
+            for cookie in COOKIES[self.path.removeprefix("/SET_COOKIE/")]:
                 self.send_header("Set-Cookie", cookie)
             self.end_headers()
             self.wfile.write(body)
