@@ -123,7 +123,7 @@ import shutil
 import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Dict, List, NamedTuple, Optional, Tuple, Union
+from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple, Union
 
 import jsonschema
 from selenium import webdriver
@@ -484,6 +484,293 @@ def _instance_own_entry(
     }
 
 
+class _NodePlan(NamedTuple):
+    """What one reached node contributes to the migrated settings."""
+
+    entries: List[Dict[str, Any]]
+    # ((owner interface, member), the node inheriting it).
+    inherited: List[Tuple[Tuple[str, str], "_Inheritance"]]
+    untranslated: List[UntranslatedEntry]
+
+
+def _untranslatable_node(
+    node: Dict[str, Any], cleaned_by_name: Dict[str, Dict[str, Any]]
+) -> Optional[UntranslatedEntry]:
+    """Why stealth cannot express any of ``node``, or None."""
+    name = node["instrumentedName"]
+    ctor = node["constructorName"]
+    settings_name = (
+        node.get("settingsName", name) if node.get("isFunctionEntry", False) else name
+    )
+    if ctor in JS_BUILTIN_CONSTRUCTORS and settings_name not in cleaned_by_name:
+        return UntranslatedEntry(
+            path=name,
+            category="container",
+            reason=(
+                f"a {ctor} reached by recursion; stealth can only hook "
+                f"{ctor}.prototype, which would record every {ctor} on "
+                "the page"
+            ),
+        )
+    if ctor == "Object" and node.get("instanceObjectName"):
+        return None
+    if not ctor or ctor in UNTRANSLATABLE_CONSTRUCTORS:
+        # The whole node has no global interface prototype to hook.
+        return UntranslatedEntry(
+            path=settings_name,
+            category="container",
+            reason=(
+                f"constructor is {ctor!r} (Object/Array/unknown); no "
+                "global interface prototype for stealth to hook, so the "
+                "node cannot be expressed as a stealth entry"
+            ),
+        )
+    if node["stealthOwnNames"] is None:
+        return UntranslatedEntry(
+            path=settings_name,
+            category="container",
+            reason=(
+                f"no global exposes its interface {ctor!r}, so stealth "
+                "cannot resolve it"
+            ),
+        )
+    return None
+
+
+def _inherited_loss(
+    path: str, owner: Optional[str], real_interface: bool, is_instance_own: bool
+) -> UntranslatedEntry:
+    """Why the member ``path``, absent from its interface's prototype, is left out."""
+    if real_interface and owner and owner not in UNIVERSAL_PROTOTYPE_CONSTRUCTORS:
+        return UntranslatedEntry(
+            path=path,
+            category="data",
+            reason=(
+                f"constant of {owner!r}.prototype; there is no method "
+                "or accessor for stealth to hook, and its value never "
+                "changes"
+            ),
+        )
+    if owner is None and is_instance_own:
+        return UntranslatedEntry(
+            path=path,
+            category="instance",
+            reason=(
+                "belongs to this one object, not to its interface, and "
+                "stealth resolves no object but globals"
+            ),
+        )
+    if owner is None:
+        # The member was requested by legacy but could not be located on
+        # the object's live prototype chain (no owning prototype found in
+        # the walk) and is not an instance-own member of a resolvable
+        # global (handled above). It is genuinely absent from the live
+        # object — not an inherited member of any prototype — so stealth
+        # has nothing to hook for it.
+        return UntranslatedEntry(
+            path=path,
+            category="absent",
+            reason=(
+                "not present on the live object's prototype chain "
+                "(no owning prototype found in the walk); the member "
+                "is absent from the object, so stealth has nothing to "
+                "instrument"
+            ),
+        )
+    return UntranslatedEntry(
+        path=path,
+        category="universal",
+        reason=(
+            f"inherited from {owner!r} (a universal/unknown "
+            f"prototype, not a hookable global interface); not "
+            "instrumented (instrumenting a universal-prototype "
+            "member would fire on virtually every receiver)"
+        ),
+    )
+
+
+def _is_hookable(
+    owner: str,
+    is_function: bool,
+    is_accessor: bool,
+    capture_universal_prototype_members: bool,
+) -> bool:
+    if owner in UNIVERSAL_PROTOTYPE_CONSTRUCTORS:
+        # ``__proto__`` is the only universal accessor; the opt-in covers
+        # methods.
+        return is_function and capture_universal_prototype_members
+    return is_function or is_accessor
+
+
+def _plan_inherited_members(
+    node: Dict[str, Any],
+    non_existing_props: Set[str],
+    log_settings: Dict[str, Any],
+    capture_universal_prototype_members: bool,
+) -> _NodePlan:
+    """Plan the members of ``node`` that its interface's prototype lacks."""
+    name = node["instrumentedName"]
+    unhookable = node.get("unhookable", {})
+    entries: List[Dict[str, Any]] = []
+    inherited: List[Tuple[Tuple[str, str], _Inheritance]] = []
+    untranslated: List[UntranslatedEntry] = []
+    # Inherited-chain members: legacy instruments node.propertyNames (own +
+    # the ENTIRE prototype chain, getPropertyNames); the emitted leaf stealth
+    # entry (depth 0) covers only node.stealthOwnNames (the resolved
+    # prototype's OWN names). The DIFFERENCE is the inherited members legacy
+    # covers but stealth's leaf entry does not. We split them:
+    #   * a METHOD or ACCESSOR owned by a REAL global interface prototype →
+    #     hooked on its owner for this node's receivers.
+    #   * an INSTANCE-OWN member (owner=None because it is an own property of
+    #     the instance, not on the prototype chain — e.g. the WebIDL [Global]
+    #     members window.fetch/atob/setTimeout) → captured via a dedicated
+    #     instance-resolved entry (object=instance_object_name, depth 0), the
+    #     same way the bundled default hooks window.name/localStorage.
+    #   * everything else (members owned by a UNIVERSAL prototype, constants,
+    #     members genuinely absent from the object) → surfaced as untranslated.
+    #
+    # Non-existing properties (nonExistingPropertiesToInstrument) are absent
+    # from the live prototype chain BY DESIGN, so the walk reports owner=None
+    # for them. But they are NOT a coverage gap: the emitted leaf entry carries
+    # the same nonExistingPropertiesToInstrument, and the stealth instrument
+    # synthesizes a native-looking accessor for each (proven by
+    # test_non_existing_property_captured_and_native). Surfacing them as
+    # untranslated would double-classify a captured member as uncovered and so
+    # lie in the honesty report — exclude them from the absent-member branch.
+    #
+    # Instance-own members: OWN properties of the reached INSTANCE object that
+    # are absent from the resolved interface prototype (the canonical case is a
+    # WebIDL [Global] member like window.fetch). They are collected here and
+    # emitted as a single instance-resolved entry after the loop, rather than
+    # being misclassified as absent. ``instance_object_name`` is the global name
+    # the stealth instrument resolves the instance by (set only for a top-level
+    # node whose legacy object string resolves straight to the instance); when
+    # it is None the members fall through to the honest absent-member branch.
+    instance_own_names = set(node.get("instanceOwnNames") or [])
+    instance_object_name = node.get("instanceObjectName")
+    instance_captured: List[str] = []
+    receivers = node.get("receivers", [node["constructorName"]])
+    for (
+        member,
+        owner,
+        real_interface,
+        is_function,
+        is_accessor,
+    ) in _inherited_members_of_node(node):
+        if member in unhookable:
+            continue
+        if owner is None and member in non_existing_props:
+            # Intentionally instrumented as a non-existing property despite
+            # being absent from the live chain; the leaf entry captures it.
+            continue
+        if (
+            real_interface
+            and owner
+            and _is_hookable(
+                owner, is_function, is_accessor, capture_universal_prototype_members
+            )
+        ):
+            inherited.append(
+                (
+                    (owner, member),
+                    _Inheritance(name, receivers, log_settings, is_accessor),
+                )
+            )
+        elif owner is None and instance_object_name and member in instance_own_names:
+            # Instance-own member: an OWN property of the reached INSTANCE
+            # object (owner is None because it is not on the prototype chain
+            # the walk inspects) that the resolved constructor-prototype leaf
+            # entry misses. The canonical case is a WebIDL [Global] member —
+            # window.fetch / atob / setTimeout / ... — which Firefox installs
+            # as an own property of the window INSTANCE, not on
+            # Window.prototype. It is NOT absent: the stealth instrument can
+            # hook it directly by resolving the instance global
+            # (object=instance_object_name, depth 0), exactly as the bundled
+            # default does for window.name/localStorage. Collect it for a
+            # single instance-resolved entry emitted after the loop.
+            instance_captured.append(member)
+        else:
+            untranslated.append(
+                _inherited_loss(
+                    f"{name}.{member}",
+                    owner,
+                    real_interface,
+                    member in instance_own_names,
+                )
+            )
+
+    # Emit ONE instance-resolved entry covering every instance-own member of
+    # this node (e.g. window.fetch/atob/setTimeout), resolved via the instance
+    # global rather than the constructor prototype.
+    if instance_object_name and instance_captured:
+        entries.append(
+            _instance_own_entry(
+                node,
+                instance_object_name,
+                instance_captured,
+                log_settings,
+            )
+        )
+    return _NodePlan(entries, inherited, untranslated)
+
+
+def _plan_node(
+    node: Dict[str, Any],
+    cleaned_by_name: Dict[str, Dict[str, Any]],
+    capture_universal_prototype_members: bool,
+) -> _NodePlan:
+    """Sort the members legacy instruments at ``node`` into stealth entries,
+    members to hook on a shared prototype, and losses."""
+    loss = _untranslatable_node(node, cleaned_by_name)
+    if loss:
+        return _NodePlan([], [], [loss])
+    untranslated: List[UntranslatedEntry] = []
+    name = node["instrumentedName"]
+    ctor = node["constructorName"]
+    # The legacy entry reaching the node.
+    root_name = node.get("settingsName", name)
+    is_function_entry = node.get("isFunctionEntry", False)
+    if ctor == "Object":
+        # A namespace (``window.console``): its own members are hooked on it.
+        node = {**node, "stealthOwnNames": []}
+    unhookable = node.get("unhookable", {})
+    for member in node["propertyNames"]:
+        if member in unhookable:
+            untranslated.append(
+                UntranslatedEntry(
+                    path=f"{name}.{member}",
+                    category=unhookable[member],
+                    reason=_UNHOOKABLE_REASONS[unhookable[member]],
+                )
+            )
+    log_settings = cleaned_by_name[root_name]["logSettings"]
+    if is_function_entry:
+        # They belong to the function, not to the object holding it.
+        log_settings = {**log_settings, "nonExistingPropertiesToInstrument": []}
+    leaf_entry = _stealth_entry_from_node(node, log_settings)
+    if ctor == "Object":
+        leaf_entry["object"] = node["instanceObjectName"]
+    if node.get("ownReceivers"):
+        leaf_entry["logSettings"]["receiverInterfaces"] = node["ownReceivers"]
+    untranslated.extend(_drop_unwrapped_members(leaf_entry, ctor, name))
+    # Read from this node's own leaf entry: a name only another node synthesizes
+    # must not hide a member absent here.
+    non_existing_props = set(
+        leaf_entry["logSettings"].get("nonExistingPropertiesToInstrument", [])
+    )
+    inherited_plan = _plan_inherited_members(
+        node, non_existing_props, log_settings, capture_universal_prototype_members
+    )
+    return _NodePlan(
+        # The leaf may be left with no own member (a narrow request naming only
+        # inherited or absent members); _drop_duplicate_members keeps it from
+        # widening.
+        [leaf_entry, *inherited_plan.entries],
+        inherited_plan.inherited,
+        untranslated + inherited_plan.untranslated,
+    )
+
+
 def legacy_settings_to_stealth(
     legacy_settings: List[Any],
     firefox_binary: Optional[Union[str, Path]] = None,
@@ -599,232 +886,11 @@ def legacy_settings_to_stealth(
     shared: Dict[Tuple[str, str], List[_Inheritance]] = {}
 
     for node in result["reached"]:
-        name = node["instrumentedName"]
-        ctor = node["constructorName"]
-        # The legacy entry reaching the node.
-        root_name = node.get("settingsName", name)
-        is_function_entry = node.get("isFunctionEntry", False)
-        settings_name = root_name if is_function_entry else name
-        if ctor in JS_BUILTIN_CONSTRUCTORS and settings_name not in cleaned_by_name:
-            untranslated.append(
-                UntranslatedEntry(
-                    path=name,
-                    category="container",
-                    reason=(
-                        f"a {ctor} reached by recursion; stealth can only hook "
-                        f"{ctor}.prototype, which would record every {ctor} on "
-                        "the page"
-                    ),
-                )
-            )
-            continue
-        if ctor == "Object" and node.get("instanceObjectName"):
-            # A namespace (``window.console``): its own members are hooked on it.
-            node = {**node, "stealthOwnNames": []}
-        elif not ctor or ctor in UNTRANSLATABLE_CONSTRUCTORS:
-            # The whole node has no global interface prototype to hook.
-            untranslated.append(
-                UntranslatedEntry(
-                    path=settings_name,
-                    category="container",
-                    reason=(
-                        f"constructor is {ctor!r} (Object/Array/unknown); no "
-                        "global interface prototype for stealth to hook, so the "
-                        "node cannot be expressed as a stealth entry"
-                    ),
-                )
-            )
-            continue
-        if node["stealthOwnNames"] is None:
-            untranslated.append(
-                UntranslatedEntry(
-                    path=settings_name,
-                    category="container",
-                    reason=(
-                        f"no global exposes its interface {ctor!r}, so stealth "
-                        "cannot resolve it"
-                    ),
-                )
-            )
-            continue
-        unhookable = node.get("unhookable", {})
-        for member in node["propertyNames"]:
-            if member in unhookable:
-                untranslated.append(
-                    UntranslatedEntry(
-                        path=f"{name}.{member}",
-                        category=unhookable[member],
-                        reason=_UNHOOKABLE_REASONS[unhookable[member]],
-                    )
-                )
-        log_settings = cleaned_by_name[root_name]["logSettings"]
-        if is_function_entry:
-            # They belong to the function, not to the object holding it.
-            log_settings = {**log_settings, "nonExistingPropertiesToInstrument": []}
-        leaf_entry = _stealth_entry_from_node(node, log_settings)
-        if ctor == "Object":
-            leaf_entry["object"] = node["instanceObjectName"]
-        if node.get("ownReceivers"):
-            leaf_entry["logSettings"]["receiverInterfaces"] = node["ownReceivers"]
-        untranslated.extend(_drop_unwrapped_members(leaf_entry, ctor, name))
-        # May be left with no own member (a narrow request naming only inherited
-        # or absent members); _drop_duplicate_members keeps it from widening.
-        stealth_settings.append(leaf_entry)
-
-        # Inherited-chain members: legacy instruments node.propertyNames (own +
-        # the ENTIRE prototype chain, getPropertyNames); the emitted leaf stealth
-        # entry (depth 0) covers only node.stealthOwnNames (the resolved
-        # prototype's OWN names). The DIFFERENCE is the inherited members legacy
-        # covers but stealth's leaf entry does not. We split them:
-        #   * a METHOD or ACCESSOR owned by a REAL global interface prototype →
-        #     hooked on its owner for this node's receivers.
-        #   * an INSTANCE-OWN member (owner=None because it is an own property of
-        #     the instance, not on the prototype chain — e.g. the WebIDL [Global]
-        #     members window.fetch/atob/setTimeout) → captured via a dedicated
-        #     instance-resolved entry (object=instance_object_name, depth 0), the
-        #     same way the bundled default hooks window.name/localStorage.
-        #   * everything else (members owned by a UNIVERSAL prototype, constants,
-        #     members genuinely absent from the object) → surfaced as untranslated.
-        #
-        # Non-existing properties (nonExistingPropertiesToInstrument) are absent
-        # from the live prototype chain BY DESIGN, so the walk reports owner=None
-        # for them. But they are NOT a coverage gap: the emitted leaf entry carries
-        # the same nonExistingPropertiesToInstrument, and the stealth instrument
-        # synthesizes a native-looking accessor for each (proven by
-        # test_non_existing_property_captured_and_native). Surfacing them as
-        # untranslated would double-classify a captured member as uncovered and so
-        # lie in the honesty report — exclude them from the absent-member branch.
-        #
-        # Scope the suppression to the non-existing set THIS node's own leaf entry
-        # will synthesize (leaf_entry's nonExistingPropertiesToInstrument), NOT a
-        # raw root-level set. Both currently coincide, but reading the per-node leaf
-        # entry keeps the suppression node-local: a genuinely-absent inherited
-        # member of one node can never be silently swallowed by a non-existing name
-        # that belongs only to a different (e.g. parent/sibling) node's entry.
-        non_existing_props = set(
-            leaf_entry["logSettings"].get("nonExistingPropertiesToInstrument", [])
-        )
-        # Instance-own members: OWN properties of the reached INSTANCE object that
-        # are absent from the resolved interface prototype (the canonical case is a
-        # WebIDL [Global] member like window.fetch). They are collected here and
-        # emitted as a single instance-resolved entry after the loop, rather than
-        # being misclassified as absent. ``instance_object_name`` is the global name
-        # the stealth instrument resolves the instance by (set only for a top-level
-        # node whose legacy object string resolves straight to the instance); when
-        # it is None the members fall through to the honest absent-member branch.
-        instance_own_names = set(node.get("instanceOwnNames") or [])
-        instance_object_name = node.get("instanceObjectName")
-        instance_captured: List[str] = []
-        receivers = node.get("receivers", [ctor])
-        for (
-            member,
-            owner,
-            real_interface,
-            is_function,
-            is_accessor,
-        ) in _inherited_members_of_node(node):
-            if member in unhookable:
-                continue
-            is_universal = owner in UNIVERSAL_PROTOTYPE_CONSTRUCTORS
-            if owner is None and member in non_existing_props:
-                # Intentionally instrumented as a non-existing property despite
-                # being absent from the live chain; the leaf entry captures it.
-                continue
-            # ``__proto__`` is the only universal accessor; the opt-in covers
-            # methods.
-            is_hookable = (
-                is_function and capture_universal_prototype_members
-                if is_universal
-                else is_function or is_accessor
-            )
-            if real_interface and owner and is_hookable:
-                shared.setdefault((owner, member), []).append(
-                    _Inheritance(name, receivers, log_settings, is_accessor)
-                )
-            elif real_interface and owner and not is_universal:
-                untranslated.append(
-                    UntranslatedEntry(
-                        path=f"{name}.{member}",
-                        category="data",
-                        reason=(
-                            f"constant of {owner!r}.prototype; there is no method "
-                            "or accessor for stealth to hook, and its value never "
-                            "changes"
-                        ),
-                    )
-                )
-            elif (
-                owner is None and instance_object_name and member in instance_own_names
-            ):
-                # Instance-own member: an OWN property of the reached INSTANCE
-                # object (owner is None because it is not on the prototype chain
-                # the walk inspects) that the resolved constructor-prototype leaf
-                # entry misses. The canonical case is a WebIDL [Global] member —
-                # window.fetch / atob / setTimeout / ... — which Firefox installs
-                # as an own property of the window INSTANCE, not on
-                # Window.prototype. It is NOT absent: the stealth instrument can
-                # hook it directly by resolving the instance global
-                # (object=instance_object_name, depth 0), exactly as the bundled
-                # default does for window.name/localStorage. Collect it for a
-                # single instance-resolved entry emitted after the loop.
-                instance_captured.append(member)
-            elif owner is None and member in instance_own_names:
-                untranslated.append(
-                    UntranslatedEntry(
-                        path=f"{name}.{member}",
-                        category="instance",
-                        reason=(
-                            "belongs to this one object, not to its interface, and "
-                            "stealth resolves no object but globals"
-                        ),
-                    )
-                )
-            elif owner is None:
-                # The member was requested by legacy but could not be located on
-                # the object's live prototype chain (no owning prototype found in
-                # the walk) and is not an instance-own member of a resolvable
-                # global (handled above). It is genuinely absent from the live
-                # object — not an inherited member of any prototype — so stealth
-                # has nothing to hook for it.
-                untranslated.append(
-                    UntranslatedEntry(
-                        path=f"{name}.{member}",
-                        category="absent",
-                        reason=(
-                            "not present on the live object's prototype chain "
-                            "(no owning prototype found in the walk); the member "
-                            "is absent from the object, so stealth has nothing to "
-                            "instrument"
-                        ),
-                    )
-                )
-            else:
-                untranslated.append(
-                    UntranslatedEntry(
-                        path=f"{name}.{member}",
-                        category="universal",
-                        reason=(
-                            f"inherited from {owner!r} (a universal/unknown "
-                            f"prototype, not a hookable global interface); not "
-                            "instrumented (instrumenting a universal-prototype "
-                            "member would fire on virtually every receiver)"
-                        ),
-                    )
-                )
-
-        # Emit ONE instance-resolved entry covering every instance-own member of
-        # this node (e.g. window.fetch/atob/setTimeout), resolved via the instance
-        # global rather than the constructor prototype. instance_captured is only
-        # non-empty when instance_object_name is set.
-        if instance_captured:
-            stealth_settings.append(
-                _instance_own_entry(
-                    node,
-                    instance_object_name,
-                    instance_captured,
-                    log_settings,
-                )
-            )
+        plan = _plan_node(node, cleaned_by_name, capture_universal_prototype_members)
+        stealth_settings.extend(plan.entries)
+        untranslated.extend(plan.untranslated)
+        for key, inheritance in plan.inherited:
+            shared.setdefault(key, []).append(inheritance)
 
     stealth_settings.extend(_shared_prototype_entries(shared))
     stealth_settings = _drop_duplicate_members(stealth_settings, untranslated)
