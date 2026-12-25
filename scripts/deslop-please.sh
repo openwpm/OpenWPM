@@ -29,14 +29,18 @@ BIN="$CACHE/deslop-please-$VERSION-$TARGET"
 
 if [[ ! -x "$BIN" ]]; then
   mkdir -p "$CACHE"
-  curl -fsSL --retry 3 -o "$BIN.tar.gz" \
-    "https://github.com/deterministic-machines/deslop-please/releases/download/v$VERSION/deslop-please-$TARGET-v$VERSION.tar.gz"
-  # macOS ships shasum, not sha256sum
-  if command -v sha256sum >/dev/null; then SUM=(sha256sum); else SUM=(shasum -a 256); fi
-  echo "$SHA256  $BIN.tar.gz" | "${SUM[@]}" -c - >&2
-  tar -xzOf "$BIN.tar.gz" deslop-please >"$BIN.part"
-  chmod +x "$BIN.part"
-  mv "$BIN.part" "$BIN"
+  # A subshell, because exec below would skip the trap
+  (
+    TMP="$(mktemp -d "$CACHE/deslop-please.XXXXXX")"
+    trap 'rm -rf "$TMP"' EXIT
+    curl -fsSL --retry 3 -o "$TMP/release.tar.gz" \
+      "https://github.com/deterministic-machines/deslop-please/releases/download/v$VERSION/deslop-please-$TARGET-v$VERSION.tar.gz"
+    # macOS ships shasum, not sha256sum
+    if command -v sha256sum >/dev/null; then SUM=(sha256sum); else SUM=(shasum -a 256); fi
+    echo "$SHA256  $TMP/release.tar.gz" | "${SUM[@]}" -c - >&2
+    tar -xzf "$TMP/release.tar.gz" -C "$TMP" deslop-please
+    mv -f "$TMP/deslop-please" "$BIN"
+  )
 fi
 
 exec "$BIN" "$@"
