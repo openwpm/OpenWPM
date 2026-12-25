@@ -366,3 +366,46 @@ async def test_custom_table_without_visit_id(tmp_path: Path) -> None:
     await controller.finalize_visit_id(INVALID_VISIT_ID, success=True)
     with sqlite3.connect(db) as con:
         assert con.execute("SELECT note FROM custom").fetchall() == [("kept",)]
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+async def test_shutdown_waits_for_late_flush(tmp_path: Path) -> None:
+    """A late record still being stored when shutdown starts must be written,
+    and must not mark its finalized visit incomplete."""
+    storing = asyncio.Event()
+    resume = asyncio.Event()
+
+    class SlowProvider(LocalArrowProvider):
+        async def store_record(
+            self, table: TableName, visit_id: VisitId, record: Dict[str, Any]
+        ) -> None:
+            if record.get("command") == "late":
+                storing.set()
+                await resume.wait()
+            await super().store_record(table, visit_id, record)
+
+    provider = SlowProvider(tmp_path)
+    await provider.init()
+    controller = StorageController(provider, None, Queue(), Queue(), Queue())
+    visit_id = VisitId(1)
+    table = TableName("crawl_history")
+    row = {"browser_id": 1, "visit_id": visit_id}
+    await controller.store_record(table, visit_id, {**row, "command": "early"})
+    await controller._handle_meta(visit_id, FINALIZE)
+    await controller.store_record(table, visit_id, {**row, "command": "late"})
+    await storing.wait()
+    # The late flush has taken the record from store_record_tasks and awaits it.
+    await asyncio.sleep(0)
+    assert visit_id not in controller.store_record_tasks
+
+    controller._shutdown_flag = True
+    asyncio.get_running_loop().call_later(0.5, resume.set)
+    completion_queue_task = asyncio.create_task(controller.update_completion_queue())
+    await asyncio.wait_for(controller.shutdown(completion_queue_task), timeout=20)
+
+    commands = pq.read_table(tmp_path / "crawl_history")["command"].to_pylist()
+    assert sorted(commands) == ["early", "late"]
+    assert not (tmp_path / "incomplete_visits").exists()
+    assert controller.completion_queue.get(timeout=5) == (visit_id, True)
+    assert controller.completion_queue.empty()
