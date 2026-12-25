@@ -1347,6 +1347,36 @@ class TestStealthErrorPages:
 
 
 @pytest.mark.usefixtures("xpi", "server")
+class TestStealthConsole:
+    """The default surface logs no error about members a document cannot have."""
+
+    @staticmethod
+    def _params(data_dir: Path) -> Tuple[ManagerParams, List[BrowserParams]]:
+        params = _stealth_params(data_dir)
+        params[1][0].prefs["devtools.console.stdout.content"] = True
+        return params
+
+    def test_insecure_context(self, tmp_path: Path, server: ServerUrls) -> None:
+        """AudioWorkletNode exists in secure contexts only."""
+        params = self._params(tmp_path)
+        params[1][0].prefs["network.dns.localDomains"] = "insecure.test"
+        db_path = _run_page(
+            params, f"http://insecure.test:{server.port}/test_pages{COOKIE_PAGE}"
+        )
+        assert db_utils.get_javascript_entries(db_path)
+        assert "was undefined" not in params[0].log_path.read_text()
+
+    def test_missing_object_is_reported_in_a_secure_context(
+        self, tmp_path: Path, server: ServerUrls
+    ) -> None:
+        params = self._params(tmp_path)
+        entry = {**ATTRIBUTION_STEALTH_SETTINGS[0], "object": "NoSuchInterface"}
+        params[1][0].stealth_js_instrument_settings = [entry]
+        _run_page(params, _page_url(server, COOKIE_PAGE))
+        assert "Object NoSuchInterface was undefined" in params[0].log_path.read_text()
+
+
+@pytest.mark.usefixtures("xpi", "server")
 class TestStealthFirstLoad:
     """A popup's and a frame's initial about:blank, which no content script
     runs in, are instrumented before the opener's next statement, and keep
