@@ -3426,6 +3426,15 @@ RECEIVER_ACCESSORS_STEALTH_SETTINGS: List[Dict] = [
 ]
 
 
+# (members, receivers, logCallStack) of entries that share members.
+OVERLAPPING_RECEIVER_ENTRIES: List[Tuple[List[str], Optional[List[str]], bool]] = [
+    (["className", "hasAttribute", "ariaLabel"], ["HTMLCanvasElement"], False),
+    (["className", "hasAttribute"], ["HTMLDivElement"], True),
+    (["ariaLabel", "ariaHidden"], None, False),
+    (["ariaHidden"], ["HTMLCanvasElement"], False),
+]
+
+
 @pytest.mark.usefixtures("xpi", "server")
 class TestStealthReceiverFilteredAccessors:
     """receiverInterfaces filters gets and sets as it does calls."""
@@ -3483,6 +3492,44 @@ class TestStealthReceiverFilteredAccessors:
         )
         assert clean, "the probe did not report"
         assert crawl[0] == clean
+
+    def test_entries_sharing_a_member_unite_their_receivers(
+        self, tmp_path: Path, server: ServerUrls
+    ) -> None:
+        """No receivers means all of them. The first entry's flags apply."""
+        settings = [
+            {
+                "object": "Element",
+                "instrumentedName": "Element",
+                "depth": 0,
+                "logSettings": _log_settings(
+                    propertiesToInstrument=members,
+                    logCallStack=log_call_stack,
+                    **({"receiverInterfaces": receivers} if receivers else {}),
+                ),
+            }
+            for members, receivers, log_call_stack in OVERLAPPING_RECEIVER_ENTRIES
+        ]
+        db_path = _run_page(
+            _params_with(tmp_path, settings), _page_url(server, RECEIVER_ACCESSORS_PAGE)
+        )
+        rows = db_utils.query_db(
+            db_path,
+            "SELECT symbol, receiver, call_stack FROM javascript",
+            as_tuple=True,
+        )
+        listed = {"HTMLCanvasElement", "HTMLDivElement"}
+        receivers_of = {
+            symbol: {receiver for s, receiver, _ in rows if s == symbol}
+            for symbol in {row[0] for row in rows}
+        }
+        assert receivers_of == {
+            "Element.className": listed,
+            "Element.hasAttribute": listed,
+            "Element.ariaLabel": listed | {"HTMLSpanElement"},
+            "Element.ariaHidden": listed | {"HTMLSpanElement"},
+        }
+        assert not any(call_stack for _, _, call_stack in rows)
 
 
 # Members each interface inherits, by the prototype that owns them.

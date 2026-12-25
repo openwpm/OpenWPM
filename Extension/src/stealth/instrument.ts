@@ -954,8 +954,8 @@ function instrumentGetterSetter(
 
 /*
  * Build the replacement function for an instrumented method: it logs each call
- * (filtered by `receiverInterfaces` for shared-prototype methods) and forwards
- * the call to the original with the page's `this` and arguments.
+ * on a receiver the entry selects and forwards every call to the original with
+ * the page's `this` and arguments.
  *
  * Exceptions from the original are page-realm objects (the native runs in the
  * page realm) and propagate untouched: exportFunction hands page-realm
@@ -965,20 +965,18 @@ function instrumentGetterSetter(
 function functionGenerator(
   identifier: string,
   original: any,
-  logCallStack = false,
-  logFunctionsAsStrings = false,
-  receiverInterfaces: string[] | undefined = undefined,
+  logSettings: LogSettings,
 ) {
   const invoke = pinNative(original)!;
   /* eslint-disable prefer-rest-params -- the page-visible arity comes from makeArityForwarder; `arguments` forwards the variadic call. */
   function temp(this: any) {
     try {
-      if (selectsReceiver(receiverInterfaces, this)) {
+      if (selectsReceiver(logSettings.receiverInterfaces, this)) {
         logCall(
           identifier,
           arguments,
-          getOriginatingScriptContext(logCallStack),
-          logFunctionsAsStrings,
+          getOriginatingScriptContext(Boolean(logSettings.logCallStack)),
+          Boolean(logSettings.logFunctionsAsStrings),
           this,
         );
       }
@@ -1067,18 +1065,10 @@ function instrumentFunction(
   identifier: string,
   pageObject: any,
   propertyName: any,
-  logCallStack = false,
-  logFunctionsAsStrings = false,
-  receiverInterfaces: string[] | undefined = undefined,
+  logSettings: LogSettings,
 ) {
   const original = descriptor.value;
-  const tempFunction = functionGenerator(
-    identifier,
-    original,
-    logCallStack,
-    logFunctionsAsStrings,
-    receiverInterfaces,
-  );
+  const tempFunction = functionGenerator(identifier, original, logSettings);
   const exportedFunction = exportCustomFunction(
     tempFunction,
     context,
@@ -1195,9 +1185,7 @@ function instrument(
         identifier,
         pageObject,
         propertyName,
-        Boolean(logSettings.logCallStack),
-        Boolean(logSettings.logFunctionsAsStrings),
-        logSettings.receiverInterfaces,
+        logSettings,
       );
     } else {
       instrumentGetterSetter(
@@ -1219,24 +1207,70 @@ function instrument(
 }
 
 /*
- * Records which properties of which page objects are already instrumented, so
- * a property is wrapped once even when several settings entries (or repeated
- * frame interception) resolve to the same prototype. The first entry claiming a
- * property supplies its label and log settings; other entries still instrument
- * the remaining properties of that prototype.
+ * The entry each instrumented property of each page object is wrapped under. A
+ * property is wrapped once even when several settings entries (or repeated
+ * frame interception) resolve to the same prototype: the first entry claiming it
+ * supplies its label and flags, and every later one adds its receivers. The
+ * wrapper reads the claim's own logSettings, so it sees them.
  */
-const instrumentedProperties = new WeakMap<object, Set<string>>();
-function claimProperty(object: any, propertyName: string) {
-  let claimed = instrumentedProperties.get(object);
-  if (!claimed) {
-    claimed = new Set();
-    instrumentedProperties.set(object, claimed);
+const instrumentedProperties = new WeakMap<
+  object,
+  Map<string, SettingsObjects>
+>();
+
+/** The entry to wrap the property under, or null if it is already wrapped. */
+function claimProperty(
+  object: any,
+  propertyName: string,
+  item: SettingsObjects,
+): SettingsObjects | null {
+  let claims = instrumentedProperties.get(object);
+  if (!claims) {
+    claims = new Map();
+    instrumentedProperties.set(object, claims);
   }
-  if (claimed.has(propertyName)) {
-    return false;
+  const claim = claims.get(propertyName);
+  if (claim) {
+    mergeClaim(claim, item, propertyName);
+    return null;
   }
-  claimed.add(propertyName);
-  return true;
+  const own = { ...item, logSettings: { ...item.logSettings } };
+  claims.set(propertyName, own);
+  return own;
+}
+
+function mergeClaim(
+  claim: SettingsObjects,
+  item: SettingsObjects,
+  propertyName: string,
+) {
+  const kept = claim.logSettings;
+  const added = item.logSettings;
+  const receivers = kept.receiverInterfaces;
+  // Absent means every receiver.
+  kept.receiverInterfaces = receivers &&
+    added.receiverInterfaces && [
+      ...receivers,
+      ...added.receiverInterfaces.filter((name) => !receivers.includes(name)),
+    ];
+  const conflicts = (
+    ["logCallStack", "logFunctionsAsStrings", "logFunctionGets"] as const
+  ).filter((flag) => Boolean(kept[flag]) !== Boolean(added[flag]));
+  if (conflicts.length) {
+    console.error(
+      "OpenWPM stealth: settings entries '" +
+        claim.instrumentedName +
+        "' and '" +
+        item.instrumentedName +
+        "' both list '" +
+        propertyName +
+        "' of '" +
+        item.object +
+        "' but differ in " +
+        conflicts.join(", ") +
+        "; the first entry's values apply.",
+    );
+  }
 }
 
 /** The page object an entry installs on at each depth, resolved once. */
@@ -1283,9 +1317,10 @@ function startInstrument(context: any) {
           object: any;
         }) => {
           propertyNames.forEach((propertyName: any) => {
+            const claim = claimProperty(object, propertyName, item);
             if (
-              !claimProperty(object, propertyName) ||
-              instrument(context, item, pageObjectAt, depth, propertyName)
+              !claim ||
+              instrument(context, claim, pageObjectAt, depth, propertyName)
             ) {
               covered++;
             }

@@ -40,6 +40,14 @@ rec("canvas", () => { canvas.id = "canvas"; return canvas.id; });
 rec("div_unfiltered", () => { div.slot = "div"; return div.slot; });
 rec("canvas_unfiltered", () => { canvas.slot = "canvas"; return canvas.slot; });
 
+for (const tag of ["canvas", "div", "span"]) {
+    const element = document.createElement(tag);
+    element.className = tag;
+    element.ariaLabel = tag;
+    element.ariaHidden = tag;
+    element.hasAttribute(tag);
+}
+
 const desc = Object.getOwnPropertyDescriptor(Element.prototype, "id");
 R["proto.names"] = Object.getOwnPropertyNames(Element.prototype).join();
 R["proto.own"] = [div, canvas].map((e) => Object.getOwnPropertyNames(e).join()).join(";");
