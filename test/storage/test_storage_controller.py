@@ -1,4 +1,5 @@
 import asyncio
+import fcntl
 import logging
 import sqlite3
 import time
@@ -22,6 +23,7 @@ from openwpm.storage.sql_provider import SQLiteStorageProvider
 from openwpm.storage.storage_controller import (
     ACTION_TYPE_FINALIZE,
     INVALID_VISIT_ID,
+    SHUTDOWN_SIGNAL,
     DataSocket,
     StorageController,
     StorageControllerHandle,
@@ -29,6 +31,7 @@ from openwpm.storage.storage_controller import (
 from openwpm.storage.storage_providers import StructuredStorageProvider, TableName
 from openwpm.types import VisitId
 from openwpm.utilities import db_utils
+from openwpm.utilities.multiprocess_utils import Process
 from test.storage.fixtures import dt_test_values
 
 
@@ -481,3 +484,21 @@ async def test_completion_waits_for_late_record_being_stored(tmp_path: Path) -> 
     assert controller.completion_queue.get(timeout=5) == (visit_id, True)
     commands = pq.read_table(tmp_path / "crawl_history")["command"].to_pylist()
     assert sorted(commands) == ["early", "late"]
+
+
+@pytest.mark.pyonly
+def test_unread_statuses_do_not_block_exit(
+    mp_logger: MPLogger, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(storage_controller, "STATUS_UPDATE_INTERVAL", 0.0001)
+    provider = SQLiteStorageProvider(tmp_path / "crawl.sqlite")
+    controller_handle = StorageControllerHandle(provider, None)
+    pipe = controller_handle.status_queue._writer.fileno()
+    fcntl.fcntl(pipe, fcntl.F_SETPIPE_SZ, 4096)
+    controller_handle.launch()
+    time.sleep(3)
+    controller_handle.shutdown_queue.put((SHUTDOWN_SIGNAL, True))
+    process = controller_handle.storage_controller
+    assert isinstance(process, Process)
+    process.join(20)
+    assert process.exitcode == 0
