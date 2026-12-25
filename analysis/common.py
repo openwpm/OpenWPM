@@ -50,4 +50,5 @@ def markdown(table: pd.DataFrame, index: bool = True) -> str:
         bounds = [name, low, f"{name} high"]
         cells[name] = [interval(row) for row in table[bounds].itertuples(index=False)]
         cells = cells.drop(columns=bounds[1:]).rename(columns={name: f"{name} [95 %]"})
-    return cells.to_markdown(index=index, floatfmt=".3f", intfmt=",") + "\n"
+    text: str = cells.to_markdown(index=index, floatfmt=".3f", intfmt=",")
+    return text + "\n"

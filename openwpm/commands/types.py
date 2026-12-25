@@ -4,6 +4,7 @@ from selenium.webdriver import Firefox
 
 from ..config import BrowserParamsInternal, ManagerParamsInternal
 from ..socket_interface import ClientSocket
+from ..types import BrowserId, VisitId
 
 
 class BaseCommand(ABC):
@@ -15,11 +16,11 @@ class BaseCommand(ABC):
     all commands that are already implemented
     """
 
-    def set_visit_browser_id(self, visit_id, browser_id):
+    def set_visit_browser_id(self, visit_id: VisitId, browser_id: BrowserId) -> None:
         self.visit_id = visit_id
         self.browser_id = browser_id
 
-    def set_start_time(self, start_time):
+    def set_start_time(self, start_time: float) -> None:
         self.start_time = start_time
 
     @abstractmethod
@@ -47,5 +48,5 @@ class BaseCommand(ABC):
 
 
 class ShutdownSignal:
-    def __repr__(self):
+    def __repr__(self) -> str:
         return "ShutdownSignal()"

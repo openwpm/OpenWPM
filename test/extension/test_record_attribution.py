@@ -1,6 +1,5 @@
 from pathlib import Path
 from sqlite3 import Row
-from typing import cast
 
 from openwpm.utilities import db_utils
 
@@ -27,12 +26,11 @@ def _config(params: FullConfig, extension_code: str) -> FullConfig:
 
 
 def _rows(db: Path, table: str, url_part: str) -> list[Row]:
-    rows = db_utils.query_db(
+    return db_utils.query_db(
         db,
         f"SELECT * FROM {table} WHERE {URL_COLUMNS[table]} LIKE ?",
         (f"%{url_part}%",),
     )
-    return cast("list[Row]", rows)
 
 
 def test_late_record_keeps_its_visit(
@@ -64,7 +62,7 @@ def test_late_record_keeps_its_visit(
 
     visits = {
         row["site_url"]: row["visit_id"]
-        for row in cast("list[Row]", db_utils.query_db(db, "SELECT * FROM site_visits"))
+        for row in db_utils.query_db(db, "SELECT * FROM site_visits")
     }
     for table in URL_COLUMNS:
         for url, page in zip(urls, ("simple_a", "simple_b")):

@@ -270,7 +270,7 @@ def test_api_whole_module(default_log_settings):
 
 
 def test_api_two_keys_in_shortcut():
-    shortcut_input = {"k1": [], "k2": []}
+    shortcut_input: dict[str, list[str]] = {"k1": [], "k2": []}
     with pytest.raises(ValueError):
         jsi._build_full_settings_object(shortcut_input)
 

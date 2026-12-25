@@ -9,6 +9,7 @@ from selenium.common.exceptions import (
 
 from openwpm.commands import browser_commands
 from openwpm.commands.browser_commands import BrowseCommand
+from openwpm.types import BrowserId, VisitId
 
 pytestmark = pytest.mark.pyonly
 
@@ -43,7 +44,7 @@ def test_failed_link_visit_does_not_fail_the_command(
     caplog.set_level(logging.ERROR, logger="openwpm")
     webdriver = Mock()
     command = BrowseCommand("https://example.com", num_links=1, sleep=0)
-    command.set_visit_browser_id(1, 1)
+    command.set_visit_browser_id(VisitId(1), BrowserId(1))
 
     command.execute(webdriver, Mock(browser_id=1), Mock(), Mock())
 

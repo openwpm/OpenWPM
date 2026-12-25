@@ -30,7 +30,8 @@ def create_queue() -> Queue[Any]:
     """A process storing into a multiprocess.Queue cannot exit until its data
     fits into the pipe, but tests read only after it exited. A manager's queue
     lives in a process of its own."""
-    return Manager().Queue()
+    queue: Queue[Any] = Manager().Queue()
+    return queue
 
 
 class MemoryStructuredProvider(StructuredStorageProvider):
