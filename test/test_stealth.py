@@ -5101,6 +5101,7 @@ def test_migration_of_function_entries() -> None:
         ("Geolocation", "window.navigator.geolocation", ["getCurrentPosition"]),
         ("Document", "Document", ["createElement"]),
     ]
+    assert settings[0]["logSettings"]["logCallStack"] is True
     reasons = {u.path: u.reason for u in untranslated}
     assert set(reasons) == {
         "window.navigator.userAgent",
@@ -5167,6 +5168,38 @@ def test_migration_reports_member_requested_twice_on_one_prototype(
     ]
     assert [u.path for u in untranslated] == ["Screen.width"]
     assert "window.screen.width" in untranslated[0].reason
+
+
+@pytest.mark.pyonly
+def test_member_requested_twice_keeps_every_flag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings, _ = _run_sweep_with_walk(
+        monkeypatch,
+        _SAME_PROTOTYPE_WALK,
+        [
+            {"window.screen": ["width", "colorDepth"]},
+            {
+                "Screen": {
+                    "propertiesToInstrument": ["width", "height"],
+                    "logCallStack": True,
+                }
+            },
+        ],
+    )
+    assert clean_stealth_js_instrumentation_settings(settings) == settings
+    assert [
+        (
+            e["instrumentedName"],
+            e["logSettings"]["propertiesToInstrument"],
+            e["logSettings"]["logCallStack"],
+        )
+        for e in settings
+    ] == [
+        ("window.screen", ["colorDepth"], False),
+        ("Screen", ["height"], True),
+        ("window.screen", ["width"], True),
+    ]
 
 
 # A member list emptied by a removal must not become ``[]``, which stealth reads

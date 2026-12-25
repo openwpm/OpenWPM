@@ -320,6 +320,9 @@ _WALK_URL = "https://example.com/"
 _LEGACY_ONLY_LOG_SETTINGS = ("preventSets", "recursive", "depth")
 
 
+_FLAGS = ("logCallStack", "logFunctionsAsStrings", "logFunctionGets")
+
+
 def _stealth_log_settings(log_settings: Dict[str, Any]) -> Dict[str, Any]:
     return {k: v for k, v in log_settings.items() if k not in _LEGACY_ONLY_LOG_SETTINGS}
 
@@ -1015,7 +1018,6 @@ def _shared_prototype_entries(
     (``window.document.cookie``, as in the bundled default); any other member is
     named after its owner, for ``db_utils.legacy_symbol`` to map by receiver.
     """
-    flag_names = ("logCallStack", "logFunctionsAsStrings", "logFunctionGets")
     groups: Dict[
         Tuple[str, str, Tuple[str, ...], Tuple[bool, ...]],
         List[str],
@@ -1029,7 +1031,7 @@ def _shared_prototype_entries(
         )
         label = nodes[0].path if keeps_path else owner
         receivers = tuple(sorted({r for node in nodes for r in node.receivers}))
-        flags = tuple(any(n.log_settings.get(f) for n in nodes) for f in flag_names)
+        flags = tuple(any(n.log_settings.get(f) for n in nodes) for f in _FLAGS)
         groups.setdefault((owner, label, receivers, flags), []).append(member)
     return [
         {
@@ -1041,7 +1043,7 @@ def _shared_prototype_entries(
                 "nonExistingPropertiesToInstrument": [],
                 "excludedProperties": [],
                 "overwrittenProperties": [],
-                **dict(zip(flag_names, flags)),
+                **dict(zip(_FLAGS, flags)),
                 "receiverInterfaces": list(receivers),
             },
         }
@@ -1077,14 +1079,15 @@ def _drop_duplicate_members(
     claims it, so a member requested again under a second label (two legacy
     paths reaching the same prototype, e.g. ``window.screen`` and ``Screen``)
     is recorded only under the first. Report each such member as untranslated
-    instead of emitting an entry that cannot take effect.
+    instead of emitting an entry that cannot take effect. It gets the flags of
+    every request, in an entry of its own if the others in the entry do not.
 
     An empty ``propertiesToInstrument`` means "instrument every own member", so
     an entry left with no member, here or by an earlier step, is dropped, or
     keeps its non-existing names behind a selector that names no member.
     """
-    claimed: Dict[Tuple[str, int, str], str] = {}
-    kept: List[Dict[str, Any]] = []
+    claimed: Dict[Tuple[str, int, str], Dict[str, Any]] = {}
+    split_off: List[Dict[str, Any]] = []
     for entry in stealth_settings:
         log_settings = entry["logSettings"]
         label = entry["instrumentedName"]
@@ -1092,10 +1095,11 @@ def _drop_duplicate_members(
         for member in log_settings.get("propertiesToInstrument", []):
             key = (entry["object"], entry.get("depth", 0), member)
             if key not in claimed:
-                claimed[key] = label
+                claimed[key] = entry
                 members.append(member)
                 continue
-            owner_label = claimed[key]
+            owner_label = claimed[key]["instrumentedName"]
+            claimed[key] = _add_flags(claimed[key], member, log_settings, split_off)
             if owner_label == label:
                 continue
             untranslated.append(
@@ -1110,13 +1114,46 @@ def _drop_duplicate_members(
                     ),
                 )
             )
-        if not members:
+        log_settings["propertiesToInstrument"] = members
+    kept: List[Dict[str, Any]] = []
+    for entry in stealth_settings + split_off:
+        log_settings = entry["logSettings"]
+        if not log_settings["propertiesToInstrument"]:
             if not log_settings.get("nonExistingPropertiesToInstrument"):
                 continue
-            members = [{"depth": 0, "propertyNames": []}]
-        log_settings["propertiesToInstrument"] = members
+            log_settings["propertiesToInstrument"] = [{"depth": 0, "propertyNames": []}]
         kept.append(entry)
     return kept
+
+
+def _add_flags(
+    entry: Dict[str, Any],
+    member: str,
+    log_settings: Dict[str, Any],
+    split_off: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Set the flags of ``log_settings`` for ``member`` of ``entry``. Returns the
+    entry now listing the member."""
+    own = entry["logSettings"]
+    missing = {f: True for f in _FLAGS if log_settings.get(f) and not own.get(f)}
+    if not missing:
+        return entry
+    if own["propertiesToInstrument"] == [member]:
+        own.update(missing)
+        return entry
+    own["propertiesToInstrument"].remove(member)
+    split_off.append(
+        {
+            **entry,
+            "logSettings": {
+                **own,
+                **missing,
+                "propertiesToInstrument": [member],
+                "nonExistingPropertiesToInstrument": [],
+            },
+        }
+    )
+    return split_off[-1]
 
 
 def _main(argv: Optional[List[str]] = None) -> int:
