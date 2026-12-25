@@ -1065,6 +1065,68 @@ def test_content_saving(http_params: HttpParams, xpi: None, server: ServerUrls) 
         assert v == ldb_content[k]
 
 
+@pytest.mark.parametrize(
+    "bodies",
+    [[["start", "end"]], [["start", "one"], ["start", "two"]], [[]]],
+    ids=["multiple_chunks", "shared_first_chunk", "empty"],
+)
+def test_content_hash_covers_whole_body(
+    http_params: HttpParams, xpi: None, server: ServerUrls, bodies: list[list[str]]
+) -> None:
+    manager_params, browser_params = http_params()
+    manager_params.num_browsers = 1
+    browser_params[0].save_content = "main_frame"
+    db = manager_params.data_directory / "crawl-data.sqlite"
+    ldb_path = manager_params.data_directory / "content.ldb"
+    manager = task_manager.TaskManager(
+        manager_params,
+        [browser_params[0]],
+        SQLiteStorageProvider(db_path=db),
+        LevelDbProvider(db_path=ldb_path),
+    )
+    expected_rows = set()
+    expected_content = {}
+    for parts in bodies:
+        url = f"{server.base_nopath}/CHUNKED/?" + "&".join(f"part={p}" for p in parts)
+        content = "".join(parts).encode("ascii")
+        chash = sha256(content).hexdigest()
+        expected_rows.add((url, chash))
+        expected_content[chash.encode("ascii")] = content
+        manager.get(url=url, sleep=1)
+    manager.close()
+
+    rows = db_utils.query_db(
+        db,
+        "SELECT url, content_hash FROM http_responses WHERE url LIKE '%/CHUNKED/%'",
+        as_tuple=True,
+    )
+    assert set(rows) == expected_rows
+    assert dict(db_utils.get_content(ldb_path)) == expected_content
+
+
+def test_unreadable_body_keeps_response_row(
+    http_params: HttpParams, xpi: None, server: ServerUrls
+) -> None:
+    """Firefox refuses to filter the request for a service worker's script"""
+    manager_params, browser_params = http_params()
+    manager_params.num_browsers = 1
+    browser_params[0].save_content = "script"
+    db = manager_params.data_directory / "crawl-data.sqlite"
+    manager = task_manager.TaskManager(
+        manager_params,
+        [browser_params[0]],
+        SQLiteStorageProvider(db_path=db),
+        LevelDbProvider(db_path=manager_params.data_directory / "content.ldb"),
+    )
+    manager.get(url=f"{server.base}/http_service_worker_page.html", sleep=2)
+    manager.close()
+
+    rows = db_utils.query_db(
+        db, "SELECT url, content_hash FROM http_responses", as_tuple=True
+    )
+    assert (f"{server.base}/shared/service_worker.js", "<error>") in rows
+
+
 def test_cache_hits_recorded(
     http_params: HttpParams,
     task_manager_creator: TaskManagerCreator,

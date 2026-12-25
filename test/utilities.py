@@ -1,6 +1,7 @@
 import os
 import socketserver
 import threading
+import time
 from dataclasses import dataclass
 from http.server import SimpleHTTPRequestHandler
 from os.path import dirname, realpath
@@ -121,6 +122,18 @@ class MyHandler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b"partial")
             self.wfile.close()
+            return
+
+        # 3. Send each `part` as its own network packet, or an empty body.
+        if self.path.startswith("/CHUNKED/"):
+            parts = parse_qs(urlparse(self.path).query).get("part", [])
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(sum(map(len, parts))))
+            self.end_headers()
+            for part in parts:
+                self.wfile.write(part.encode("ascii"))
+                time.sleep(0.5)
             return
 
         # Otherwise, return file from disk
