@@ -235,9 +235,11 @@ class BrowseCommand(BaseCommand):
             if not links:
                 break
             r = int(random.random() * len(links))
+            # Once clicked, the element may be stale
+            href = links[r].get_attribute("href")
             logger.info(
                 "BROWSER %i: visiting internal link %s"
-                % (browser_params.browser_id, links[r].get_attribute("href"))
+                % (browser_params.browser_id, href)
             )
 
             try:
@@ -257,7 +259,7 @@ class BrowseCommand(BaseCommand):
                 logger.error(
                     "BROWSER %i: Error visiting internal link %s",
                     browser_params.browser_id,
-                    links[r].get_attribute("href"),
+                    href,
                     exc_info=e,
                 )
                 # Navigate back to the original URL so subsequent
