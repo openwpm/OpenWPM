@@ -9,8 +9,25 @@
         "description": "Longer keys and values are cut. Lengths are in UTF-16 units.",
         "parameters": [
           { "name": "maxKeyLength", "type": "integer" },
-          { "name": "maxValueLength", "type": "integer" }
+          {
+            "name": "maxValueLength",
+            "choices": [{ "type": "integer" }, { "type": "null" }]
+          }
         ]
+      },
+      {
+        "name": "sha256",
+        "type": "function",
+        "description": "Unlike crypto.subtle.digest, synchronous.",
+        "parameters": [
+          {
+            "name": "buffer",
+            "type": "object",
+            "isInstanceOf": "ArrayBuffer",
+            "additionalProperties": { "type": "any" }
+          }
+        ],
+        "returns": { "type": "string" }
       }
     ],
     "events": [

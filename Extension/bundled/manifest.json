@@ -59,6 +59,11 @@
         "scopes": ["addon_parent"],
         "script": "./privileged/storageInstrument/api.js",
         "paths": [["storageInstrument"]]
+      },
+      "child": {
+        "scopes": ["addon_child"],
+        "script": "./privileged/storageInstrument/child.js",
+        "paths": [["storageInstrument", "sha256"]]
       }
     },
     "stealthInstrument": {

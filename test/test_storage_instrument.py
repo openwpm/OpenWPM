@@ -1,21 +1,29 @@
+import gzip
 import time
 import zipfile
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+import plyvel
 import pytest
 from pyarrow.parquet import ParquetDataset
 from selenium.webdriver import Firefox
 
 from openwpm.command_sequence import CommandSequence
+from openwpm.commands.browser_commands import FinalizeCommand
 from openwpm.commands.types import BaseCommand
 from openwpm.config import BrowserParams, ManagerParams, ManagerParamsInternal
 from openwpm.deploy_browsers import deploy_firefox
 from openwpm.errors import ConfigError
 from openwpm.socket_interface import ClientSocket
-from openwpm.storage.local_storage import LocalArrowProvider
+from openwpm.storage.leveldb import LevelDbProvider
+from openwpm.storage.local_storage import LocalArrowProvider, LocalGzipProvider
 from openwpm.storage.sql_provider import SQLiteStorageProvider
-from openwpm.storage.storage_providers import StructuredStorageProvider
+from openwpm.storage.storage_providers import (
+    StructuredStorageProvider,
+    UnstructuredStorageProvider,
+)
 from openwpm.task_manager import TaskManager
 from openwpm.utilities import db_utils
 
@@ -272,6 +280,43 @@ def test_parquet(tmp_path: Path, server: ServerUrls, xpi: None) -> None:
         ] == WRITES
 
 
+LARGE = "x" * (3 * 2**20) + "é"
+# (operation, key, old_value, new_value) of STORE_VALUES
+VALUES: List[Tuple[str, Optional[str], Optional[str], Optional[str]]] = [
+    ("set", "a", None, "1234567"),
+    ("set", "a", "1234567", "12345678"),
+    ("set", "a", "12345678", "123456789"),
+    ("set", "b", None, "éééé"),
+    ("set", "b", "éééé", "ééééé"),
+    ("set", "c", None, "\\ud800ab"),
+    ("set", "c", "\\ud800ab", "\\ud800abc"),
+    ("set", "d", None, "123456789"),
+    ("set", "d", "123456789", ""),
+    ("set", "e", None, LARGE),
+    ("remove", "a", "123456789", None),
+    ("remove", "e", LARGE, None),
+    ("clear", None, None, None),
+]
+STORE_VALUES = """
+document.cookie = "long=" + "c".repeat(1000);
+for (const storage of [localStorage, sessionStorage]) {
+  storage.a = "1234567";
+  storage.a = "12345678";
+  storage.a = "123456789";
+  storage.b = "éééé";
+  storage.b = "ééééé";
+  storage.c = "\\ud800ab";
+  storage.c = "\\ud800abc";
+  storage.d = "123456789";
+  storage.d = "";
+  storage.e = "x".repeat(3 * 2 ** 20) + "é";
+  storage.removeItem("a");
+  storage.removeItem("e");
+  storage.clear();
+}
+"""
+
+
 class RunScript(BaseCommand):
     def __init__(self, script: str) -> None:
         self.script = script
@@ -287,6 +332,23 @@ class RunScript(BaseCommand):
         extension_socket: ClientSocket,
     ) -> None:
         webdriver.execute_script(self.script)
+
+
+class FinalizeAtOnce(CommandSequence):
+    def get_commands_with_timeout(self) -> List[Tuple[BaseCommand, int]]:
+        commands = super().get_commands_with_timeout()
+        return [*commands[:-1], (FinalizeCommand(sleep=0), 10)]
+
+
+class CountingGzipProvider(LocalGzipProvider):
+    """Logs the name of each blob it receives."""
+
+    async def store_blob(
+        self, filename: str, blob: bytes, overwrite: bool = False
+    ) -> None:
+        with (self.storage_path / "received").open("a") as f:
+            f.write(filename + "\n")
+        await super().store_blob(filename, blob, overwrite)
 
 
 MAX_LENGTH = 65536
@@ -342,6 +404,139 @@ def test_pdf_viewer_is_not_recorded(
         Navigate(server.base + "/simple_b.html"),
     )
     assert [row["key"] for row in _web_storage_rows(tmp_path)] == ["after"]
+
+
+def _split(value: Optional[str], limit: int) -> Tuple[Optional[str], Optional[str]]:
+    """The expected (value, hash) columns."""
+    if value is None or len(value.encode()) <= limit:
+        return value, None
+    return None, sha256(value.encode()).hexdigest()
+
+
+@pytest.mark.parametrize("limit", [8, 0])
+@pytest.mark.parametrize("backend", ["sqlite_leveldb", "arrow_gzip"])
+def test_large_values_in_unstructured_storage(
+    tmp_path: Path, server: ServerUrls, xpi: None, backend: str, limit: int
+) -> None:
+    structured: StructuredStorageProvider
+    unstructured: UnstructuredStorageProvider
+    if backend == "sqlite_leveldb":
+        structured = SQLiteStorageProvider(tmp_path / "crawl-data.sqlite")
+        unstructured = LevelDbProvider(tmp_path / "content.ldb")
+    else:
+        structured = LocalArrowProvider(tmp_path)
+        unstructured = CountingGzipProvider(tmp_path)
+    params = _params(tmp_path, storage_value_inline_limit=limit)
+    manager = TaskManager(*params, structured, unstructured)
+    sequence = FinalizeAtOnce(server.base + "/simple_a.html")
+    sequence.get(sleep=2)
+    sequence.append_command(RunScript(STORE_VALUES))
+    manager.execute_command_sequence(sequence)
+    manager.close()
+
+    rows: List[Row]
+    if backend == "sqlite_leveldb":
+        rows = [
+            dict(row)
+            for row in db_utils.query_db(
+                tmp_path / "crawl-data.sqlite", "SELECT * FROM storage_changes"
+            )
+        ]
+        content: List[Any] = list(db_utils.get_content(tmp_path / "content.ldb"))
+        blobs = {name.decode(): blob for name, blob in content}
+    else:
+        rows = ParquetDataset(tmp_path / "storage_changes").read().to_pylist()
+        blobs = {
+            path.stem: gzip.decompress(path.read_bytes())
+            for path in tmp_path.glob("*.zip")
+        }
+    rows.sort(key=lambda row: row["event_ordinal"])
+
+    for storage_type in ("local", "session"):
+        assert [
+            (
+                row["operation"],
+                row["key"],
+                (row["old_value"], row["old_value_hash"]),
+                (row["new_value"], row["new_value_hash"]),
+                row["old_value_full_length"],
+                row["new_value_full_length"],
+            )
+            for row in rows
+            if row["storage_type"] == storage_type
+        ] == [
+            (operation, key, _split(old, limit), _split(new, limit), None, None)
+            for operation, key, old, new in VALUES
+        ]
+    stored = {
+        value.encode()
+        for change in VALUES
+        for value in change[2:]
+        if value is not None and len(value.encode()) > limit
+    }
+    assert blobs == {sha256(value).hexdigest(): value for value in stored}
+    if backend == "arrow_gzip":
+        received = (tmp_path / "received").read_text().split()
+        assert sorted(received) == sorted(blobs)
+
+    cookies = [row for row in rows if row["storage_type"] == "cookie"]
+    assert "c" * 1000 in {row["new_value"] for row in cookies}
+    for row in cookies:
+        assert row["old_value_hash"] is None and row["new_value_hash"] is None
+
+
+def test_leveldb_lookup_by_recorded_hash(
+    tmp_path: Path, server: ServerUrls, xpi: None
+) -> None:
+    long = "long " * 1000
+    scripts = {
+        "ascii": f"'{long}'",
+        "unicode": f"'{long}é \U0001f600'",
+        "surrogate": f"'{long}\\ud800'",
+        "repeated": f"'{long}'",
+        "short": "'short'",
+    }
+    texts = {
+        "ascii": long,
+        "unicode": long + "é \U0001f600",
+        "surrogate": long + "\\ud800",
+        "repeated": long,
+    }
+    params = _params(tmp_path, storage_value_inline_limit=100)
+    manager = TaskManager(
+        *params,
+        SQLiteStorageProvider(tmp_path / "crawl-data.sqlite"),
+        LevelDbProvider(tmp_path / "content.ldb"),
+    )
+    sequence = CommandSequence(server.base + "/simple_a.html")
+    sequence.get(sleep=2)
+    sequence.append_command(
+        RunScript("".join(f"localStorage.{k} = {v};" for k, v in scripts.items()))
+    )
+    manager.execute_command_sequence(sequence)
+    manager.close()
+
+    rows = {row["key"]: row for row in _web_storage_rows(tmp_path)}
+    assert rows.keys() == scripts.keys()
+    assert rows["short"]["new_value"] == "short"
+    assert rows["short"]["new_value_hash"] is None
+    db = plyvel.DB(str(tmp_path / "content.ldb"), create_if_missing=False)
+    try:
+        for key, text in texts.items():
+            assert rows[key]["new_value"] is None
+            assert db.get(rows[key]["new_value_hash"].encode()).decode() == text
+        assert rows["repeated"]["new_value_hash"] == rows["ascii"]["new_value_hash"]
+        assert len(list(db.iterator())) == 3
+    finally:
+        db.close()
+
+
+@pytest.mark.pyonly
+def test_inline_limit_requires_unstructured_storage(tmp_path: Path) -> None:
+    params = _params(tmp_path, storage_value_inline_limit=0)
+    provider = SQLiteStorageProvider(tmp_path / "crawl-data.sqlite")
+    with pytest.raises(ConfigError, match="unstructured storage provider"):
+        TaskManager(*params, provider, None)
 
 
 @pytest.mark.pyonly
