@@ -6,6 +6,7 @@
 // Bundlers key modules by path, and the key becomes the function's name.
 const m = { "./literal/@scope/pkg/i.js": () => document.createElement("canvas").toDataURL() };
 m["./assigned/@scope/pkg/i.js"] = function () { document.createElement("canvas").toDataURL(); };
+m["lodash@npm:4.17/index.js"] = function () { document.createElement("canvas").toDataURL(); };
 Object.values(m).forEach((module) => module());
 </script>
 </body>

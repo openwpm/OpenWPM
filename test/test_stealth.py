@@ -25,6 +25,7 @@ import json
 import logging
 import re
 import sqlite3
+import time
 import typing
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -365,6 +366,45 @@ class ExposeWindowNuking(BaseCommand):
                 "Services.ppmm.loadProcessScript(arguments[0], true);",
                 "data:," + quote(script),
             )
+
+
+class CallFromFilenameOnlyScript(BaseCommand):
+    """Call ``toDataURL`` in the page from a script whose filename is not a URL.
+    Privileged, because every script a page can create has a URL."""
+
+    FRAME_SCRIPT = """
+        const sandbox = Components.utils.Sandbox(content, {
+            sandboxPrototype: content, wantXrays: false,
+        });
+        Components.utils.evalInSandbox(
+            "function fn() { document.createElement('canvas').toDataURL(); } fn();",
+            sandbox, "latest", FILENAME, 12);
+    """
+
+    def __init__(self, filename: str) -> None:
+        self.filename = filename
+
+    def __repr__(self) -> str:
+        return "CallFromFilenameOnlyScript"
+
+    def execute(
+        self,
+        webdriver: Firefox,
+        browser_params: BrowserParams,
+        manager_params: ManagerParamsInternal,
+        extension_socket: ClientSocket,
+    ) -> None:
+        script = "{const FILENAME = %s;%s}" % (
+            json.dumps(self.filename),
+            self.FRAME_SCRIPT,
+        )
+        with webdriver.context(webdriver.CONTEXT_CHROME):
+            webdriver.execute_script(
+                "gBrowser.selectedBrowser.messageManager"
+                ".loadFrameScript(arguments[0], false);",
+                "data:," + quote(script),
+            )
+        time.sleep(2)
 
 
 def _collect_results(
@@ -1605,9 +1645,34 @@ class TestStealthDisruption:
             "WHERE symbol = 'HTMLCanvasElement.toDataURL' ORDER BY id",
             as_tuple=True,
         )
-        assert [script_url for script_url, _ in rows] == [url, url], rows
-        for (_, name), key in zip(rows, ("literal", "assigned")):
-            assert f"./{key}/@scope/pkg/i.js" in name
+        assert [script_url for script_url, _ in rows] == [url] * 3, rows
+        for (_, name), key in zip(
+            rows,
+            (
+                "./literal/@scope/pkg/i.js",
+                "./assigned/@scope/pkg/i.js",
+                "lodash@npm:4.17/index.js",
+            ),
+        ):
+            assert key in name
+
+    def test_attribution_with_at_sign_in_filename_only_frame(
+        self, tmp_path: Path, server: ServerUrls
+    ) -> None:
+        params = _stealth_params(tmp_path)
+        db_path = tmp_path / "crawl-data.sqlite"
+        manager = TaskManager(*params, SQLiteStorageProvider(db_path), None)
+        cs = CommandSequence(_page_url(server, SCREEN_PAGE))
+        cs.get(sleep=2)
+        cs.append_command(CallFromFilenameOnlyScript("bundle@data"))
+        manager.execute_command_sequence(cs)
+        manager.close()
+        assert db_utils.query_db(
+            db_path,
+            "SELECT script_url, func_name, script_line FROM javascript "
+            "WHERE symbol = 'HTMLCanvasElement.toDataURL'",
+            as_tuple=True,
+        ) == [("bundle@data", "fn", "12")]
 
     def test_attribution_legacy_records_page_script(
         self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls

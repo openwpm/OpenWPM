@@ -377,6 +377,11 @@ function getPathToDomElement(element: any): string | undefined {
   return undefined;
 }
 
+// The schemes a script's URL can have. Not any scheme: Yarn bundles name
+// functions after modules such as "lodash@npm:4.17/index.js".
+const URL_START =
+  /@(https?|blob|data|javascript|about|file|moz-extension|resource|chrome):/;
+
 function getOriginatingScriptContext(getCallStack: boolean) {
   const trace = getStackTrace().trim().split("\n");
   const traceStart = getBeginOfScriptCalls(trace);
@@ -418,17 +423,16 @@ function getOriginatingScriptContext(getCallStack: boolean) {
     let scriptUrl = "";
     let scriptLocEval = ""; // for eval or Function calls
     // Names (m["./node_modules/@scope/pkg/i.js"]) and URLs may both contain "@":
-    // the URL starts at the first one followed by a scheme.
-    const beforeUrl = callSite.search(/@[a-z][a-z\d+.-]*:/i);
-    const at = beforeUrl === -1 ? callSite.indexOf("@") : beforeUrl;
+    // the URL starts at the first one followed by a scheme. LINE_NO:COLUMN_NO
+    // goes first, or "@data:12:34" would pass for a scheme.
+    const [location, lineNo, columnNo] = rsplit(callSite, ":", 2);
+    const beforeUrl = location.search(URL_START);
+    const at = beforeUrl === -1 ? location.indexOf("@") : beforeUrl;
     if (at === -1) {
       return empty_context;
     }
-    const funcName = callSite.slice(0, at);
-    const items = rsplit(callSite.slice(at + 1), ":", 2);
-    const columnNo = items[items.length - 1];
-    const lineNo = items[items.length - 2];
-    const scriptFileName = items[items.length - 3] || "";
+    const funcName = location.slice(0, at);
+    const scriptFileName = location.slice(at + 1);
     const lineNoIdx = scriptFileName.indexOf(" line "); // line in the URL means eval or Function
     if (lineNoIdx === -1) {
       scriptUrl = scriptFileName; // TODO: sometimes we have filename only, e.g. XX.js
