@@ -11,12 +11,16 @@ from .storage_providers import TableName, UnstructuredStorageProvider
 class LocalArrowProvider(ArrowProvider):
     """Stores Parquet files under storage_path/table_name/n.parquet"""
 
-    def __init__(self, storage_path: Path) -> None:
-        super().__init__()
+    def __init__(self, storage_path: Path, compression: str = "zstd") -> None:
+        super().__init__(compression)
         self.storage_path = storage_path
 
     async def write_table(self, table_name: TableName, table: Table) -> None:
-        pq.write_to_dataset(table, str(self.storage_path / table_name))
+        pq.write_to_dataset(
+            table,
+            str(self.storage_path / table_name),
+            compression=self.compression,
+        )
 
 
 class LocalGzipProvider(UnstructuredStorageProvider):

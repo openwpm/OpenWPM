@@ -8,6 +8,7 @@ from typing import Any, DefaultDict, Dict, List, Optional
 
 import pandas as pd
 import pyarrow as pa
+import pyarrow.parquet as pq
 from pyarrow import Table
 
 from openwpm.types import VisitId
@@ -21,12 +22,19 @@ CACHE_SIZE = 500
 class ArrowProvider(StructuredStorageProvider):
     """This class implements a StructuredStorage provider that
     serializes records into the arrow format
+
+    compression is any codec pyarrow can write to Parquet, or "none".
     """
 
     storing_lock: asyncio.Lock
 
-    def __init__(self) -> None:
+    def __init__(self, compression: str = "zstd") -> None:
         super().__init__()
+        # Fail here on an unsupported codec, not at the first flush of a crawl
+        pq.write_table(
+            pa.table({"probe": [0]}), pa.BufferOutputStream(), compression=compression
+        )
+        self.compression = compression
         self.logger = logging.getLogger("openwpm")
 
         def factory_function() -> DefaultDict[TableName, List[Dict[str, Any]]]:

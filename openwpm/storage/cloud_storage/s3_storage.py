@@ -24,9 +24,14 @@ class S3StructuredProvider(ArrowProvider):
     file_system: S3FileSystem
 
     def __init__(
-        self, bucket_name: str, base_path: str, sub_dir: str = "visits", **kwargs: Any
+        self,
+        bucket_name: str,
+        base_path: str,
+        sub_dir: str = "visits",
+        compression: str = "zstd",
+        **kwargs: Any,
     ) -> None:
-        super().__init__()
+        super().__init__(compression)
         self.kwargs = kwargs
         self.base_path = f"{bucket_name}/{base_path}/{sub_dir}/{{table_name}}"
 
@@ -43,6 +48,7 @@ class S3StructuredProvider(ArrowProvider):
             table,
             self.base_path.format(table_name=table_name),
             filesystem=self.file_system,
+            compression=self.compression,
         )
         self.file_system.end_transaction()
 
