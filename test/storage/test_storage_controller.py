@@ -3,7 +3,7 @@ import logging
 import sqlite3
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Dict
 
 import pandas as pd
 import pyarrow.parquet as pq
@@ -266,3 +266,85 @@ async def test_records_between_visits_are_kept(
             "SELECT request_id FROM callstacks JOIN site_visits USING (visit_id)"
         )
         assert sorted(joined) == [(1,), (2,)]
+
+
+FINALIZE = {"action": ACTION_TYPE_FINALIZE, "success": True}
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_request_id", [None, 2**70])
+async def test_bad_record_does_not_affect_later_flushes(
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+    bad_request_id: Any,
+) -> None:
+    """visit_id -1 is flushed repeatedly, so a record that cannot be converted
+    must neither block nor repeat the rows around it."""
+    provider = LocalArrowProvider(tmp_path)
+    await provider.init()
+    controller = StorageController(provider, None, Queue(), Queue(), Queue())
+
+    async def store(table: str, **data: Any) -> None:
+        await controller.store_record(
+            TableName(table),
+            INVALID_VISIT_ID,
+            {"browser_id": 1, "visit_id": INVALID_VISIT_ID, **data},
+        )
+
+    await store("crawl", task_id=1, browser_params="{}")
+    await controller._handle_meta(INVALID_VISIT_ID, FINALIZE)
+    # One flush with a good table before and after the bad one
+    await store("javascript_cookies")
+    await store("callstacks", request_id=bad_request_id)
+    await store("crawl_history", command="good")
+    await asyncio.gather(*controller._late_flush_tasks, return_exceptions=True)
+    for request_id in range(3):
+        await store("callstacks", request_id=request_id)
+        await asyncio.gather(*controller._late_flush_tasks, return_exceptions=True)
+    await provider.flush_cache()
+
+    assert pq.read_table(tmp_path / "javascript_cookies").num_rows == 1
+    assert pq.read_table(tmp_path / "crawl_history").num_rows == 1
+    callstacks = pq.read_table(tmp_path / "callstacks")
+    assert sorted(callstacks["request_id"].to_pylist()) == [0, 1, 2]
+    errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert len(errors) == 1
+    assert "Lost 1 records for table callstacks and visit_id -1" in errors[0]
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bad_table, bad_data", [("callstacks", {"request_id": None}), ("no_schema", {})]
+)
+async def test_bad_record_does_not_abort_shutdown(
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+    bad_table: str,
+    bad_data: Dict[str, Any],
+) -> None:
+    provider = LocalArrowProvider(tmp_path)
+    await provider.init()
+    controller = StorageController(provider, None, Queue(), Queue(), Queue())
+    visit_ids = [VisitId(i) for i in range(1, 6)]
+    for visit_id in visit_ids:
+        row = {"browser_id": 1, "visit_id": visit_id, "request_id": visit_id}
+        await controller.store_record(TableName("callstacks"), visit_id, row)
+        await controller._handle_meta(visit_id, FINALIZE)
+    pending = VisitId(6)
+    await controller.store_record(
+        TableName(bad_table),
+        pending,
+        {"browser_id": 1, "visit_id": pending, **bad_data},
+    )
+    controller._shutdown_flag = True
+    await controller.shutdown(asyncio.create_task(controller.update_completion_queue()))
+
+    callstacks = pq.read_table(tmp_path / "callstacks")
+    assert sorted(callstacks["visit_id"].to_pylist()) == visit_ids
+    incomplete = pq.read_table(tmp_path / "incomplete_visits")
+    assert incomplete["visit_id"].to_pylist() == [pending]
+    errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert len(errors) == 1
+    assert "Lost" in errors[0]

@@ -66,7 +66,9 @@ class ArrowProvider(StructuredStorageProvider):
             # e.g. a late record racing the visit's first finalize.
             self.logger.debug("No new records for visit_id %d", visit_id)
             return
-        for table_name, data in self._records[visit_id].items():
+        # Take the records first: any left behind would be batched again by the
+        # visit's next finalize.
+        for table_name, data in self._records.pop(visit_id).items():
             try:
                 df = pd.DataFrame(data)
                 batch = pa.RecordBatch.from_pandas(
@@ -77,14 +79,17 @@ class ArrowProvider(StructuredStorageProvider):
                     "Successfully created batch for table %s and "
                     "visit_id %s" % (table_name, visit_id)
                 )
-            except pa.lib.ArrowInvalid:
+            except Exception:
+                # Bad values raise ArrowInvalid, ValueError or OverflowError,
+                # depending on the value.
                 self.logger.error(
-                    "Error while creating record batch for table %s\n" % table_name,
+                    "Lost %d records for table %s and visit_id %d: "
+                    "could not create a record batch",
+                    len(data),
+                    table_name,
+                    visit_id,
                     exc_info=True,
                 )
-                pass
-
-        del self._records[visit_id]
 
     def _is_cache_full(self) -> bool:
         for batches in self._batches.values():

@@ -287,7 +287,14 @@ class StorageController:
 
         self.logger.info("Awaiting all tasks for visit_id %d", visit_id)
         for task in store_record_tasks:
-            await task
+            try:
+                await task
+            except Exception:
+                # Raising would lose the visit's other records and, during
+                # shutdown, everything still cached.
+                self.logger.error(
+                    "Lost a record for visit_id %d", visit_id, exc_info=True
+                )
 
         self.logger.debug(
             "Awaited all tasks for visit_id %d while finalizing", visit_id
