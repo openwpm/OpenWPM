@@ -4763,6 +4763,32 @@ def test_recursion_over_document_terminates() -> None:
     assert "Promise" in reasons["window.document.fonts.ready"]
 
 
+def test_recursion_revisits_a_root_requested_in_part() -> None:
+    settings, untranslated = legacy_settings_to_stealth(
+        [
+            {
+                "window": {
+                    "propertiesToInstrument": ["document"],
+                    "recursive": True,
+                    "depth": 3,
+                }
+            }
+        ]
+    )
+    members = {
+        (e["object"], member)
+        for e in settings
+        for member in e["logSettings"]["propertiesToInstrument"]
+    }
+    assert {
+        ("Navigator", "userAgent"),
+        ("Screen", "width"),
+        ("Crypto", "getRandomValues"),
+        ("window", "fetch"),
+    } <= members
+    assert "window.document.defaultView" not in {u.path for u in untranslated}
+
+
 _ALIAS_WALK = {
     "errors": [],
     "aliases": [{"path": "window.navigator.self", "sameAs": "window.navigator"}],
