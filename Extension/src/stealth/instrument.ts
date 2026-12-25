@@ -446,12 +446,12 @@ function logValue(
   operation: string, // from JSOperation object please
   callContext: any,
   logSettings: LogSettings,
-  receiver: any,
+  receiverName: ReceiverName,
 ) {
   deliver("logValue", callContext.scriptUrl, instrumentedVariableName, () => ({
     operation,
     symbol: instrumentedVariableName,
-    receiver: getReceiverInterfaceName(receiver),
+    receiver: receiverName(),
     value: serializeObject(value, logSettings.logFunctionsAsStrings),
     scriptUrl: callContext.scriptUrl,
     scriptLine: callContext.scriptLine,
@@ -493,19 +493,23 @@ function getReceiverInterfaceName(receiver: any): string | null {
   return null;
 }
 
+/** Yields a receiver's interface name. Lazy, for accesses that go unrecorded. */
+type ReceiverName = () => string | null;
+
 /**
- * Whether an entry's ``receiverInterfaces`` lets ``receiver`` be recorded.
- * Checked before the stack is captured, the costly part of a record.
+ * The name of ``receiver``, or null if an entry's ``receiverInterfaces`` does
+ * not select it. Checked before the stack is captured, the costly part of a
+ * record.
  */
-function selectsReceiver(
+function selectReceiver(
   receiverInterfaces: string[] | undefined,
   receiver: any,
-): boolean {
+): ReceiverName | null {
   if (receiverInterfaces === undefined) {
-    return true;
+    return () => getReceiverInterfaceName(receiver);
   }
   const name = getReceiverInterfaceName(receiver);
-  return name !== null && receiverInterfaces.includes(name);
+  return name !== null && receiverInterfaces.includes(name) ? () => name : null;
 }
 
 // For functions
@@ -513,10 +517,9 @@ function logCall(
   instrumentedFunctionName: any,
   args: any,
   callContext: any,
-  logFunctionsAsStrings = false,
-  receiver: any = undefined,
+  logFunctionsAsStrings: boolean,
+  receiverName: ReceiverName,
 ) {
-  const receiverInterface = getReceiverInterfaceName(receiver);
   deliver("logCall", callContext.scriptUrl, instrumentedFunctionName, () => {
     // One budget for all arguments, however many the page passes.
     const state = newSerializationState();
@@ -527,7 +530,7 @@ function logCall(
     return {
       operation: JSOperation.call,
       symbol: instrumentedFunctionName,
-      receiver: receiverInterface,
+      receiver: receiverName(),
       args: serialArgs,
       value: "",
       scriptUrl: callContext.scriptUrl,
@@ -747,8 +750,9 @@ function instrumentGetObjectProperty(
   const originalValue = original(object, []);
   const returnValue = newValue !== undefined ? newValue : originalValue;
   try {
-    if (selectsReceiver(logSettings.receiverInterfaces, object)) {
-      logGet(identifier, returnValue, logSettings, object);
+    const receiverName = selectReceiver(logSettings.receiverInterfaces, object);
+    if (receiverName) {
+      logGet(identifier, returnValue, logSettings, receiverName);
     }
   } catch {
     // never surface instrumentation failures
@@ -760,7 +764,7 @@ function logGet(
   identifier: string,
   returnValue: any,
   logSettings: LogSettings,
-  receiver: any,
+  receiverName: ReceiverName,
 ) {
   const callContext = getOriginatingScriptContext(
     Boolean(logSettings.logCallStack),
@@ -777,7 +781,7 @@ function logGet(
         JSOperation.get_function,
         callContext,
         logSettings,
-        receiver,
+        receiverName,
       );
     }
     return;
@@ -788,7 +792,7 @@ function logGet(
     JSOperation.get,
     callContext,
     logSettings,
-    receiver,
+    receiverName,
   );
 }
 /*
@@ -806,14 +810,15 @@ function instrumentSetObjectProperty(
   logSettings: LogSettings,
 ) {
   try {
-    if (selectsReceiver(logSettings.receiverInterfaces, object)) {
+    const receiverName = selectReceiver(logSettings.receiverInterfaces, object);
+    if (receiverName) {
       logValue(
         identifier,
         newValue,
         JSOperation.set,
         getOriginatingScriptContext(Boolean(logSettings.logCallStack)),
         logSettings,
-        object,
+        receiverName,
       );
     }
   } catch {
@@ -971,13 +976,14 @@ function functionGenerator(
   /* eslint-disable prefer-rest-params -- the page-visible arity comes from makeArityForwarder; `arguments` forwards the variadic call. */
   function temp(this: any) {
     try {
-      if (selectsReceiver(logSettings.receiverInterfaces, this)) {
+      const receiverName = selectReceiver(logSettings.receiverInterfaces, this);
+      if (receiverName) {
         logCall(
           identifier,
           arguments,
           getOriginatingScriptContext(Boolean(logSettings.logCallStack)),
           Boolean(logSettings.logFunctionsAsStrings),
-          this,
+          receiverName,
         );
       }
     } catch {
