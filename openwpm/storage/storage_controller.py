@@ -97,7 +97,7 @@ class StorageController:
         """Recently finalized visit_ids, oldest first"""
         self._late_flushes: Set[VisitId] = set()
         """Scheduled flushes of records that arrived after their visit's finalize"""
-        self._late_flush_tasks: Set[Task[None]] = set()
+        self._late_flush_tasks: Dict[Task[None], VisitId] = {}
         self._orphan_tables: Set[TableName] = set()
         """Tables for which a record outside any visit was already logged"""
         self.structured_storage = structured_storage
@@ -209,8 +209,8 @@ class StorageController:
             # of late records is flushed together.
             task = asyncio.create_task(self._flush_late_records(visit_id))
             self._late_flushes.add(visit_id)
-            self._late_flush_tasks.add(task)
-            task.add_done_callback(self._late_flush_tasks.discard)
+            self._late_flush_tasks[task] = visit_id
+            task.add_done_callback(self._late_flush_tasks.pop)
 
     async def _flush_late_records(self, visit_id: VisitId) -> None:
         # Records arriving from here on belong to the next flush.
@@ -411,8 +411,10 @@ class StorageController:
             # This list is needed because iterating over a list and changing it at the same time
             # is forbidden
             new_finalize_tasks: List[Tuple[VisitId, Optional[Task[None]], bool]] = []
+            # Their tokens are about to be replaced, see _flush_late_records
+            late_visits = set(self._late_flush_tasks.values())
             for visit_id, token, success in self.finalize_tasks:
-                if (
+                if visit_id not in late_visits and (
                     not token or token.done()
                 ):  # Either way all data for the visit_id was saved out
                     self.completion_queue.put((visit_id, success))
