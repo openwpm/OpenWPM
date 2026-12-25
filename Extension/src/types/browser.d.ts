@@ -1,6 +1,9 @@
 declare namespace browser.profileDirIO {
   export function readFile(filename: string): Promise<string>;
-  export function writeFile(filename: string, content: string): void;
+  export function writeFile(
+    filename: string,
+    content: string,
+  ): Promise<boolean>;
 }
 
 declare namespace browser.sockets {
