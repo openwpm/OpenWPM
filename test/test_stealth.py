@@ -4811,6 +4811,36 @@ def test_excluded_member_requested_by_a_second_entry_is_valid() -> None:
     assert screen["nonExistingPropertiesToInstrument"] == ["other"]
 
 
+def test_object_requested_by_two_entries_keeps_the_flags_of_both() -> None:
+    settings, _ = legacy_settings_to_stealth(
+        [
+            {
+                "window": {
+                    "propertiesToInstrument": ["navigator"],
+                    "recursive": True,
+                    "depth": 1,
+                    "logCallStack": True,
+                }
+            },
+            {
+                "window.navigator": {
+                    "propertiesToInstrument": ["userAgent"],
+                    "logFunctionGets": True,
+                }
+            },
+        ]
+    )
+    flags = {
+        member: (e["logSettings"]["logCallStack"], e["logSettings"]["logFunctionGets"])
+        for e in settings
+        if e["object"] == "Navigator"
+        for member in e["logSettings"]["propertiesToInstrument"]
+    }
+    assert flags.pop("userAgent") == (True, True)
+    assert "platform" in flags
+    assert set(flags.values()) == {(True, False)}
+
+
 @pytest.mark.pyonly
 def test_invalid_output_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
@@ -4880,6 +4910,7 @@ _ALIAS_WALK = {
         },
         {
             "instrumentedName": "window.navigator.ready",
+            "settingsName": "window.navigator",
             "constructorName": "Promise",
             "stealthOwnNames": ["then"],
             "propertyNames": ["then"],
@@ -5220,7 +5251,7 @@ def test_migration_applies_a_function_entrys_own_settings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     walk = copy.deepcopy(_GOLDEN_INSTANCE_OWN_WALK)
-    walk["reached"][0]["settingsName"] = "window.fetch"
+    walk["reached"][0].update(settingsName="window.fetch", isFunctionEntry=True)
     settings, untranslated = _run_sweep_with_walk(
         monkeypatch, walk, [{"window.fetch": {"logCallStack": True}}]
     )
