@@ -227,7 +227,7 @@ function sharedData() {
 }
 
 /** Firefox's own documents that do not have a system principal. */
-const BROWSER_PAGE = /^(about:(neterror|certerror)\b|chrome:)/;
+const BROWSER_PAGE = /^(about:(neterror|certerror|httpsonlyerror)\b|chrome:)/;
 
 /** Only content is measured; leave privileged and extension documents alone. */
 function isContentWindow(win) {
