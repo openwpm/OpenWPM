@@ -4871,6 +4871,21 @@ def test_member_requested_through_aliases_is_listed_once() -> None:
     }
 
 
+def test_cli_exits_2_when_the_migration_cannot_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = tmp_path / "legacy.json"
+    config.write_text('["window.fetch"]')
+    for option, value, message in (
+        ("--firefox-binary", "no-firefox", "not a Firefox executable"),
+        ("--output", "no-dir/out.json", "No such file"),
+    ):
+        with pytest.raises(SystemExit) as exit_info:
+            js_settings_migrator._main([str(config), option, str(tmp_path / value)])
+        assert exit_info.value.code == 2
+        assert message in capsys.readouterr().err
+
+
 def test_own_members_of_an_instance_are_filtered_by_receiver() -> None:
     """Unless its interface is requested too, or no other interface has them."""
 
