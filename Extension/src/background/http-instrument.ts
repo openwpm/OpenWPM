@@ -587,7 +587,7 @@ export class HttpInstrument {
       */
       const error = err instanceof Error ? err : new Error(String(err));
       this.dataReceiver.logError(
-        `Unable to retrieve response body. Likely caused by a programming error. ` +
+        `Unable to retrieve response body. ` +
           `${error.name}: ${error.message}\n${error.stack ?? "(no stack available)"}`,
       );
       update.content_hash = "<error>";
