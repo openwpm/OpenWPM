@@ -8,7 +8,7 @@ import typing
 from pathlib import Path
 from threading import Lock
 from types import FrameType
-from typing import Any, Callable, List, Literal, Optional
+from typing import Callable, List, Literal, Optional
 
 import sentry_sdk
 
@@ -44,7 +44,7 @@ HTTP_INSTRUMENT = os.getenv("HTTP_INSTRUMENT", "1") == "1"
 COOKIE_INSTRUMENT = os.getenv("COOKIE_INSTRUMENT", "1") == "1"
 NAVIGATION_INSTRUMENT = os.getenv("NAVIGATION_INSTRUMENT", "1") == "1"
 JS_INSTRUMENT = os.getenv("JS_INSTRUMENT", "1") == "1"
-CALLSTACK_INSTRUMENT = os.getenv("CALLSTACK_INSTRUMENT", "1") == "1"
+CALLSTACK_INSTRUMENT = os.getenv("CALLSTACK_INSTRUMENT", "0") == "1"
 JS_INSTRUMENT_SETTINGS = json.loads(
     os.getenv("JS_INSTRUMENT_SETTINGS", '["collection_fingerprinting"]')
 )
@@ -56,10 +56,6 @@ PREFS = os.getenv("PREFS", None)
 SENTRY_DSN = os.getenv("SENTRY_DSN", None)
 LOGGER_SETTINGS = mp_logger.parse_config_from_env()
 
-if CALLSTACK_INSTRUMENT is True:
-    # Must have JS_INSTRUMENT True for CALLSTACK_INSTRUMENT to work
-    JS_INSTRUMENT = True
-
 EXTENDED_LEASE_TIME = 2 * (TIMEOUT + DWELL_TIME + 30)
 
 # Loads the default manager params
@@ -67,7 +63,7 @@ EXTENDED_LEASE_TIME = 2 * (TIMEOUT + DWELL_TIME + 30)
 # code below requires blocking commands. For more context see:
 # https://github.com/openwpm/OpenWPM/issues/470
 NUM_BROWSERS = 1
-manager_params = ManagerParams()
+manager_params = ManagerParams(num_browsers=NUM_BROWSERS)
 browser_params = [BrowserParams() for _ in range(NUM_BROWSERS)]
 
 # Browser configuration
@@ -89,8 +85,8 @@ for i in range(NUM_BROWSERS):
         browser_params[i].prefs = json.loads(PREFS)
 
 # Manager configuration
-manager_params.data_directory = Path("~/Desktop/") / CRAWL_DIRECTORY
-manager_params.log_path = Path("~/Desktop/") / CRAWL_DIRECTORY / "openwpm.log"
+manager_params.data_directory = Path.home() / "Desktop" / CRAWL_DIRECTORY
+manager_params.log_path = manager_params.data_directory / "openwpm.log"
 
 structured = GcsStructuredProvider(
     project=GCP_PROJECT,
@@ -146,12 +142,9 @@ if SENTRY_DSN:
     # to compare error frequencies to crawl worker instance count)
     sentry_sdk.capture_message("Crawl worker started")
 
-# Connect to job queue
 job_queue = rediswq.RedisWQ(
     name=REDIS_QUEUE_NAME, host=REDIS_HOST, max_retries=MAX_JOB_RETRIES
 )
-manager.logger.info("Worker with sessionID: %s" % job_queue.sessionID())
-manager.logger.info("Initial queue state: empty=%s" % job_queue.empty())
 
 unsaved_jobs: List[bytes] = list()
 unsaved_jobs_lock = Lock()
@@ -159,23 +152,14 @@ unsaved_jobs_lock = Lock()
 shutting_down = False
 
 
-def on_shutdown(
-    manager: TaskManager, unsaved_jobs_lock: Lock
-) -> Callable[[int, Optional[FrameType]], None]:
-    def actual_callback(s: int, _: Optional[FrameType]) -> None:
-        global shutting_down
-        manager.logger.error("Got interupted by %r, shutting down", s)
-        with unsaved_jobs_lock:
-            shutting_down = True
-        manager.close(relaxed=False)
-        sys.exit(1)
-
-    return actual_callback
-
-
-# Register signal listeners for shutdown
-for sig in [signal.SIGTERM, signal.SIGINT]:
-    signal.signal(sig, on_shutdown(manager, unsaved_jobs_lock))
+def on_shutdown(signum: int, _: Optional[FrameType]) -> None:
+    global shutting_down
+    if shutting_down or manager.closing:
+        return
+    shutting_down = True
+    # Closing the manager in here could deadlock on a lock that the
+    # interrupted code holds, so unwind the stack first.
+    sys.exit(f"Got interrupted by {signal.Signals(signum).name}, shutting down")
 
 
 def get_job_completion_callback(
@@ -196,43 +180,55 @@ def get_job_completion_callback(
     return callback
 
 
-no_job_since = None
-# Crawl sites specified in job queue until empty
-while not job_queue.empty():
-    job_queue.check_expired_leases()
-    with unsaved_jobs_lock:
-        manager.logger.debug("Currently unfinished jobs are: %s", unsaved_jobs)
-        for unsaved_job in unsaved_jobs:
-            if not job_queue.renew_lease(unsaved_job, EXTENDED_LEASE_TIME):
-                manager.logger.error("Unsaved job: %s timed out", unsaved_job)
+try:
+    for sig in [signal.SIGTERM, signal.SIGINT]:
+        signal.signal(sig, on_shutdown)
 
-    job = job_queue.lease(lease_secs=TIMEOUT + DWELL_TIME + 30, block=True, timeout=5)
-    if job is None:
-        manager.logger.info("Waiting for work")
-        time.sleep(5)
-        continue
+    manager.logger.info("Worker with sessionID: %s" % job_queue.sessionID())
+    manager.logger.info("Initial queue state: empty=%s" % job_queue.empty())
 
-    unsaved_jobs.append(job)
-    retry_number = job_queue.get_retry_number(job)
-    site_rank, site = job.decode("utf-8").split(",")
-    if "://" not in site:
-        site = "http://" + site
-    manager.logger.info("Visiting %s..." % site)
-    callback = get_job_completion_callback(
-        manager.logger, unsaved_jobs_lock, job_queue, job
-    )
-    command_sequence = CommandSequence(
-        site,
-        blocking=True,
-        reset=True,
-        retry_number=retry_number,
-        callback=callback,
-        site_rank=int(site_rank),
-    )
-    command_sequence.get(sleep=DWELL_TIME, timeout=TIMEOUT)
-    manager.execute_command_sequence(command_sequence)
-else:
+    # Crawl sites specified in job queue until empty
+    while not job_queue.empty():
+        job_queue.check_expired_leases()
+        with unsaved_jobs_lock:
+            manager.logger.debug("Currently unfinished jobs are: %s", unsaved_jobs)
+            for unsaved_job in unsaved_jobs:
+                if not job_queue.renew_lease(unsaved_job, EXTENDED_LEASE_TIME):
+                    manager.logger.error("Unsaved job: %s timed out", unsaved_job)
+
+        # A blocking lease would run into redis-py's default socket timeout
+        job = job_queue.lease(lease_secs=TIMEOUT + DWELL_TIME + 30, block=False)
+        if job is None:
+            manager.logger.info("Waiting for work")
+            time.sleep(5)
+            continue
+
+        unsaved_jobs.append(job)
+        retry_number = job_queue.get_retry_number(job)
+        site_rank, site = job.decode("utf-8").split(",", 1)
+        if "://" not in site.split("?", 1)[0]:
+            site = "http://" + site
+        manager.logger.info("Visiting %s..." % site)
+        callback = get_job_completion_callback(
+            manager.logger, unsaved_jobs_lock, job_queue, job
+        )
+        command_sequence = CommandSequence(
+            site,
+            blocking=True,
+            reset=True,
+            retry_number=retry_number,
+            callback=callback,
+            site_rank=int(site_rank),
+        )
+        command_sequence.get(sleep=DWELL_TIME, timeout=TIMEOUT)
+        manager.execute_command_sequence(command_sequence)
     manager.logger.info("Job queue finished, exiting.")
+except BaseException:
+    # An unclosed manager's threads would keep the process alive
+    if not manager.closing:
+        manager.logger.error("Crawl aborted, shutting down", exc_info=True)
+        manager.close(relaxed=False)
+    raise
 manager.close()
 
 if SENTRY_DSN:
