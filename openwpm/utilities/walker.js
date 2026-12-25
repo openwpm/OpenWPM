@@ -276,19 +276,21 @@ function unhookableMembers(object, ctor, leafOwn, instanceOwn) {
   return out;
 }
 
-// One record per REACHED node, keyed by instrumentedName so a node is reported
-// once even if several properties point at it.
+// One record per node an entry reaches: entries reaching the same object differ
+// in their logSettings.
 const reached = {};
 
-// ``settingsName`` is the entry requesting a function as a member of ``object``.
+// ``settingsName`` is the entry, which for a function names a member of
+// ``object`` (``isFunctionEntry``).
 function recordNode(
   object,
   instrumentedName,
   propertyNames,
   instanceObjectName,
   settingsName,
+  isFunctionEntry,
 ) {
-  const key = settingsName ? settingsName + "()" : instrumentedName;
+  const key = JSON.stringify([settingsName, instrumentedName]);
   if (!(key in reached)) {
     const ctor = constructorName(object);
     // Stealth never hooks Object.prototype for a plain object, so its members
@@ -311,7 +313,8 @@ function recordNode(
     reached[key] = {
       instrumentedName: instrumentedName,
       // The legacy entry whose logSettings apply.
-      settingsName: settingsName || instrumentedName,
+      settingsName: settingsName,
+      isFunctionEntry: isFunctionEntry,
       constructorName: ctor,
       receivers: receiversOf(object, ctor),
       // The names legacy instruments at this node: own + the ENTIRE prototype
@@ -390,6 +393,8 @@ function walk(root, rootName, logSettings, rootInstanceName) {
           logSettings.nonExistingPropertiesToInstrument.filter(isIncluded),
         ),
         instanceName,
+        rootName,
+        false,
       );
       if (isFull && isInterface) {
         seenInterfaces.set(ctor, path);
@@ -477,6 +482,7 @@ function recordFunction(f, setting) {
       [split[2] || split[4]],
       instanceName(split[1], parent),
       setting.instrumentedName,
+      true,
     );
   }
 }

@@ -541,10 +541,6 @@ def legacy_settings_to_stealth(
     # {object, instrumentedName, logSettings}.
     cleaned = clean_js_instrumentation_settings(legacy_settings)
 
-    # Map instrumentedName -> the legacy logSettings of the TOP-LEVEL entry that
-    # reached it, so non-recursively-reached children inherit their parent's flags
-    # (logCallStack, logFunctionsAsStrings, ...). The walker keys nodes by
-    # instrumentedName; a child's path is prefixed by its root's instrumentedName.
     cleaned_by_name = {entry["instrumentedName"]: entry for entry in cleaned}
 
     # Step B/C: drive a clean Firefox and replay the legacy descent.
@@ -602,9 +598,10 @@ def legacy_settings_to_stealth(
     for node in result["reached"]:
         name = node["instrumentedName"]
         ctor = node["constructorName"]
-        # The legacy entry, which differs from the node when it names a function.
-        settings_name = node.get("settingsName", name)
-        is_function_entry = settings_name != name
+        # The legacy entry reaching the node.
+        root_name = node.get("settingsName", name)
+        is_function_entry = node.get("isFunctionEntry", False)
+        settings_name = root_name if is_function_entry else name
         if ctor in JS_BUILTIN_CONSTRUCTORS and settings_name not in cleaned_by_name:
             untranslated.append(
                 UntranslatedEntry(
@@ -657,11 +654,7 @@ def legacy_settings_to_stealth(
                         reason=_UNHOOKABLE_REASONS[unhookable[member]],
                     )
                 )
-        # Inherit the logSettings of the root entry whose path is the prefix of
-        # this node's path (the longest matching root). The walker prefixes child
-        # paths with the root's instrumentedName.
-        root = cleaned_by_name.get(settings_name) or _root_for(name, cleaned_by_name)
-        log_settings = root["logSettings"] if root else {}
+        log_settings = cleaned_by_name[root_name]["logSettings"]
         if is_function_entry:
             # They belong to the function, not to the object holding it.
             log_settings = {**log_settings, "nonExistingPropertiesToInstrument": []}
@@ -850,6 +843,8 @@ def legacy_settings_to_stealth(
             f"the migrator produced invalid settings; please report this: {err}"
         ) from err
 
+    # Entries reaching the same object report its members twice.
+    untranslated = list({(u.path, u.category): u for u in untranslated}.values())
     untranslated = _mark_action_required(untranslated, cleaned)
     if untranslated:
         logger.log(
@@ -1066,25 +1061,6 @@ def _shared_prototype_entries(
         }
         for (owner, label, receivers, flags), members in groups.items()
     ]
-
-
-def _root_for(
-    name: str, cleaned_by_name: Dict[str, Dict[str, Any]]
-) -> Optional[Dict[str, Any]]:
-    """Find the root legacy entry whose instrumentedName prefixes ``name``.
-
-    A child reached by recursion has path ``<root>.<prop>[.<prop>...]``; the
-    longest matching root supplies the inherited logSettings.
-    """
-    best: Optional[Dict[str, Any]] = None
-    best_len = -1
-    for root_name, entry in cleaned_by_name.items():
-        if (name == root_name or name.startswith(root_name + ".")) and len(
-            root_name
-        ) > best_len:
-            best = entry
-            best_len = len(root_name)
-    return best
 
 
 def _drop_duplicate_members(
