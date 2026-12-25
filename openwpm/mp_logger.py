@@ -254,14 +254,19 @@ class MPLogger(object):
             else:
                 self._handle_serialized_writes(obj)
         except Exception:
+            exc_info = sys.exc_info()
+            try:
+                content = repr(obj)
+            except Exception:  # Runs code of the logged objects' classes
+                content = f"<{type(obj).__name__}>"
             record = logging.LogRecord(
                 name="openwpm",
                 level=logging.ERROR,
                 pathname=__file__,
                 lineno=0,
-                msg="Malformed log record: %r",
-                args=(obj,),
-                exc_info=sys.exc_info(),
+                msg="Malformed log record: %s",
+                args=(content,),
+                exc_info=exc_info,
             )
             self._file_handler.handle(record)
 
@@ -292,6 +297,7 @@ class MPLogger(object):
         if obj["args"]:
             obj["args"] = dill.loads(obj["args"])
         record = logging.makeLogRecord(obj)
+        self._file_handler.format(record)  # emit() would hide errors
         self._file_handler.emit(record)
         if self._sentry_dsn:
             if record.levelno >= self._breadcrumb_handler.level:
@@ -303,7 +309,8 @@ class MPLogger(object):
         self._status_queue.put("SHUTDOWN")
         self._listener.join(CLOSE_TIMEOUT)
         if self._listener.is_alive():
-            logging.getLogger("openwpm").error(
-                "The log is incomplete: could not write it within %d seconds",
-                CLOSE_TIMEOUT,
+            # Not logged, as the stuck thread may hold a handler's lock
+            sys.stderr.write(
+                "The log is incomplete: could not write it within "
+                f"{CLOSE_TIMEOUT} seconds\n"
             )
