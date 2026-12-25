@@ -34,6 +34,7 @@ RECORD_TYPE_CREATE = "create_table"
 STATUS_TIMEOUT = 120  # seconds
 SHUTDOWN_SIGNAL = "SHUTDOWN"
 BATCH_COMMIT_TIMEOUT = 30  # commit a batch if no new records for N seconds
+SHUTDOWN_TIMEOUT = 300  # seconds until an unresponsive storage process is killed
 
 
 STATUS_UPDATE_INTERVAL = 5  # seconds
@@ -610,12 +611,16 @@ class StorageControllerHandle:
         return finished_visit_ids
 
     def shutdown(self, relaxed: bool = True) -> None:
-        """Terminate the storage controller process"""
+        """Let the storage controller process finish, or kill it after
+        SHUTDOWN_TIMEOUT. Either way nothing is stored or reported afterwards."""
         assert isinstance(self.storage_controller, Process)
         self.logger.debug("Sending the shutdown signal to the Storage Controller...")
         self.shutdown_queue.put((SHUTDOWN_SIGNAL, relaxed))
         start_time = time.time()
-        self.storage_controller.join(300)
+        self.storage_controller.join(SHUTDOWN_TIMEOUT)
+        if self.storage_controller.is_alive():
+            self.storage_controller.kill()
+            self.storage_controller.join()
         self.logger.debug(
             "%s took %s seconds to close."
             % (type(self).__name__, str(time.time() - start_time))
