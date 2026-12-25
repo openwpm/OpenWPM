@@ -1,7 +1,9 @@
 import asyncio
+import logging
 import sqlite3
 import time
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import pyarrow.parquet as pq
@@ -10,6 +12,7 @@ from multiprocess import Queue
 from pandas.testing import assert_frame_equal
 
 from openwpm.mp_logger import MPLogger
+from openwpm.storage import storage_controller
 from openwpm.storage.in_memory_storage import (
     MemoryArrowProvider,
     MemoryStructuredProvider,
@@ -191,3 +194,75 @@ async def test_completion_waits_for_late_records(mp_logger: MPLogger) -> None:
     await provider.flush_cache()
     await asyncio.sleep(0)
     assert token.done()
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+@pytest.mark.parametrize("config_finalized", [True, False])
+@pytest.mark.parametrize("provider", ["sqlite", "arrow"])
+async def test_records_between_visits_are_kept(
+    mp_logger: MPLogger,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    provider: str,
+    config_finalized: bool,
+) -> None:
+    """The extension sends visit_id -1 while no visit is active"""
+    monkeypatch.setattr(storage_controller, "FINALIZED_VISIT_MEMORY", 1)
+    db = tmp_path / "crawl.sqlite"
+    structured: StructuredStorageProvider = (
+        SQLiteStorageProvider(db)
+        if provider == "sqlite"
+        else LocalArrowProvider(tmp_path)
+    )
+    await structured.init()
+    controller = StorageController(structured, None, Queue(), Queue(), Queue())
+    finalize = {"action": ACTION_TYPE_FINALIZE, "success": True}
+
+    async def store(table: str, visit_id: int, **data: Any) -> None:
+        await controller.store_record(
+            TableName(table),
+            VisitId(visit_id),
+            {"browser_id": 1, "visit_id": visit_id, **data},
+        )
+
+    await store("crawl", -1, task_id=1, browser_params="{}")
+    if config_finalized:
+        await controller._handle_meta(INVALID_VISIT_ID, finalize)
+    for visit_id in (1, 2):
+        await store("site_visits", visit_id, site_url="https://example.com")
+        await store("callstacks", visit_id, request_id=visit_id)
+        await controller._handle_meta(VisitId(visit_id), finalize)
+    for request_id in (3, 4):
+        await store("callstacks", -1, request_id=request_id)
+    await store("javascript_cookies", -1)
+    if config_finalized:
+        # Stored during the crawl, not only at shutdown.
+        await asyncio.gather(*controller._late_flush_tasks)
+        assert INVALID_VISIT_ID not in controller.store_record_tasks
+    controller._shutdown_flag = True
+    await controller.shutdown(asyncio.create_task(controller.update_completion_queue()))
+
+    problems = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert len(problems) == 2
+    assert "callstacks" in problems[0]
+    assert "javascript_cookies" in problems[1]
+
+    with sqlite3.connect(db if provider == "sqlite" else ":memory:") as con:
+        if provider == "arrow":
+            assert not (tmp_path / "incomplete_visits").exists()
+            for table in ("crawl", "site_visits", "callstacks", "javascript_cookies"):
+                pq.read_table(tmp_path / table).to_pandas().to_sql(table, con)
+        else:
+            assert not con.execute("SELECT * FROM incomplete_visits").fetchall()
+        callstacks = con.execute("SELECT visit_id, request_id FROM callstacks")
+        assert sorted(callstacks) == [(-1, 3), (-1, 4), (1, 1), (2, 2)]
+        cookies = con.execute("SELECT visit_id FROM javascript_cookies")
+        assert cookies.fetchall() == [(-1,)]
+        assert con.execute("SELECT browser_id FROM crawl").fetchall() == [(1,)]
+        # The join analyses use to attribute records to sites
+        joined = con.execute(
+            "SELECT request_id FROM callstacks JOIN site_visits USING (visit_id)"
+        )
+        assert sorted(joined) == [(1,), (2,)]

@@ -230,7 +230,7 @@ export const saveRecord = function (instrument: string, record: object) {
       );
       return;
     }
-    logWarn(
+    logDebug(
       `Extension-${crawlID} : visitID is null while attempting to insert into table ${instrument}\n` +
         JSON.stringify(record),
     );

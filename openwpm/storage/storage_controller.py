@@ -37,6 +37,8 @@ BATCH_COMMIT_TIMEOUT = 30  # commit a batch if no new records for N seconds
 
 STATUS_UPDATE_INTERVAL = 5  # seconds
 INVALID_VISIT_ID = VisitId(-1)
+CONFIG_TABLES = {TableName("task"), TableName("crawl")}
+"""Tables without a visit_id column, sent with INVALID_VISIT_ID"""
 # Finalizes and records of one visit arrive on two sockets, the TaskManager's
 # and the extension's, so records or a second finalize can follow the first.
 # They do so within seconds, so a bounded memory suffices.
@@ -94,6 +96,8 @@ class StorageController:
         self._late_flushes: Set[VisitId] = set()
         """Scheduled flushes of records that arrived after their visit's finalize"""
         self._late_flush_tasks: Set[Task[None]] = set()
+        self._orphan_tables: Set[TableName] = set()
+        """Tables for which a record outside any visit was already logged"""
         self.structured_storage = structured_storage
         self.unstructured_storage = unstructured_storage
         self._last_record_received: Optional[float] = None
@@ -173,8 +177,18 @@ class StorageController:
         self, table_name: TableName, visit_id: VisitId, data: Dict[str, Any]
     ) -> None:
         if visit_id == INVALID_VISIT_ID:
-            # Hacking around the fact that task and crawl don't have a VisitID
-            del data["visit_id"]
+            if table_name in CONFIG_TABLES:
+                del data["visit_id"]
+            elif table_name not in self._orphan_tables:
+                self._orphan_tables.add(table_name)
+                self.logger.warning(
+                    "Table %s has records from outside any visit, usually late "
+                    "traffic of the previous one. They are kept with visit_id %d; "
+                    "filter with visit_id != %d or join on site_visits.",
+                    table_name,
+                    INVALID_VISIT_ID,
+                    INVALID_VISIT_ID,
+                )
         for key, value in data.items():
             if isinstance(value, str) and not value.isascii():
                 data[key] = LONE_SURROGATE.sub("\ufffd", value)
@@ -186,11 +200,8 @@ class StorageController:
                 )
             )
         )
-        if (
-            visit_id != INVALID_VISIT_ID
-            and visit_id in self._finalized_visits
-            and visit_id not in self._late_flushes
-        ):
+        # Covers INVALID_VISIT_ID too, which save_configuration finalizes.
+        if visit_id in self._finalized_visits and visit_id not in self._late_flushes:
             # Flush soon rather than at shutdown, which would mark the visit
             # interrupted. The task runs once the handler yields, so a burst
             # of late records is flushed together.
@@ -238,7 +249,11 @@ class StorageController:
                 return
             self._finalized_visits[visit_id] = None
             if len(self._finalized_visits) > FINALIZED_VISIT_MEMORY:
-                del self._finalized_visits[next(iter(self._finalized_visits))]
+                # INVALID_VISIT_ID keeps receiving records for the whole crawl.
+                oldest = next(
+                    v for v in self._finalized_visits if v != INVALID_VISIT_ID
+                )
+                del self._finalized_visits[oldest]
             completion_token = await self.finalize_visit_id(visit_id, success)
             self.finalize_tasks.append((visit_id, completion_token, success))
         else:
@@ -316,7 +331,7 @@ class StorageController:
             # Even if the token is None, we still want to put the visit_id
             # in the completion queue
             completion_tokens[visit_id] = await self.finalize_visit_id(
-                visit_id, success=False
+                visit_id, success=visit_id == INVALID_VISIT_ID
             )
 
         await self.structured_storage.flush_cache()
