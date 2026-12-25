@@ -4789,6 +4789,37 @@ def test_migration_of_inherited_accessors(monkeypatch: pytest.MonkeyPatch) -> No
     ]
 
 
+def test_excluded_member_requested_by_a_second_entry_is_valid() -> None:
+    settings, _ = legacy_settings_to_stealth(
+        [
+            {"window.navigator": {"recursive": True, "depth": 1}},
+            {"window.navigator.permissions": {"excludedProperties": ["query"]}},
+            {
+                "Screen": {
+                    "excludedProperties": ["width", "probe"],
+                    "nonExistingPropertiesToInstrument": ["probe", "other"],
+                }
+            },
+        ]
+    )
+    assert clean_stealth_js_instrumentation_settings(settings) == settings
+    by_object = {e["object"]: e["logSettings"] for e in settings}
+    assert "query" in by_object["Permissions"]["propertiesToInstrument"]
+    screen = by_object["Screen"]
+    assert "height" in screen["propertiesToInstrument"]
+    assert "width" not in screen["propertiesToInstrument"]
+    assert screen["nonExistingPropertiesToInstrument"] == ["other"]
+
+
+@pytest.mark.pyonly
+def test_invalid_output_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        js_settings_migrator, "_drop_duplicate_members", lambda *_: [{}]
+    )
+    with pytest.raises(RuntimeError, match="invalid settings"):
+        _run_sweep_with_walk(monkeypatch, _GOLDEN_CLEAN_WALK, _GOLDEN_CLEAN_LEGACY)
+
+
 def test_recursion_over_document_terminates() -> None:
     """The document graph is cyclic: each object is walked once, and a repeated
     path is reported as recorded under the first one."""

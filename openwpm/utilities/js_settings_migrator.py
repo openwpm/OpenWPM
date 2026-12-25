@@ -134,6 +134,7 @@ from ..errors import ConfigError
 from ..js_instrumentation import (
     STEALTH_UNWRAPPED_MEMBERS,
     clean_js_instrumentation_settings,
+    clean_stealth_js_instrumentation_settings,
 )
 from .platform_utils import get_firefox_binary_path
 
@@ -324,7 +325,16 @@ _FLAGS = ("logCallStack", "logFunctionsAsStrings", "logFunctionGets")
 
 
 def _stealth_log_settings(log_settings: Dict[str, Any]) -> Dict[str, Any]:
-    return {k: v for k, v in log_settings.items() if k not in _LEGACY_ONLY_LOG_SETTINGS}
+    """Without exclusions: every member is listed, so they are applied here."""
+    kept = {k: v for k, v in log_settings.items() if k not in _LEGACY_ONLY_LOG_SETTINGS}
+    excluded = kept.get("excludedProperties", [])
+    kept["nonExistingPropertiesToInstrument"] = [
+        name
+        for name in kept.get("nonExistingPropertiesToInstrument", [])
+        if name not in excluded
+    ]
+    kept["excludedProperties"] = []
+    return kept
 
 
 # Why a member the walk marks ``unhookable`` (``walker.js``) is left out.
@@ -832,6 +842,13 @@ def legacy_settings_to_stealth(
                 ),
             )
         )
+
+    try:
+        clean_stealth_js_instrumentation_settings(stealth_settings)
+    except ConfigError as err:
+        raise RuntimeError(
+            f"the migrator produced invalid settings; please report this: {err}"
+        ) from err
 
     untranslated = _mark_action_required(untranslated, cleaned)
     if untranslated:
