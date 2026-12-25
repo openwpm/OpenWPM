@@ -4,7 +4,9 @@ import os
 import threading
 import time
 from pathlib import Path
+from typing import Any, Dict
 
+import dill
 import pytest
 
 from openwpm import mp_logger
@@ -192,7 +194,7 @@ class TwoArgumentError(Exception):
 def close_with_timeout(openwpm_logger: mp_logger.MPLogger) -> None:
     closer = threading.Thread(target=openwpm_logger.close, daemon=True)
     closer.start()
-    closer.join(40)
+    closer.join(20)
     assert not closer.is_alive(), "close() hangs"
 
 
@@ -221,17 +223,54 @@ def test_malformed_records_do_not_stop_logging(tmp_path: Path) -> None:
     assert "still logging" in log_content
 
 
+class HostileRecord(Dict[str, Any]):
+    def __len__(self) -> int:
+        raise ValueError("no length")
+
+    def __repr__(self) -> str:
+        raise ValueError("no repr")
+
+
+@pytest.mark.pyonly
+def test_unprintable_record_does_not_raise(tmp_path: Path) -> None:
+    log_file = tmp_path / "openwpm.log"
+    openwpm_logger = mp_logger.MPLogger(log_file)
+    openwpm_logger._process_record(HostileRecord())
+    assert "Malformed log record: <HostileRecord>" in log_file.read_text()
+
+
+@pytest.mark.pyonly
+def test_unformattable_record_is_in_the_log(tmp_path: Path) -> None:
+    log_file = tmp_path / "openwpm.log"
+    openwpm_logger = mp_logger.MPLogger(log_file)
+    record = logging.makeLogRecord({"msg": "%d apples", "args": ("three",)})
+    obj = {**record.__dict__, "args": dill.dumps(record.args)}
+    openwpm_logger._process_record(obj)
+    log_content = log_file.read_text()
+    assert "Malformed log record" in log_content
+    assert "%d apples" in log_content
+
+
 @pytest.mark.pyonly
 def test_close_gives_up_on_a_stuck_listener(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(mp_logger, "CLOSE_TIMEOUT", 0.1, raising=False)
-    release = threading.Event()
-    monkeypatch.setattr(
-        mp_logger.MPLogger, "_process_record", lambda *_: release.wait()
-    )
+    monkeypatch.setattr(mp_logger, "CLOSE_TIMEOUT", 0.1)
+    stuck, release = threading.Event(), threading.Event()
+
+    def block(*_: Any) -> None:
+        console_lock = logger.handlers[0].lock
+        assert console_lock is not None
+        with console_lock:
+            stuck.set()
+            release.wait()
+
+    monkeypatch.setattr(mp_logger.MPLogger, "_process_record", block)
     openwpm_logger = mp_logger.MPLogger(tmp_path / "openwpm.log")
     logger.info("a record")
-    close_with_timeout(openwpm_logger)
-    release.set()
-    assert "The log is incomplete" in capsys.readouterr().out
+    try:
+        assert stuck.wait(10)
+        close_with_timeout(openwpm_logger)
+    finally:
+        release.set()
+    assert "The log is incomplete" in capsys.readouterr().err
