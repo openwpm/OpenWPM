@@ -300,8 +300,10 @@ def clean_js_instrumentation_settings(
         else:
             settings.append(_build_full_settings_object(setting))
     _reject_stealth_only_settings(settings)
-    settings = _merge_settings(settings)
+    # The merge assumes valid entries: it ignores or trips over unknown fields.
     _validate(settings)
+    settings = _merge_settings(settings)
+    _check_collisions(settings)
     return settings
 
 
