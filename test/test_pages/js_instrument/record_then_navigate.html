@@ -1,0 +1,15 @@
+<!doctype html>
+<html>
+  <head>
+    <title>Records, then navigates within 100 ms</title>
+    <script>
+      // After load, so that the navigation does not delay the load event.
+      window.addEventListener("load", () =>
+        setTimeout(() => {
+          navigator.userAgent;
+          location.href = "../simple_c.html";
+        }, 300),
+      );
+    </script>
+  </head>
+</html>

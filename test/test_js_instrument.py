@@ -579,3 +579,27 @@ class TestJSInstrumentFuncNameWithAt(OpenWPMJSTest):
             (self.server.base + page, "lodash@npm:4.17/index.js"),
             (f"{self.server.base}/js_instrument/pkg@1/module.js", func_name),
         }
+
+
+class TestJSInstrumentFlush(OpenWPMJSTest):
+    STEALTH_UNSUPPORTED_REASON = None
+
+    JS_INSTRUMENT_SETTINGS: List[Union[str, dict]] = [
+        {"window.navigator": ["userAgent", "platform"]}
+    ]
+
+    def test_steady_records_survive_navigation(self):
+        """Neither never pausing for 100 ms nor unloading may lose records."""
+        db = self.visit(
+            "/js_instrument/steady_records_then_navigate.html", sleep_after=5
+        )
+        symbols = [row["symbol"] for row in self._js_rows(db)]
+        assert symbols.count("window.navigator.userAgent") == 40
+        # Read in the page's own pagehide handler, i.e. after the instrument's.
+        assert symbols.count("window.navigator.platform") == 1
+
+    def test_queue_is_flushed_on_navigation(self):
+        db = self.visit("/js_instrument/record_then_navigate.html", sleep_after=5)
+        assert [row["symbol"] for row in self._js_rows(db)] == [
+            "window.navigator.userAgent"
+        ]
