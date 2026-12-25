@@ -144,9 +144,11 @@ function rsplit(source: string, sep: string, maxsplit: number) {
 // Page objects arrive as Xrays and are never waived. Plain objects, arrays and
 // typed arrays are copied from own enumerable data properties, so recording
 // runs no page getter, toJSON or Proxy trap; the Xray hides entries whose
-// values are functions, accessors or Proxies. Every other object is recorded as
-// its brand ("[object Storage]"): reading a host object's named properties can
-// change its state. Symbols and BigInts become strings.
+// values are functions, accessors or Proxies. HOST_SNAPSHOTS lists the host
+// objects whose contents are recorded; every other object is recorded as its
+// brand ("[object Storage]"): reading a host object's named properties can
+// change its state, and reading a Storage takes time that grows with its size.
+// Symbols and BigInts become strings.
 // The page chooses the arguments' size, so the object arguments of one call
 // share a budget of MAX_SERIALIZED_VALUES values, MAX_SERIALIZED_DEPTH deep,
 // and strings of at most MAX_SERIALIZED_STRING characters; the rest is
@@ -169,6 +171,36 @@ interface SerializationState {
 function newSerializationState(): SerializationState {
   return { seen: new Set(), budget: MAX_SERIALIZED_VALUES };
 }
+
+/**
+ * The value of the native getter ``name``, or the result of the native method
+ * ``name``, of a host object. The Xray's prototype holds the natives, whatever
+ * the page redefined.
+ */
+function readNative(object: any, name: string, ...args: unknown[]): any {
+  const { get, value } = Object.getOwnPropertyDescriptor(
+    Object.getPrototypeOf(object),
+    name,
+  )!;
+  return reflectApply(get ?? value, object, args);
+}
+
+// Plain copies, which toPlainData then serializes like any other value.
+const HOST_SNAPSHOTS: { [brand: string]: ((object: any) => any) | undefined } =
+  {
+    "[object RTCSessionDescription]": (description) => ({
+      type: readNative(description, "type"),
+      sdp: readNative(description, "sdp"),
+    }),
+    "[object PluginArray]": (plugins) =>
+      Array.from({ length: readNative(plugins, "length") }, (_, i) => {
+        const plugin = readNative(plugins, "item", i);
+        return {
+          name: readNative(plugin, "name"),
+          filename: readNative(plugin, "filename"),
+        };
+      }),
+  };
 
 function toPlainData(
   value: any,
@@ -208,11 +240,21 @@ function toPlainData(
   if (value instanceof HTMLElement) {
     return getPathToDomElement(value);
   }
-  const isArray = Array.isArray(value);
+  let isArray = Array.isArray(value);
   const brand = reflectApply(objectToString, value, []);
   const isTypedArray = TYPED_ARRAY_BRAND.test(brand);
   if (!isArray && !isTypedArray && brand !== "[object Object]") {
-    return brand;
+    const snapshot = HOST_SNAPSHOTS[brand];
+    if (!snapshot) {
+      return brand;
+    }
+    try {
+      value = snapshot(value);
+      isArray = Array.isArray(value);
+    } catch {
+      // The object's window is gone, or the brand is the page's invention.
+      return brand;
+    }
   }
   // Prevent serialization cycles
   if (state.seen.has(value)) {
