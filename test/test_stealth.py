@@ -91,6 +91,7 @@ FRAME_OWNERSHIP_PAGE = "/stealth_frame_ownership.html"
 FIRST_LOAD_PAGE = "/stealth_first_load.html"
 DEAD_REALM_PAGE = "/stealth_dead_realm.html"
 WINDOW_NAME_PAGE = "/stealth_window_name.html"
+HOST_OBJECTS_PAGE = "/stealth_host_objects.html"
 # Provokes errors THROUGH instrumented methods (a native DOMException, a built-in
 # TypeError, a page custom Error subclass, and an async rejection) and
 # self-reports each observed error's identity and shape, so a stealth run can be
@@ -1227,6 +1228,55 @@ class TestStealthDeadRealm:
             as_tuple=True,
         )
         assert top_tabs == [(tab_id,)], (top_tabs, tab_id)
+
+
+@pytest.mark.usefixtures("xpi", "server")
+class TestStealthHostObjects:
+    """The contents of an RTCSessionDescription or PluginArray are recorded
+    without running page code."""
+
+    @pytest.fixture(scope="class")
+    def run(
+        self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls
+    ) -> Tuple[Dict, Dict[str, Tuple[str, str]]]:
+        params = _stealth_params(tmp_path_factory.mktemp("host_objects"))
+        results = _collect_results(params, _page_url(server, HOST_OBJECTS_PAGE))
+        rows = db_utils.query_db(
+            params[0].data_directory / "crawl-data.sqlite",
+            "SELECT func_name, value, arguments FROM javascript "
+            "WHERE func_name LIKE 'host_%'",
+            as_tuple=True,
+        )
+        assert len({r[0] for r in rows}) == len(rows) == 5, rows
+        return results, {name: (value, args) for name, value, args in rows}
+
+    def test_no_page_code_runs(self, run: Tuple[Dict, Dict]) -> None:
+        assert run[0]["control"] == ["sdp", "item"]
+        assert run[0]["ran"] == []
+
+    def test_session_description(self, run: Tuple[Dict, Dict]) -> None:
+        results, rows = run
+        recorded = json.loads(rows["host_description"][0])
+        assert recorded["type"] == results["type"] == "offer"
+        # Candidates may have been gathered since the page's own read.
+        assert recorded["sdp"].splitlines()[:2] == results["sdp"].splitlines()[:2]
+        assert "m=application" in recorded["sdp"]
+
+    def test_plugins(self, run: Tuple[Dict, Dict]) -> None:
+        results, rows = run
+        assert results["plugins"]
+        assert json.loads(rows["host_plugins"][0]) == results["plugins"]
+
+    def test_exhausted_budget_is_marked(self, run: Tuple[Dict, Dict]) -> None:
+        """An empty or short list would claim the browser has fewer plugins."""
+        results, rows = run
+        for func, complete in (("host_no_budget", 0), ("host_low_budget", 1)):
+            plugins = json.loads(json.loads(rows[func][1])[2])
+            assert plugins == results["plugins"][:complete] + ["TRUNCATED"], func
+
+    def test_invented_brand(self, run: Tuple[Dict, Dict]) -> None:
+        args = json.loads(run[1]["host_invented"][1])
+        assert args == ["image/png", '"[object PluginArray]"']
 
 
 @pytest.mark.usefixtures("xpi", "server")

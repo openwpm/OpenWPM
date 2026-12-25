@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>OpenWPM Stealth host object probe</title>
+</head>
+<body>
+<div id="results"></div>
+<script>
+/*
+ * Host objects whose contents are recorded (TestStealthHostObjects). Every
+ * member the page can put in the recorder's way reports its use in `ran`,
+ * which must stay empty.
+ */
+const ran = [];
+const spy = (name) => function () { ran.push(name); return "spoofed"; };
+const canvas = document.createElement("canvas");
+
+function host_description(pc) { return pc.localDescription; }
+function host_plugins() { return navigator.plugins; }
+function host_no_budget(plugins) { canvas.toDataURL("image/png", Array(126).fill(0), plugins); }
+function host_low_budget(plugins) { canvas.toDataURL("image/png", Array(123).fill(0), plugins); }
+function host_invented(object) { canvas.toDataURL("image/png", object); }
+
+async function probe() {
+    const pc = new RTCPeerConnection();
+    pc.createDataChannel("host");
+    await pc.setLocalDescription(await pc.createOffer());
+    const { type, sdp } = pc.localDescription;
+    const plugins = Array.from(navigator.plugins, ({ name, filename }) => ({ name, filename }));
+
+    const accessor = (o, k) => Object.defineProperty(o, k, { get: spy(k), configurable: true });
+    const method = (o, k) => Object.defineProperty(o, k, { value: spy(k), configurable: true });
+    const desc = pc.localDescription;
+    for (const o of [RTCSessionDescription.prototype, desc]) {
+        ["type", "sdp"].forEach((k) => accessor(o, k));
+        method(o, "toJSON");
+    }
+    ["item", "namedItem", Symbol.iterator].forEach((k) => method(PluginArray.prototype, k));
+    ["name", "filename"].forEach((k) => accessor(Plugin.prototype, k));
+    accessor(PluginArray.prototype, "length");
+    [PluginArray, RTCSessionDescription].forEach((c) => {
+        accessor(c.prototype, Symbol.toStringTag);
+        accessor(c.prototype, "constructor");
+    });
+
+    host_description(pc);
+    host_plugins();
+    host_no_budget(navigator.plugins);
+    host_low_budget(navigator.plugins);
+    const invented = Object.create(method(accessor({}, "length"), "item"));
+    Object.defineProperty(invented, Symbol.toStringTag, { value: "PluginArray" });
+    host_invented(invented);
+
+    const recording = ran.splice(0).map(String);
+    // Control: the page's own reads do reach the spies.
+    void [desc.sdp, navigator.plugins.item(0)];
+    document.getElementById("results").setAttribute(
+        "data-results", JSON.stringify({ ran: recording, control: ran, type, sdp, plugins }));
+}
+probe();
+</script>
+</body>
+</html>
