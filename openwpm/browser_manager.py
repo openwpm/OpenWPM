@@ -63,6 +63,15 @@ def is_dns_error(command_status: str, error_text: Optional[str]) -> bool:
     )
 
 
+def describe_exception(exc: BaseException) -> Tuple[str, str]:
+    """Returns the message and the traceback, as the child process sends them.
+
+    The parent may be unable to unpickle the exception itself.
+    """
+    message = traceback.format_exception(exc)[-1]
+    return message, json.dumps(Traceback(exc.__traceback__).to_dict())
+
+
 class BrowserManagerHandle:
     """The BrowserManagerHandle class is responsible for holding all the
     configuration and status information on BrowserManager process
@@ -153,7 +162,6 @@ class BrowserManagerHandle:
             crash_recovery = True
 
         self.logger.info("BROWSER %i: Launching browser..." % self.browser_id)
-        self.is_fresh = not crash_recovery
 
         # Try to spawn the browser within the timelimit
         unsuccessful_spawns = 0
@@ -166,7 +174,7 @@ class BrowserManagerHandle:
                 launch_status[result[1]] = True
                 return result[2]
             elif result[0] == "CRITICAL":
-                _, exc, tb = pickle.loads(result[1])
+                _, exc, tb = pickle.loads(result[2])
                 raise exc.with_traceback(tb)
             elif result[0] == "FAILED":
                 raise BrowserCrashError("Browser spawn returned failure status")
@@ -244,6 +252,7 @@ class BrowserManagerHandle:
             self.logger.debug("BROWSER %i: Browser spawn successful!" % self.browser_id)
             previous_profile_path = self.current_profile_path
             self.current_profile_path = browser_profile_path
+            self.is_fresh = not crash_recovery
             if previous_profile_path is not None:
                 shutil.rmtree(previous_profile_path, ignore_errors=True)
             if tempdir is not None:
@@ -436,12 +445,12 @@ class BrowserManagerHandle:
                 task_manager.failure_status = {
                     "ErrorType": "CriticalChildException",
                     "CommandSequence": command_sequence,
-                    "Exception": status[1],
+                    "Exception": status[2],
                 }
-                error_text, tb = self._unpack_pickled_error(status[1])
+                error_text, tb = status[1]
             elif status[0] == "FAILED":
                 command_status = "error"
-                error_text, tb = self._unpack_pickled_error(status[1])
+                error_text, tb = status[1]
                 self.logger.info(
                     "BROWSER %i: Received failure status while executing "
                     "command: %s" % (self.browser_id, repr(command))
@@ -449,14 +458,14 @@ class BrowserManagerHandle:
             elif status[0] == "BLOCKED":
                 blocked = True
                 command_status = "error"
-                error_text, tb = self._unpack_pickled_error(status[1])
+                error_text, tb = status[1]
                 self.logger.info(
                     "BROWSER %i: Page blocked an instrument while executing "
                     "command: %s" % (self.browser_id, repr(command))
                 )
             elif status[0] == "NETERROR":
                 command_status = "neterror"
-                error_text, tb = self._unpack_pickled_error(status[1])
+                error_text, tb = status[1]
                 error_text = parse_neterror(error_text)
                 self.logger.info(
                     "BROWSER %i: Received neterror %s while executing "
@@ -492,21 +501,7 @@ class BrowserManagerHandle:
 
             if command_status != "ok" and not blocked:
                 if not is_dns_error(command_status, error_text):
-                    with task_manager.threadlock:
-                        task_manager.failure_count += 1
-                        exceeded_limit = (
-                            task_manager.failure_count > task_manager.failure_limit
-                        )
-                    if exceeded_limit:
-                        self.logger.critical(
-                            "BROWSER %i: Command execution failure pushes failure "
-                            "count above the allowable limit. Setting "
-                            "failure_status." % self.browser_id
-                        )
-                        task_manager.failure_status = {
-                            "ErrorType": "ExceedCommandFailureLimit",
-                            "CommandSequence": command_sequence,
-                        }
+                    if self._count_failure(task_manager, command_sequence):
                         return
                 self.restart_required = True
                 self.logger.debug(
@@ -560,12 +555,68 @@ class BrowserManagerHandle:
                 return
             self.restart_required = False
 
-    def _unpack_pickled_error(self, pickled_error: bytes) -> Tuple[str, str]:
-        """Unpacks `pickled_error` into an error `message` and `tb` string."""
-        exc = pickle.loads(pickled_error)
-        message = traceback.format_exception(*exc)[-1]
-        tb = json.dumps(Traceback(exc[2]).to_dict())
-        return message, tb
+    def run_command_sequence(
+        self, task_manager: "TaskManager", command_sequence: CommandSequence
+    ) -> None:
+        """Target of the command thread, where nobody would see an exception"""
+        try:
+            self.execute_command_sequence(task_manager, command_sequence)
+        except Exception:
+            self.logger.error(
+                "BROWSER %i: Command thread failed, restarting the browser",
+                self.browser_id,
+                exc_info=True,
+            )
+            self._recover_from_error(task_manager, command_sequence)
+
+    def _recover_from_error(
+        self, task_manager: "TaskManager", command_sequence: CommandSequence
+    ) -> None:
+        assert self.curr_visit_id is not None
+        try:
+            # Ignored if the visit is finalized already
+            task_manager.sock.finalize_visit_id(
+                success=False, visit_id=self.curr_visit_id
+            )
+            if task_manager.closing or self._count_failure(
+                task_manager, command_sequence
+            ):
+                return
+            restarted = self.restart_browser_manager(
+                clear_profile=command_sequence.reset
+            )
+        except Exception:
+            self.logger.critical(
+                "BROWSER %i: Cannot recover. Setting failure_status.",
+                self.browser_id,
+                exc_info=True,
+            )
+            restarted = False
+        self.restart_required = not restarted
+        if not restarted:
+            task_manager.failure_status = {
+                "ErrorType": "ExceedLaunchFailureLimit",
+                "CommandSequence": command_sequence,
+            }
+
+    def _count_failure(
+        self, task_manager: "TaskManager", command_sequence: CommandSequence
+    ) -> bool:
+        """Returns whether the crawl has to stop because of too many failures"""
+        with task_manager.threadlock:
+            task_manager.failure_count += 1
+            exceeded_limit = task_manager.failure_count > task_manager.failure_limit
+        if exceeded_limit:
+            self.logger.critical(
+                "BROWSER %i: Command execution failure pushes failure "
+                "count above the allowable limit. Setting "
+                "failure_status." % self.browser_id
+            )
+            task_manager.failure_status = {
+                "ErrorType": "ExceedCommandFailureLimit",
+                "CommandSequence": command_sequence,
+            }
+        return exceeded_limit
 
     def kill_browser_manager(self):
         """Kill the BrowserManager process and all of its children"""
@@ -760,6 +811,17 @@ class BrowserManager(Process):
         success_filename.unlink()
         return extension_socket
 
+    def _pickle_critical(self, exc: BaseException) -> bytes:
+        try:
+            pickled = pickle.dumps((type(exc), exc, exc.__traceback__))
+            pickle.loads(pickled)
+            return pickled
+        except Exception:  # noqa: BLE001 - runs code of the exception's class
+            # A stand-in that callers catching the documented class still get
+            base = next(c for c in self.critical_exceptions if isinstance(exc, c))
+            message = traceback.format_exception(exc)[-1].strip()
+            return pickle.dumps((base, base(message), exc.__traceback__))
+
     def run_impl(self) -> None:
         assert self.browser_params.browser_id is not None
         display = None
@@ -823,17 +885,15 @@ class BrowserManager(Process):
                         extension_socket,
                     )
                     self.status_queue.put("OK")
-                except InstrumentBlockedError:
-                    self.status_queue.put(("BLOCKED", pickle.dumps(sys.exc_info())))
-                except WebDriverException:
+                except InstrumentBlockedError as e:
+                    self.status_queue.put(("BLOCKED", describe_exception(e)))
+                except WebDriverException as e:
                     # We handle WebDriverExceptions separately here because they
                     # are quite common, and we often still have a handle to the
                     # browser, allowing us to run the SHUTDOWN command.
                     tb = traceback.format_exception(*sys.exc_info())
                     if "about:neterror" in tb[-1]:
-                        self.status_queue.put(
-                            ("NETERROR", pickle.dumps(sys.exc_info()))
-                        )
+                        self.status_queue.put(("NETERROR", describe_exception(e)))
                         continue
                     extra = parse_traceback_for_sentry(tb)
                     extra["exception"] = tb[-1]
@@ -843,15 +903,17 @@ class BrowserManager(Process):
                         exc_info=True,
                         extra=extra,
                     )
-                    self.status_queue.put(("FAILED", pickle.dumps(sys.exc_info())))
+                    self.status_queue.put(("FAILED", describe_exception(e)))
 
         except self.critical_exceptions as e:
             self.logger.error(
                 "BROWSER %i: %s thrown, informing parent and raising"
                 % (self.browser_params.browser_id, e.__class__.__name__)
             )
-            self.status_queue.put(("CRITICAL", pickle.dumps(sys.exc_info())))
-        except Exception:
+            self.status_queue.put(
+                ("CRITICAL", describe_exception(e), self._pickle_critical(e))
+            )
+        except Exception as e:
             tb = traceback.format_exception(*sys.exc_info())
             extra = parse_traceback_for_sentry(tb)
             extra["exception"] = tb[-1]
@@ -861,7 +923,7 @@ class BrowserManager(Process):
                 exc_info=True,
                 extra=extra,
             )
-            self.status_queue.put(("FAILED", pickle.dumps(sys.exc_info())))
+            self.status_queue.put(("FAILED", describe_exception(e)))
         finally:
             if display is not None:
                 display.stop()
