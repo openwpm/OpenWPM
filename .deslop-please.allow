@@ -1,0 +1,27 @@
+# Existing architectural debt suppressed by `deslop-please --allow`.
+# Fixing an entry here never fails CI; new issues not listed here fail.
+module-cycle openwpm/browser_manager,openwpm/task_manager
+tangle openwpm/browser_manager/BrowserManagerHandle,openwpm/task_manager/TaskManager
+field-leak openwpm/command_sequence/CommandSequence::reset
+wide-directory test/
+long-file test/test_stealth.py
+time-in-test test.crawler_harness.real_sleep
+time-in-test test.extension.test_request_memory.execute
+time-in-test test.storage.test_arrow_cache.test_arrow_cache
+time-in-test test.storage.test_storage_controller.test_completion_waits_for_late_record_being_stored
+time-in-test test.storage.test_storage_controller.test_idle_flush_is_retried_after_failure
+time-in-test test.storage.test_storage_controller.test_records_after_finalize
+time-in-test test.storage.test_storage_controller.test_unread_statuses_do_not_block_exit
+time-in-test test.test_completion_callbacks.test_storage_is_killed_after_timeout
+time-in-test test.test_extension.execute
+time-in-test test.test_extension.test_js_time_stamp
+time-in-test test.test_http_instrumentation.execute
+time-in-test test.test_mp_logger.child_proc
+time-in-test test.test_mp_logger.test_child_process_with_exception
+time-in-test test.test_mp_logger.test_multiprocess
+time-in-test test.test_profile.test_profile_recovery
+time-in-test test.test_stealth.execute
+time-in-test test.test_storage_instrument.execute
+time-in-test test.test_storage_instrument.test_extension_restart
+time-in-test test.utilities.do_GET
+time-in-test test/test_pages/js_instrument/leave_and_return.js
