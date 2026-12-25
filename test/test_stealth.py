@@ -72,6 +72,7 @@ DETECTION_PAGE = "/stealth_detection.html"
 SUPPRESS_PAGE = "/stealth_disruption_suppress.html"
 FORGE_PAGE = "/stealth_disruption_forge.html"
 ATTRIBUTION_PAGE = "/stealth_attribution.html"
+FUNCTION_NAMES_PAGE = "/stealth_function_names.html"
 COOKIE_PAGE = "/stealth_cookie.html"
 # Calls window.fetch (a WebIDL [Global] member, own on the window INSTANCE not on
 # Window.prototype), so the migrator's instance-own resolution can be proven to
@@ -1593,6 +1594,20 @@ class TestStealthDisruption:
                     f"stealth leaked a {scheme} frame into call_stack — "
                     "the recorded stack is polluted with extension frames"
                 )
+
+    def test_attribution_with_at_sign_in_function_name(
+        self, tmp_path: Path, server: ServerUrls
+    ) -> None:
+        url = _page_url(server, FUNCTION_NAMES_PAGE)
+        rows = db_utils.query_db(
+            _run_page(_stealth_params(tmp_path), url),
+            "SELECT script_url, func_name FROM javascript "
+            "WHERE symbol = 'HTMLCanvasElement.toDataURL' ORDER BY id",
+            as_tuple=True,
+        )
+        assert [script_url for script_url, _ in rows] == [url, url], rows
+        for (_, name), key in zip(rows, ("literal", "assigned")):
+            assert f"./{key}/@scope/pkg/i.js" in name
 
     def test_attribution_legacy_records_page_script(
         self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls
