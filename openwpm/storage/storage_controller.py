@@ -85,7 +85,6 @@ class StorageController:
         self.completion_queue = completion_queue
         self.shutdown_queue = shutdown_queue
         self._shutdown_flag = False
-        self._relaxed = False
         self.logger = logging.getLogger("openwpm")
         self.store_record_tasks: DefaultDict[VisitId, list[Task[None]]] = defaultdict(
             list
@@ -364,8 +363,7 @@ class StorageController:
 
         while self.shutdown_queue.empty():
             await asyncio.sleep(STATUS_UPDATE_INTERVAL)
-        _, relaxed = self.shutdown_queue.get()
-        self._relaxed = relaxed
+        self.shutdown_queue.get()
         self._shutdown_flag = True
         self.logger.info("Received shutdown signal!")
 
@@ -635,12 +633,12 @@ class StorageControllerHandle:
             finished_visit_ids.append(self.completion_queue.get())
         return finished_visit_ids
 
-    def shutdown(self, relaxed: bool = True) -> None:
+    def shutdown(self) -> None:
         """Let the storage controller process finish, or kill it after
         SHUTDOWN_TIMEOUT. Either way nothing is stored or reported afterwards."""
         assert isinstance(self.storage_controller, Process)
         self.logger.debug("Sending the shutdown signal to the Storage Controller...")
-        self.shutdown_queue.put((SHUTDOWN_SIGNAL, relaxed))
+        self.shutdown_queue.put(SHUTDOWN_SIGNAL)
         start_time = time.time()
         self.storage_controller.join(SHUTDOWN_TIMEOUT)
         if self.storage_controller.is_alive():
