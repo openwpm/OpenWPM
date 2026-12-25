@@ -4,7 +4,7 @@ import random
 from abc import abstractmethod
 from asyncio import Task
 from collections import defaultdict
-from typing import Any, DefaultDict, Dict, List, Optional
+from typing import Any, DefaultDict, Dict, Iterator, List, Optional
 
 import pandas as pd
 import pyarrow as pa
@@ -17,6 +17,22 @@ from .parquet_schema import PQ_SCHEMAS
 from .storage_providers import INCOMPLETE_VISITS, StructuredStorageProvider, TableName
 
 CACHE_SIZE = 500
+
+
+# A string column of a batch holds at most 2 GiB, and a character has up to 4 bytes.
+MAX_BATCH_CHARACTERS = 2**29
+
+
+def _split(records: List[Dict[str, Any]]) -> Iterator[List[Dict[str, Any]]]:
+    """Splits records so that each part fits into one batch."""
+    start = characters = 0
+    for i, record in enumerate(records):
+        length = sum(len(value) for value in record.values() if isinstance(value, str))
+        if characters + length > MAX_BATCH_CHARACTERS and i > start:
+            yield records[start:i]
+            start, characters = i, 0
+        characters += length
+    yield records[start:]
 
 
 class ArrowProvider(StructuredStorageProvider):
@@ -78,11 +94,14 @@ class ArrowProvider(StructuredStorageProvider):
         # visit's next finalize.
         for table_name, data in self._records.pop(visit_id).items():
             try:
-                df = pd.DataFrame(data)
-                batch = pa.RecordBatch.from_pandas(
-                    df, schema=PQ_SCHEMAS[table_name], preserve_index=False
-                )
-                self._batches[table_name].append(batch)
+                self._batches[table_name] += [
+                    pa.RecordBatch.from_pandas(
+                        pd.DataFrame(part),
+                        schema=PQ_SCHEMAS[table_name],
+                        preserve_index=False,
+                    )
+                    for part in _split(data)
+                ]
                 self.logger.debug(
                     "Successfully created batch for table %s and "
                     "visit_id %s" % (table_name, visit_id)
