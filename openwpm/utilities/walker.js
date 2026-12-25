@@ -398,9 +398,7 @@ function walk(root, rootName, logSettings, rootInstanceName) {
       recordNode(
         object,
         path,
-        names.concat(
-          logSettings.nonExistingPropertiesToInstrument.filter(isIncluded),
-        ),
+        names.concat(nonExistingMembers(logSettings)),
         instanceName,
         rootName,
         false,
@@ -444,6 +442,12 @@ function isConstructor(f) {
   }
 }
 
+function nonExistingMembers(logSettings) {
+  return logSettings.nonExistingPropertiesToInstrument.filter(
+    (name) => !logSettings.excludedProperties.includes(name),
+  );
+}
+
 // Entries naming a function ("window.fetch"), which ask for the function itself:
 // it is requested as a member of its parent.
 const functions = [];
@@ -464,8 +468,7 @@ function instanceName(expression, object) {
 }
 
 function recordFunction(f, setting) {
-  const { propertiesToInstrument, nonExistingPropertiesToInstrument } =
-    setting.logSettings;
+  const { propertiesToInstrument } = setting.logSettings;
   const requested = propertiesToInstrument || [];
   // "parent.member" or "parent['member']"
   const split = /^(.+?)(?:\.([\w$]+)|\[(['"])([\w$]+)\3\])$/.exec(setting.object);
@@ -485,7 +488,7 @@ function recordFunction(f, setting) {
     isConstructor: isConstructor(f),
     isFunctionMember: isFunctionMember,
     isRequested: isRequested,
-    members: requested.concat(nonExistingPropertiesToInstrument),
+    members: requested.concat(nonExistingMembers(setting.logSettings)),
   });
   if (isRequested) {
     recordNode(
@@ -513,6 +516,12 @@ for (const setting of settings) {
   if (object === undefined || object === null) {
     errors.push({ object: setting.object, error: "resolved to null/undefined" });
     continue;
+  }
+  if (
+    setting.logSettings.propertiesToInstrument === null &&
+    !nonExistingMembers(setting.logSettings).length
+  ) {
+    continue; // requests nothing
   }
   if (typeof object === "function") {
     recordFunction(object, setting);

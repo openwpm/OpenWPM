@@ -5332,6 +5332,25 @@ def test_migration_of_function_entries() -> None:
     assert "'XMLHttpRequest'" in reasons["window.XMLHttpRequest"]
 
 
+def test_migration_of_entries_requesting_nothing() -> None:
+    """``propertiesToInstrument: null`` instruments no existing member."""
+    excluded = {
+        "nonExistingPropertiesToInstrument": ["probe"],
+        "excludedProperties": ["probe"],
+    }
+    settings, untranslated = legacy_settings_to_stealth(
+        [
+            {"window.fetch": {"propertiesToInstrument": None}},
+            {"window.atob": {"propertiesToInstrument": None, **excluded}},
+            {"window.btoa": excluded},
+            {"window.Screen": {"propertiesToInstrument": None}},
+            {"window.navigator.languages": {"propertiesToInstrument": None}},
+        ]
+    )
+    assert [e["logSettings"]["propertiesToInstrument"] for e in settings] == [["btoa"]]
+    assert untranslated == []
+
+
 @pytest.mark.pyonly
 def test_migration_applies_a_function_entrys_own_settings(
     monkeypatch: pytest.MonkeyPatch,
