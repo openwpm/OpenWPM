@@ -1347,14 +1347,14 @@ function startInstrument(context: any) {
   realmWindow = context;
   realmGlobal = context.Object;
   for (const item of resolveInstrumentationSettings()) {
-    // Some interfaces (AudioWorkletNode) exist in secure contexts only.
-    if (!context.isSecureContext && context[item.object] === undefined) {
-      continue;
-    }
     const pageObjectAt = pageObjectsOf(context, item);
     // retrieve Object properties along the chain
     let propertyCollection;
     try {
+      // Some interfaces (AudioWorkletNode) exist in secure contexts only.
+      if (!context.isSecureContext && context[item.object] === undefined) {
+        continue;
+      }
       propertyCollection = getObjectProperties(context, item, pageObjectAt);
     } catch (err) {
       console.error(err);
