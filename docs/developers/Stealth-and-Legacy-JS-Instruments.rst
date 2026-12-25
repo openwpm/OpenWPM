@@ -38,14 +38,13 @@ What changes when you switch
 Legacy is a narrow, opt-in capture fallback, not a co-equal peer. Two
 capabilities have no stealth equivalent:
 
-1. **Recursion into plain objects.** Stealth never recurses. The gap is
-   exactly recursion into plain containers: most recursively reached nodes are
-   platform-typed (``Navigator``, ``Screen``, audio interfaces) and the
-   settings migrator (:ref:`stealth-migrator`) translates them; only bare
-   ``Object``/``Array`` nodes (e.g. ``navigator.languages``) cannot be hooked.
-   The migrator reports every legacy member a translation does not cover,
-   plain-object nodes and ``navigator.sendBeacon`` among them, and exits
-   non-zero, which is how a study learns whether it depends on this gap.
+1. **Recursion into plain objects.** Stealth never recurses. Most recursively
+   reached nodes are platform-typed (``Navigator``, ``Screen``, audio
+   interfaces) and the settings migrator (:ref:`stealth-migrator`) translates
+   them; plain containers (e.g. ``navigator.languages``) cannot be hooked. The
+   migrator reports every legacy member a translation does not cover,
+   plain-object nodes and ``navigator.sendBeacon`` among them, and exits 1 if
+   the legacy settings ask for one by name.
 2. **Recorded arguments and values.** Legacy serializes in the page, running
    getters, ``toJSON`` and ``Proxy`` traps, so it records the store contents
    on ``window.localStorage``/``sessionStorage`` gets, the fields of host
@@ -125,11 +124,11 @@ Legacy rows and instance paths are returned unchanged, so it applies to a mixed
 dataset. Stealth also records shared members on node types legacy never listed
 (``DynamicsCompressorNode.connect``), so the mapped symbols are a superset of
 legacy's; ``TestStealthSymbolParity`` requires each extra to be such a
-receiver-attributed member. For a config translated by the migrator, a member
-legacy reached through an instance path (``window.document.addEventListener``)
-maps to its receiver's interface (``HTMLDocument.addEventListener``): one
-interface can be reached through several paths, so a row does not determine
-the path.
+receiver-attributed member. For a config translated by the migrator, an
+inherited method legacy reached through an instance path
+(``window.document.addEventListener``) maps to its receiver's interface
+(``HTMLDocument.addEventListener``): one interface can be reached through
+several paths, so a row does not determine the path.
 
 Why the instruments stay mutually exclusive
 -------------------------------------------

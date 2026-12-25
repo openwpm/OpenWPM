@@ -353,8 +353,8 @@ origin, captured at the network level without a wrapper, once `#1178
 <https://github.com/openwpm/OpenWPM/pull/1178>`_ restores it (enabling it raises
 ``ConfigError`` until then). To wrap it anyway, list ``sendBeacon`` in a custom
 surface and accept the loss. Validation warns when a custom surface wraps it,
-and the settings migrator reports it as untranslated (non-zero exit), both with
-the reason in ``STEALTH_UNWRAPPED_MEMBERS`` (``openwpm/js_instrumentation.py``).
+and the settings migrator reports it as untranslated, both with the reason in
+``STEALTH_UNWRAPPED_MEMBERS`` (``openwpm/js_instrumentation.py``).
 
 .. _stealth-object-naming:
 
@@ -441,8 +441,8 @@ entry, and validation rejects any other. The stealth instrument
      - A getter returning a **function** emits a ``get(function)`` row (and no
        plain ``get``).
    * - ``logSettings.receiverInterfaces``
-     - For a method hooked once on a shared prototype, the receiver interfaces
-       (at least one) whose calls are recorded
+     - For a member hooked once on a shared prototype, the receiver interfaces
+       (at least one) whose calls, gets and sets are recorded; absent means all
        (`Interface-attributed shared-prototype capture`_).
 
 The default leaves ``logFunctionGets`` and
@@ -506,12 +506,10 @@ field): those ``Object``/``Array`` instances have no global interface
 prototype, so the only place for an accessor is the returned page instance
 itself, a page-observable own-property mutation. A recursive legacy config is
 translated instead by ``openwpm/utilities/js_settings_migrator.py``. It
-launches a lightweight Firefox, replays the exact legacy descent
+launches a lightweight Firefox, replays the legacy descent
 (``instrumentObject`` in ``Extension/src/lib/js-instruments.ts``) over the live
-object graph, and emits one flat entry per reached node: ``object`` is the
-node's ``constructor.name`` (the bare global prototype stealth hooks),
-``instrumentedName`` the legacy symbol path. It covers the per-node
-own-prototype names and reports the rest (`Coverage is not loss-free`_).
+object graph of ``https://example.com/``, visiting each object once, and emits
+flat entries. It reports what they do not cover (`Coverage is not loss-free`_).
 
 .. code-block:: bash
 
@@ -528,42 +526,37 @@ The mismatch runs both ways:
 - **Stealth covers more for object-valued properties.** Under recursion legacy
   suppresses the plain ``get`` of an object-valued property it descends into
   (the recursion branch of ``instrumentObject`` returns the child without that
-  ``get`` row); the flat entry has nothing to suppress and logs it. The parity
-  test asserts stealth set B ⊇ (legacy set A − reported gaps), not equality.
+  ``get`` row); the flat entry has nothing to suppress and logs it.
 - **Legacy covers names stealth does not.** Each is returned as an
   ``UntranslatedEntry`` (second element of the ``legacy_settings_to_stealth``
-  return tuple) and logged, and any of them makes the CLI exit non-zero, so a
-  pipeline cannot mistake an incomplete translation for a clean one:
+  return tuple). The CLI exits 1 if something the legacy settings ask for by
+  name is lost, 2 if the migration could not run, and 0 otherwise. The main
+  classes (all are in ``CATEGORIES``):
 
   1. **Untranslatable node** — ``constructor.name`` is ``Object``/``Array``/falsy
      (e.g. ``navigator.languages``): no global interface prototype to hook.
-  2. **Universal-prototype inherited member, or inherited non-method member** —
-     legacy's ``Object.getPropertyNames(instance)`` covers the instance's own
-     names plus the whole prototype chain to ``null``; the emitted ``depth: 0``
-     entry (``getPropertyNamesPerDepth(proto, 0)``) covers only the leaf
-     prototype's own names. Not translated: members of a **universal**
-     prototype (``Object.prototype``/``Function.prototype``/``Array.prototype``
-     — ``toString``, ``valueOf``, …; hooking them fires on virtually every
-     receiver), and inherited **accessors / data members** (e.g.
-     ``Document.prototype.URL``), whose receiver cannot be filtered at call
-     time as a method's can. Inherited methods of a real interface prototype
-     are captured instead (`Interface-attributed shared-prototype capture`_).
+  2. **Universal-prototype inherited member** — a member of
+     ``Object.prototype``/``Function.prototype``/``Array.prototype``
+     (``toString``, ``valueOf``, …); hooking it fires on virtually every
+     receiver. Inherited methods and accessors of a real interface prototype
+     are translated (`Interface-attributed shared-prototype capture`_).
   3. **Resolution failure** — a legacy ``object`` string that does not
      ``eval`` to a live node.
   4. **Unwrapped by design** — ``navigator.sendBeacon``
      (`navigator.sendBeacon`_).
+  5. **Constructors and plain values** — e.g. ``Node.ELEMENT_NODE``: no method
+     or accessor to hook.
 
 .. _stealth-receiver:
 
 Interface-attributed shared-prototype capture
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-An inherited method owned by a real global interface prototype (e.g.
-``addEventListener`` on ``EventTarget.prototype``, reached via a DOM element,
-``navigator.permissions``, ``XMLHttpRequest``, ``window.document``, …) becomes,
-per ``(owner interface, method)``, one entry that hooks the method once on the
-owner's prototype, with ``receiverInterfaces`` listing the leaf interfaces that
-reached it:
+An inherited method or accessor owned by a real global interface prototype
+(e.g. ``addEventListener`` on ``EventTarget.prototype``, reached via a DOM
+element, ``navigator.permissions``, ``XMLHttpRequest``, ``window.document``, …)
+is hooked once, on the owner's prototype, by an entry whose
+``receiverInterfaces`` lists the interfaces legacy records it for:
 
 .. code-block:: json
 
@@ -596,10 +589,12 @@ no interface name can be read.
 ``WHERE symbol='EventTarget.addEventListener' AND receiver='HTMLDivElement'``
 instead of parsing ``symbol``, or maps rows to legacy's ``symbol`` with
 ``db_utils.legacy_symbol`` (:ref:`stealth-what-changes`). With
-``receiverInterfaces`` the sandbox also filters: a call is recorded only if its
-receiver's interface is listed, and others are dropped before any record is
-emitted, so there is no site-wide flood to discard later. The filter applies to
-methods only.
+``receiverInterfaces`` the sandbox also filters: a call, get or set is recorded
+only if its receiver's interface is listed, and others are dropped before any
+record is emitted, so there is no site-wide flood to discard later. Names match
+exactly: ``["HTMLElement"]`` selects no canvas or div. When several entries list
+a member, the receivers of all of them are recorded; an entry without
+``receiverInterfaces`` selects every receiver.
 
 Attribution is interface-level by design: two instances of one interface are
 not distinguished. ``TestStealthSharedPrototypeCapture`` and
@@ -607,14 +602,12 @@ not distinguished. ``TestStealthSharedPrototypeCapture`` and
 unfiltered case, ``TestStealthDefaultSurface`` the receiver of a call, get and
 set under the default surface.
 
-``TestStealthRecursiveSweepParity`` runs a ``recursive`` config under legacy
-(set A), sweeps it, runs the result under stealth (set B), and asserts B covers
-A modulo the reported gaps and that every legacy symbol missing from B is
-reported. One test drives a universal-prototype member
-(``navigator.permissions.toString``, from ``Object.prototype``) end-to-end to
-the report; ``TestStealthSweepSharedPrototype`` shows ``addEventListener``
-reached via ``window.document`` becoming an ``EventTarget`` shared-prototype
-entry.
+``TestStealthRecursiveSweepParity`` runs one config, partly ``recursive``, under
+legacy and its translation under stealth, and requires the same symbols and
+operations except a reported universal-prototype member
+(``navigator.permissions.toString``) and the gets legacy suppresses;
+``TestStealthSweepSharedPrototype`` shows ``addEventListener`` reached via
+``window.document`` becoming an ``EventTarget`` shared-prototype entry.
 
 Opt-in: capturing universal-prototype methods
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -629,18 +622,17 @@ full chain); for strict parity, opt in:
 - **Library:** ``legacy_settings_to_stealth(..., capture_universal_prototype_members=True)``.
 - **CLI:** ``--capture-universal-members``.
 
-The sweep then emits one consolidated ``{object: "Object" | "Function" |
-"Array", depth: 0, …}`` entry listing every reached universal method, with
-``receiverInterfaces`` covering all leaf interfaces that reached them (e.g.
-``Navigator``, ``Permissions``). ``{object: "Object"}`` resolves to the page's
-``Object.prototype`` via ``wrappedJSObject["Object"].prototype``, as for real
-interfaces, so no extension change is involved, and the receiver filter limits
-records to those interfaces.
+The sweep then emits ``{object: "Object" | "Function" | "Array", depth: 0, …}``
+entries for the reached universal methods, with ``receiverInterfaces`` listing
+the interfaces that reached them (e.g. ``Navigator``, ``Permissions``).
+``{object: "Object"}`` resolves to the page's ``Object.prototype`` via
+``wrappedJSObject["Object"].prototype``, as for real interfaces, so no
+extension change is involved, and the receiver filter limits records to those
+interfaces.
 
 .. warning::
 
    This wraps every ``toString``; enable it only for strict
-   legacy-``recursive`` parity. Non-method universal members (accessors such as
-   ``__proto__``) stay untranslated regardless, because the receiver filter
-   applies only to methods. With the flag off, no ``Object``/``Array`` entry is
+   legacy-``recursive`` parity. The universal accessor ``__proto__`` stays
+   untranslated regardless. With the flag off, no ``Object``/``Array`` entry is
    emitted. ``TestStealthSweepUniversalPrototypeCapture`` covers both settings.
