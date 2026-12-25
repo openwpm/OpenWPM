@@ -28,7 +28,7 @@ of configurations of `class<BrowserParams>`.
     - [`navigation_instrument`](#navigation_instrument)
     - [`callstack_instrument`](#callstack_instrument)
     - [`dns_instrument`](#dns_instrument)
-    - [`cookie_instrument`](#cookie_instrument)
+    - [`storage_instrument`](#storage_instrument)
   - [Browser Profile Support](#browser-profile-support)
     - [Stateful vs Stateless crawls](#stateful-vs-stateless-crawls)
     - [Loading and saving a browser profile](#loading-and-saving-a-browser-profile)
@@ -276,7 +276,7 @@ To activate a given instrument set `browser_params[i].instrument_name = True`
 - Captures the hostname, resolved addresses, canonical name, and whether Trusted Recursive Resolver (TRR/DoH) was used.
 - Data is saved to the `dns_responses` table.
 
-### `cookie_instrument`
+### `storage_instrument`
 
 - Data is saved to the `javascript_cookies` table.
 - Will record cookies set both by JavaScript and via HTTP Responses

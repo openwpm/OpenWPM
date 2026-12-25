@@ -72,7 +72,7 @@ def test_default_settings(crawl: Crawl, tmp_path: Path) -> None:
     browser = init["browser"]
     assert browser["display_mode"] == "headless"
     assert browser["callstack_instrument"] is False
-    for instrument in ["http", "cookie", "navigation", "js"]:
+    for instrument in ["http", "storage", "navigation", "js"]:
         assert browser[f"{instrument}_instrument"] is True
 
 

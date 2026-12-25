@@ -20,7 +20,7 @@ async function main() {
   } else {
     config = {
       navigation_instrument: true,
-      cookie_instrument: true,
+      storage_instrument: true,
       js_instrument: true,
       // Stealth is intentionally OFF in this manual-test fallback (used only
       // when browser_params.json is absent). Because it is off,
@@ -87,7 +87,7 @@ async function main() {
     navigationInstrument.run(config.browser_id);
   }
 
-  if (config.cookie_instrument) {
+  if (config.storage_instrument) {
     loggingDB.logDebug("Cookie instrumentation enabled");
     const cookieInstrument = new CookieInstrument(loggingDB);
     cookieInstrument.run(config.browser_id);

@@ -2,7 +2,17 @@ import tempfile
 from dataclasses import dataclass, field
 from json import JSONEncoder
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional, Tuple, Union
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Dict,
+    List,
+    Literal,
+    NoReturn,
+    Optional,
+    Tuple,
+    Union,
+)
 
 from dataclasses_json import DataClassJsonMixin
 from dataclasses_json import config as DCJConfig
@@ -30,6 +40,11 @@ EXTENSION_ERROR_STRING = (
 GENERAL_ERROR_STRING = (
     "Found invalid value `{value}` for {parameter_name} in {params_type}. "
     "Please look at docs/Configuration.md for more information"
+)
+
+COOKIE_INSTRUMENT_ERROR = (
+    "{name} does not exist. Use {replacement} instead: cookies are now recorded "
+    "in the storage_changes table, together with web storage."
 )
 
 ALL_RESOURCE_TYPES = {
@@ -67,6 +82,15 @@ def path_to_str(path: Optional[Path]) -> Optional[str]:
     return None
 
 
+def _reject_cookie_instrument(*_: Any) -> NoReturn:
+    raise ConfigError(
+        COOKIE_INSTRUMENT_ERROR.format(
+            name="BrowserParams.cookie_instrument",
+            replacement="BrowserParams.storage_instrument",
+        )
+    )
+
+
 @dataclass
 class BrowserParams(DataClassJsonMixin):
     """
@@ -77,7 +101,7 @@ class BrowserParams(DataClassJsonMixin):
     to customize behaviour of an individual browser
     """
 
-    cookie_instrument: bool = True
+    storage_instrument: bool = True
     js_instrument: bool = False
     js_instrument_settings: List[Union[str, dict]] = field(
         default_factory=lambda: ["collection_fingerprinting"]
@@ -169,6 +193,32 @@ class BrowserParams(DataClassJsonMixin):
     Running it through the normal multi-process crawl path (``BrowserManager``)
     is a hard error -- it produces no useful records and there is no
     StorageController to consume them. Default ``False``."""
+
+    # Permanent, not leftover deprecation code: Python and the JSON decoder
+    # ignore unknown names silently, so without this an old config's choice about
+    # recording cookies would be lost. mypy rejects the name by itself.
+    if not TYPE_CHECKING:
+
+        def __new__(cls, *args, **kwargs):
+            if "cookie_instrument" in kwargs:
+                _reject_cookie_instrument()
+            return super().__new__(cls)
+
+        def __setstate__(self, state):
+            """Unpickling and copying bypass everything else here."""
+            if "cookie_instrument" in state:
+                _reject_cookie_instrument()
+            self.__dict__.update(state)
+
+        cookie_instrument = property(
+            _reject_cookie_instrument, _reject_cookie_instrument
+        )
+
+        @classmethod
+        def from_dict(cls, kvs, *, infer_missing=False):
+            if isinstance(kvs, dict) and "cookie_instrument" in kvs:
+                _reject_cookie_instrument()
+            return super().from_dict(kvs, infer_missing=infer_missing)
 
 
 @dataclass

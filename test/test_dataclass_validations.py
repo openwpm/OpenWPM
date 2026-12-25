@@ -1,7 +1,18 @@
+import copy
+import dataclasses
+import json
+import os
+import pickle
+import subprocess
+import sys
+from pathlib import Path
+
+import dill
 import pytest
 
 from openwpm.config import (
     BrowserParams,
+    BrowserParamsInternal,
     ManagerParams,
     validate_browser_params,
     validate_crawl_configs,
@@ -133,3 +144,70 @@ def test_stealth_requires_fission():
         validate_browser_params(browser_params)
     browser_params.prefs = {"fission.autostart": True}
     validate_browser_params(browser_params)
+
+
+@pytest.mark.parametrize("value", [True, False, None])
+@pytest.mark.parametrize("cls", [BrowserParams, BrowserParamsInternal])
+def test_cookie_instrument_is_rejected(cls, value):
+    old = {"cookie_instrument": value}
+    both = {**old, "storage_instrument": value}
+    for use in (
+        lambda: setattr(cls(), "cookie_instrument", value),
+        lambda: cls().cookie_instrument,
+        lambda: cls(**old),
+        lambda: cls(**both),
+        lambda: dataclasses.replace(cls(), **old),
+        lambda: cls.from_dict(old),
+        lambda: cls.from_dict(both),
+        lambda: cls.from_json(json.dumps(old)),
+    ):
+        with pytest.raises(ConfigError) as error:
+            use()
+        assert "Use BrowserParams.storage_instrument" in str(error.value)
+        assert "storage_changes" in str(error.value)
+
+
+@pytest.mark.parametrize("cls", [BrowserParams, BrowserParamsInternal])
+def test_browser_params_can_be_copied(cls):
+    params = cls(storage_instrument=False, prefs={"a": 1})
+    for duplicate in (
+        copy.copy(params),
+        copy.deepcopy(params),
+        pickle.loads(pickle.dumps(params)),
+        dill.loads(dill.dumps(params)),
+        dataclasses.replace(params),
+        cls(**dataclasses.asdict(params)),
+        cls.from_dict(params.to_dict()),
+        cls.from_json(params.to_json()),
+    ):
+        assert type(duplicate) is cls
+        assert duplicate == params
+        assert duplicate.storage_instrument is False
+
+
+@pytest.mark.parametrize("cls", [BrowserParams, BrowserParamsInternal])
+def test_old_objects_with_cookie_instrument_are_rejected(cls):
+    old = cls()
+    old.__dict__["cookie_instrument"] = False
+    for load in (
+        copy.copy,
+        copy.deepcopy,
+        lambda params: pickle.loads(pickle.dumps(params)),
+        lambda params: dill.loads(dill.dumps(params)),
+    ):
+        with pytest.raises(ConfigError, match="Use BrowserParams.storage_instrument"):
+            load(old)
+
+
+@pytest.mark.parametrize("value", ["0", "1"])
+def test_crawler_rejects_cookie_instrument(value):
+    crawler = Path(__file__).parent.parent / "crawler.py"
+    result = subprocess.run(
+        [sys.executable, crawler],
+        env={**os.environ, "COOKIE_INSTRUMENT": value},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "ConfigError: The environment variable COOKIE_INSTRUMENT" in result.stderr
+    assert "Use STORAGE_INSTRUMENT" in result.stderr

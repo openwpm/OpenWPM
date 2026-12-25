@@ -44,8 +44,8 @@ browser_params = [BrowserParams(display_mode=display_mode) for _ in range(NUM_BR
 for browser_param in browser_params:
     # Record HTTP Requests and Responses
     browser_param.http_instrument = True
-    # Record cookie changes
-    browser_param.cookie_instrument = True
+    # Record cookie and web storage changes
+    browser_param.storage_instrument = True
     # Record Navigations
     browser_param.navigation_instrument = True
     # Record JS Web API calls
