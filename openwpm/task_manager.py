@@ -5,7 +5,7 @@ import threading
 import time
 from functools import reduce
 from types import TracebackType
-from typing import Any, Dict, List, Optional, Set, Type
+from typing import Any, Dict, List, Optional, Type
 
 import psutil
 import tblib
@@ -235,63 +235,73 @@ class TaskManager:
         while not self.closing:
             time.sleep(10)
 
-            # Check browser memory usage
             if self.manager_params.memory_watchdog:
                 for browser in self.browsers:
-                    try:
-                        # Sum the memory used by the geckodriver process, the
-                        # main Firefox process and all its child processes.
-                        # Use the USS metric for child processes, to avoid
-                        # double-counting memory shared with their parent.
-                        geckodriver = psutil.Process(browser.geckodriver_pid)
-                        mem_bytes = geckodriver.memory_info().rss
-                        children = geckodriver.children()
-                        if children:
-                            firefox = children[0]
-                            mem_bytes += firefox.memory_info().rss
-                            for child in firefox.children():
-                                mem_bytes += child.memory_full_info().uss
-                        mem = mem_bytes / 2**20
-                        if mem > BROWSER_MEMORY_LIMIT:
-                            self.logger.info(
-                                "BROWSER %i: Memory usage: %iMB"
-                                ", exceeding limit of %iMB"
-                                % (browser.browser_id, int(mem), BROWSER_MEMORY_LIMIT)
-                            )
-                            browser.restart_required = True
-                    except psutil.NoSuchProcess:
-                        pass
-
-            # Check for browsers or displays that were not closed correctly
-            # 300 second buffer to avoid killing freshly launched browsers
-            # TODO This buffer should correspond to the maximum spawn timeout
+                    self._check_memory_usage(browser)
             if self.manager_params.process_watchdog:
-                geckodriver_pids: Set[int] = set()
-                display_pids: Set[int] = set()
-                check_time = time.time()
-                for browser in self.browsers:
-                    if browser.geckodriver_pid is not None:
-                        geckodriver_pids.add(browser.geckodriver_pid)
-                    if browser.display_pid is not None:
-                        display_pids.add(browser.display_pid)
-                for process in psutil.process_iter():
-                    if process.create_time() + 300 < check_time and (
-                        (
-                            process.name() == "geckodriver"
-                            and (process.pid not in geckodriver_pids)
-                        )
-                        or (
-                            process.name() == "Xvfb"
-                            and (process.pid not in display_pids)
-                        )
-                    ):
-                        self.logger.debug(
-                            "Process %s (pid: %i) with start "
-                            "time %s isn't controlled by any BrowserManager."
-                            "Killing it now."
-                            % (process.name(), process.pid, process.create_time())
-                        )
-                        kill_process_and_children(process, self.logger)
+                self._kill_orphaned_processes()
+
+    def _check_memory_usage(self, browser: BrowserManagerHandle) -> None:
+        """Restarts the browser after its current command if it uses too much memory"""
+        if browser.geckodriver_pid is None:  # psutil would measure this process
+            return
+        try:
+            # Sum the memory used by the geckodriver process, the
+            # main Firefox process and all its child processes.
+            # Use the USS metric for child processes, to avoid
+            # double-counting memory shared with their parent.
+            geckodriver = psutil.Process(browser.geckodriver_pid)
+            mem_bytes = geckodriver.memory_info().rss
+            children = geckodriver.children()
+            if children:
+                firefox = children[0]
+                mem_bytes += firefox.memory_info().rss
+                for child in firefox.children():
+                    mem_bytes += child.memory_full_info().uss
+        except psutil.NoSuchProcess:
+            return
+        except psutil.AccessDenied as e:
+            self.logger.debug(
+                "BROWSER %i: Cannot read memory usage: %s", browser.browser_id, e
+            )
+            return
+        mem = mem_bytes / 2**20
+        if mem > BROWSER_MEMORY_LIMIT:
+            self.logger.info(
+                "BROWSER %i: Memory usage: %iMB"
+                ", exceeding limit of %iMB"
+                % (browser.browser_id, int(mem), BROWSER_MEMORY_LIMIT)
+            )
+            browser.restart_required = True
+
+    def _kill_orphaned_processes(self) -> None:
+        """Kills browsers and displays that were not closed correctly"""
+        controlled_pids = {
+            "geckodriver": {browser.geckodriver_pid for browser in self.browsers},
+            "Xvfb": {browser.display_pid for browser in self.browsers},
+        }
+        # 300 second buffer to avoid killing freshly launched browsers
+        # TODO This buffer should correspond to the maximum spawn timeout
+        newest = time.time() - 300
+        for process in psutil.process_iter():
+            try:
+                name = process.name()
+                if (
+                    name not in controlled_pids
+                    or process.pid in controlled_pids[name]
+                    or process.create_time() >= newest
+                ):
+                    continue
+                self.logger.debug(
+                    "Process %s (pid: %i) with start "
+                    "time %s isn't controlled by any BrowserManager."
+                    "Killing it now." % (name, process.pid, process.create_time())
+                )
+                kill_process_and_children(process, self.logger)
+            except psutil.NoSuchProcess:
+                continue
+            except psutil.AccessDenied:  # Another user's
+                self.logger.debug("Not allowed to kill process %i", process.pid)
 
     def _launch_storage_controller(
         self,
