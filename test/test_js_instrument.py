@@ -114,7 +114,7 @@ class TestJSInstrumentExistingWindowProperty(OpenWPMJSTest):
         )
 
 
-class TestJSInstrumentByPython(OpenWPMJSTest):  # noqa
+class TestJSInstrumentByPython(OpenWPMJSTest):
     # This test tests python side configuration. But we can only test
     # built in browser APIs, so we're not using html specced objects.
     TEST_PAGE = "instrument_pyside.html"

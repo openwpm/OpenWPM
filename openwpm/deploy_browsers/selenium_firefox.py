@@ -21,7 +21,7 @@ def mktempfifo(suffix="", prefix="tmp", dir=None):
     if dir is None:
         dir = tempfile.gettempdir()
     names = tempfile._get_candidate_names()
-    for seq in range(tempfile.TMP_MAX):
+    for _ in range(tempfile.TMP_MAX):
         name = next(names)
         file = os.path.join(dir, prefix + name + suffix)
         try:
@@ -32,7 +32,7 @@ def mktempfifo(suffix="", prefix="tmp", dir=None):
                 continue
             raise
     if hasattr(__builtins__, "FileExistsError"):
-        exc = FileExistsError  # noqa
+        exc = FileExistsError
     else:
         exc = IOError
     raise exc(errno.EEXIST, "No usable fifo name found")

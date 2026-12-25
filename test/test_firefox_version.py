@@ -84,6 +84,7 @@ esac
         env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"},
         capture_output=True,
         text=True,
+        check=False,
     )
     assert not (tmp_path / "target.tar.xz").exists()
     if used is None:

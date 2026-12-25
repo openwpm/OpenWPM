@@ -30,7 +30,7 @@ def total_folder_size(startup: bool = False, root_dir: str = "/tmp") -> str:
 
     running_total: int = 0
     if not startup:
-        for dirpath, dirnames, filenames in os.walk(root_dir):
+        for dirpath, _, filenames in os.walk(root_dir):
             for file in filenames:
                 if (
                     "firefox" in file
@@ -44,7 +44,7 @@ def total_folder_size(startup: bool = False, root_dir: str = "/tmp") -> str:
                         running_total += os.path.getsize(path)
         return f"Currently using: {convert_size(running_total)} of storage on disk..."
 
-    for dirpath, dirnames, filenames in os.walk(root_dir):
+    for dirpath, _, filenames in os.walk(root_dir):
         for file in filenames:
             path = os.path.join(dirpath, file)
             # skip if it is symbolic link
@@ -93,7 +93,7 @@ def profile_size_exceeds_max_size(
     readable_max_dir_size = convert_size(max_dir_size)
 
     dir_size = 0
-    for dirpath, dirnames, filenames in os.walk(profile_path):
+    for dirpath, _, filenames in os.walk(profile_path):
         for file in filenames:
             path = os.path.join(dirpath, file)
             # skip if it is symbolic link

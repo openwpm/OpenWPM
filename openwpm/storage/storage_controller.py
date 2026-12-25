@@ -505,7 +505,7 @@ class StorageController:
         )
         # Blocks until we should shut down
         await self.should_shutdown()
-        self.logger.info(f"Closing Server")
+        self.logger.info("Closing Server")
         server.close()
         self.logger.info("Closed Server")
         self.logger.info("Cancelling status_queue_update")

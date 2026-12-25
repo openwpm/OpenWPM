@@ -37,7 +37,7 @@ def parse_neterror(error_message):
         qs = NETERROR_RE.match(error_message).group(1)
         params = urlparse.parse_qs(qs)
         return "&".join(params["e"])
-    except Exception:
+    except Exception:  # noqa: BLE001
         return error_message
 
 
@@ -303,8 +303,8 @@ def switch_to_parent_frame(driver, frame_stack):
 def execute_in_all_frames(
     driver,
     func,
-    kwargs={},
-    frame_stack=["default"],
+    kwargs={},  # noqa: B006
+    frame_stack=["default"],  # noqa: B006
     max_depth=5,
     logger=None,
     visit_id=-1,

@@ -6,7 +6,6 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Dict, List
 
-import pyarrow as pa
 import pytest
 from pyarrow.parquet import ParquetDataset
 

@@ -16,7 +16,6 @@ from openwpm.types import BrowserId
 from openwpm.utilities import db_utils
 
 from . import openwpmtest
-from .utilities import ServerUrls
 
 # TODO update these tests to make use of blocking commands
 

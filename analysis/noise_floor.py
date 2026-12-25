@@ -61,8 +61,8 @@ def report(a: Crawl, b: Crawl, floors: list[tuple[Crawl, Crawl]]) -> None:
         "Sites ok in every crawl": everywhere.ok,
         "All sites, failures counted as 0": everywhere.sites,
     }
-    for title, view in views.items():
-        title = f"{title}: {len(view):,}"
+    for name, view in views.items():
+        title = f"{name}: {len(view):,}"
         if view.empty:
             print(f"## {title}\n")
             continue
