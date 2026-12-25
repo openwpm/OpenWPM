@@ -45,6 +45,7 @@ mypy openwpm                 # Type checking
 npm run lint    # ESLint + Prettier + web-ext lint
 npm run fix     # Auto-fix issues
 npm run build   # Rebuild extension (TypeScript → webpack → web-ext)
+npx eslint --prune-suppressions .  # Drop fixed findings from the baseline, eslint-suppressions.json
 ```
 
 ### Rebuilding Extension
