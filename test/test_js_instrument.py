@@ -15,6 +15,7 @@ from openwpm.config import BrowserParams, ManagerParams
 from openwpm.errors import CommandExecutionError
 from openwpm.storage.sql_provider import SQLiteStorageProvider
 from openwpm.task_manager import TaskManager
+from openwpm.types import BrowserId, VisitId
 from openwpm.utilities import db_utils
 
 from .openwpm_jstest import OpenWPMJSTest
@@ -839,13 +840,13 @@ def test_silent_extension_is_an_error(tmp_path, monkeypatch, while_browsing):
     command: BaseCommand = GetCommand("http://localhost", 0)
     if while_browsing:
         # Only the linked page's check is reached.
+        link = MagicMock()
         monkeypatch.setattr(GetCommand, "execute", MagicMock())
         monkeypatch.setattr(browser_commands, "get_intra_links", lambda *_: [link])
         monkeypatch.setattr(browser_commands, "is_displayed", lambda _: True)
         monkeypatch.setattr(browser_commands, "wait_until_loaded", MagicMock())
-        link = MagicMock()
         command = BrowseCommand("http://localhost", 1, 0)
-    command.set_visit_browser_id(1, 1)
+    command.set_visit_browser_id(VisitId(1), BrowserId(1))
     browser_params = MagicMock(js_instrument=True, bot_mitigation=False)
     browser_params.profile_path = tmp_path
     with pytest.raises(CommandExecutionError, match="did not answer"):

@@ -227,4 +227,4 @@ def main(selenium, no_extension, browser_params, browser_params_file):
 
 
 if __name__ == "__main__":
-    main()  # type: ignore
+    main()
