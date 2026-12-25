@@ -20,7 +20,7 @@ from openwpm.config import (
 
 from .browser_manager import BrowserManagerHandle
 from .command_sequence import CommandSequence
-from .errors import CommandExecutionError
+from .errors import BrowserCrashError, CommandExecutionError
 from .js_instrumentation import (
     clean_js_instrumentation_settings,
     clean_stealth_js_instrumentation_settings,
@@ -221,8 +221,10 @@ class TaskManager:
                     "Browser spawn failure during "
                     "TaskManager initialization, exiting..."
                 )
-                self.close()
-                break
+                self._shutdown_manager(during_init=True)
+                raise BrowserCrashError(
+                    "Failed to launch a browser during TaskManager initialization"
+                )
 
     def _manager_watchdog(self) -> None:
         """
@@ -299,7 +301,11 @@ class TaskManager:
         self.storage_controller_handle = StorageControllerHandle(
             structured_storage_provider, unstructured_storage_provider
         )
-        self.storage_controller_handle.launch()
+        try:
+            self.storage_controller_handle.launch()
+        except Exception:
+            self.logging_server.close()
+            raise
         self.manager_params.storage_controller_address = (
             self.storage_controller_handle.listener_address
         )
