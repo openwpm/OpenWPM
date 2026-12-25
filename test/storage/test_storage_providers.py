@@ -1,7 +1,8 @@
 import asyncio
 import sqlite3
+from functools import partial
 from pathlib import Path
-from typing import Any, Coroutine
+from typing import Any, Callable, Coroutine
 
 import pytest
 from multiprocess import Process
@@ -116,8 +117,8 @@ async def test_sqlite_adds_receiver_to_old_database(tmp_path: Path) -> None:
 LARGE = "x" * 2**20
 
 
-def run_in_process(coroutine: Coroutine[Any, Any, None]) -> None:
-    process = Process(target=asyncio.run, args=(coroutine,), daemon=True)
+def run_in_process(function: Callable[[], Coroutine[Any, Any, None]]) -> None:
+    process = Process(target=lambda: asyncio.run(function()), daemon=True)
     process.start()
     process.join(10)
     assert process.exitcode == 0
@@ -138,7 +139,7 @@ def test_memory_structured_provider_is_readable_after_exit(
         await structured_provider.finalize_visit_id(visit_id)
         await structured_provider.flush_cache()
 
-    run_in_process(store())
+    run_in_process(store)
     structured_provider.handle.poll_queue()
     (stored,) = structured_provider.handle.storage["site_visits"]
     if isinstance(structured_provider, MemoryArrowProvider):
@@ -150,6 +151,6 @@ def test_memory_structured_provider_is_readable_after_exit(
 def test_memory_unstructured_provider_is_readable_after_exit() -> None:
     provider = MemoryUnstructuredProvider()
     blob = LARGE.encode()
-    run_in_process(provider.store_blob("test", blob, compressed=False))
+    run_in_process(partial(provider.store_blob, "test", blob, compressed=False))
     provider.handle.poll_queue()
     assert provider.handle.storage["test"] == [blob]
