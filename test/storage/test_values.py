@@ -159,29 +159,6 @@ def generate_test_values() -> dt_test_values:
         "time_stamp": random_word(12),
     }
     test_values[TableName("javascript")] = fields
-    # javascript_cookies
-    fields = {
-        "browser_id": random.randint(0, 2**31 - 1),
-        "visit_id": random.randint(0, 2**63 - 1),
-        "extension_session_uuid": random_word(12),
-        "event_ordinal": random.randint(0, 2**63 - 1),
-        "record_type": random_word(12),
-        "change_cause": random_word(12),
-        "expiry": random_word(12),
-        "is_http_only": random.choice([True, False]),
-        "is_host_only": random.choice([True, False]),
-        "is_session": random.choice([True, False]),
-        "host": random_word(12),
-        "is_secure": random.choice([True, False]),
-        "name": random_word(12),
-        "path": random_word(12),
-        "value": random_word(12),
-        "same_site": random_word(12),
-        "first_party_domain": random_word(12),
-        "store_id": random_word(12),
-        "time_stamp": random_word(12),
-    }
-    test_values[TableName("javascript_cookies")] = fields
     # storage_changes
     fields = {
         "browser_id": random.randint(0, 2**31 - 1),
@@ -203,6 +180,17 @@ def generate_test_values() -> dt_test_values:
         "old_value_full_length": random.randint(0, 2**63 - 1),
         "new_value": random_word(12),
         "new_value_full_length": random.randint(0, 2**63 - 1),
+        "change_cause": random_word(12),
+        "expiry": random_word(12),
+        "is_http_only": random.choice([True, False]),
+        "is_host_only": random.choice([True, False]),
+        "is_session": random.choice([True, False]),
+        "host": random_word(12),
+        "is_secure": random.choice([True, False]),
+        "path": random_word(12),
+        "same_site": random_word(12),
+        "first_party_domain": random_word(12),
+        "store_id": random_word(12),
         "time_stamp": random_word(12),
     }
     test_values[TableName("storage_changes")] = fields

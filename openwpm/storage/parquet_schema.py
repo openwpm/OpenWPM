@@ -160,31 +160,6 @@ fields = [
 ]
 PQ_SCHEMAS["javascript"] = pa.schema(fields)
 
-# javascript_cookies
-fields = [
-    pa.field("browser_id", pa.uint32()),
-    pa.field("visit_id", pa.int64()),
-    pa.field("instance_id", pa.uint32(), nullable=False),
-    pa.field("extension_session_uuid", pa.string()),
-    pa.field("event_ordinal", pa.int64()),
-    pa.field("record_type", pa.string()),
-    pa.field("change_cause", pa.string()),
-    pa.field("expiry", pa.string()),
-    pa.field("is_http_only", pa.bool_()),
-    pa.field("is_host_only", pa.bool_()),
-    pa.field("is_session", pa.bool_()),
-    pa.field("host", pa.string()),
-    pa.field("is_secure", pa.bool_()),
-    pa.field("name", pa.string()),
-    pa.field("path", pa.string()),
-    pa.field("value", pa.string()),
-    pa.field("same_site", pa.string()),
-    pa.field("first_party_domain", pa.string()),
-    pa.field("store_id", pa.string()),
-    pa.field("time_stamp", pa.string()),
-]
-PQ_SCHEMAS["javascript_cookies"] = pa.schema(fields)
-
 # storage_changes
 fields = [
     pa.field("browser_id", pa.uint32()),
@@ -207,6 +182,17 @@ fields = [
     pa.field("old_value_full_length", pa.int64()),
     pa.field("new_value", pa.string()),
     pa.field("new_value_full_length", pa.int64()),
+    pa.field("change_cause", pa.string()),
+    pa.field("expiry", pa.string()),
+    pa.field("is_http_only", pa.bool_()),
+    pa.field("is_host_only", pa.bool_()),
+    pa.field("is_session", pa.bool_()),
+    pa.field("host", pa.string()),
+    pa.field("is_secure", pa.bool_()),
+    pa.field("path", pa.string()),
+    pa.field("same_site", pa.string()),
+    pa.field("first_party_domain", pa.string()),
+    pa.field("store_id", pa.string()),
     pa.field("time_stamp", pa.string(), nullable=False),
 ]
 PQ_SCHEMAS["storage_changes"] = pa.schema(fields)

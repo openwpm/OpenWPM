@@ -148,22 +148,6 @@ export interface JavascriptOperation {
   time_stamp: DateTime;
 }
 
-export interface JavascriptCookie {
-  expiry?: DateTime;
-  is_http_only?: number;
-  is_host_only?: number;
-  is_session?: number;
-  host?: string;
-  is_secure?: number;
-  name?: string;
-  path?: string;
-  value?: string;
-  same_site?: string;
-  first_party_domain?: string;
-  store_id?: string;
-  time_stamp: DateTime;
-}
-
 /**
  * DNS results
  */
@@ -181,20 +165,7 @@ export interface DnsResolved {
   error?: string;
 }
 
-/**
- * Corresponds to cookies.onChanged
- */
-export interface JavascriptCookieRecord extends JavascriptCookie {
-  id?: number;
-  browser_id?: number;
-  visit_id?: number;
-  extension_session_uuid?: string;
-  event_ordinal?: number;
-  record_type?: "deleted" | "added-or-changed" | "manual-export";
-  change_cause?: OnChangedCause;
-}
-
-/** A change to a page's localStorage or sessionStorage. */
+/** A change to a cookie or to a page's localStorage or sessionStorage. */
 export interface StorageChangeRecord {
   id?: number;
   browser_id?: number;
@@ -206,15 +177,26 @@ export interface StorageChangeRecord {
   frame_id?: number;
   document_url?: string;
   top_level_url?: string;
-  storage_type: "local" | "session";
+  storage_type: "cookie" | "local" | "session";
   origin?: string;
   partition_key?: string;
-  operation: "set" | "remove" | "clear";
+  operation: "set" | "remove" | "clear" | "snapshot";
   key?: string;
   key_full_length?: number;
   old_value?: string;
   old_value_full_length?: number;
   new_value?: string;
   new_value_full_length?: number;
+  change_cause?: OnChangedCause;
+  expiry?: DateTime;
+  is_http_only?: boolean;
+  is_host_only?: boolean;
+  is_session?: boolean;
+  host?: string;
+  is_secure?: boolean;
+  path?: string;
+  same_site?: string;
+  first_party_domain?: string;
+  store_id?: string;
   time_stamp: DateTime;
 }

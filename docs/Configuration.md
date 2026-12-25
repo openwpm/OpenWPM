@@ -278,7 +278,7 @@ To activate a given instrument set `browser_params[i].instrument_name = True`
 
 ### `storage_instrument`
 
-- Data is saved to the `javascript_cookies` table.
+- Data is saved to the `storage_changes` table.
 - Will record cookies set both by JavaScript and via HTTP Responses
 
 ## Browser Profile Support
