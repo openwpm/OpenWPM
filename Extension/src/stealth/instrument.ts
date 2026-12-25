@@ -417,9 +417,10 @@ function getOriginatingScriptContext(getCallStack: boolean) {
   try {
     let scriptUrl = "";
     let scriptLocEval = ""; // for eval or Function calls
-    // Names and URLs may both contain "@"; whatever follows the first one
-    // still ends in the frame's real location.
-    const at = callSite.indexOf("@");
+    // Names (m["./node_modules/@scope/pkg/i.js"]) and URLs may both contain "@":
+    // the URL starts at the first one followed by a scheme.
+    const beforeUrl = callSite.search(/@[a-z][a-z\d+.-]*:/i);
+    const at = beforeUrl === -1 ? callSite.indexOf("@") : beforeUrl;
     if (at === -1) {
       return empty_context;
     }
