@@ -1,8 +1,10 @@
 import json
 import os
+import sys
 import threading
 from pathlib import Path
-from typing import Any, Dict, Generator, List, Tuple, Type
+from types import ModuleType
+from typing import Any, Callable, Dict, Generator, List, Tuple, Type
 from unittest.mock import MagicMock, Mock
 
 import pytest
@@ -48,8 +50,17 @@ class LockError(Exception):
         self.lock = threading.Lock()
 
 
+def child_only_error(message: str, _: str) -> Exception:
+    """Can be pickled, but only the process that called this can unpickle it"""
+    module = ModuleType("child_only")
+    error = type("ChildOnlyError", (BrowserConfigError,), {"__module__": "child_only"})
+    vars(module)["ChildOnlyError"] = error
+    sys.modules["child_only"] = module
+    return error(message)
+
+
 class RaiseCommand(BaseCommand):
-    def __init__(self, error: Type[Exception]) -> None:
+    def __init__(self, error: Callable[[str, str], Exception]) -> None:
         self.error = error
 
     def execute(
@@ -153,8 +164,11 @@ def test_command_error_is_recorded(browser: Browser, error: Type[Exception]) -> 
     assert browser.crawl_history()[-1]["command_status"] == "ok"
 
 
-def test_critical_error_reaches_the_user(browser: Browser) -> None:
-    browser.run(RaiseCommand(TwoArgumentConfigError))
+@pytest.mark.parametrize("error", [TwoArgumentConfigError, child_only_error])
+def test_critical_error_reaches_the_user(
+    browser: Browser, error: Callable[[str, str], Exception]
+) -> None:
+    browser.run(RaiseCommand(error))
     assert browser.crawl_history()[-1]["command_status"] == "critical"
     with pytest.raises(BrowserConfigError, match="the message"):
         TaskManager._check_failure_status(browser.task_manager)
@@ -211,3 +225,18 @@ def test_crawl_stops_after_too_many_unexpected_errors(failing_thread: Browser) -
     failing_thread.run()
     status = failing_thread.task_manager.failure_status
     assert status["ErrorType"] == "ExceedCommandFailureLimit"
+
+
+def test_repeated_unexpected_errors_stop_the_crawl(failing_thread: Browser) -> None:
+    failing_thread.task_manager.failure_limit = 1
+    failing_thread.run()
+    assert failing_thread.task_manager.failure_count == 1
+    failing_thread.run()
+    status = failing_thread.task_manager.failure_status
+    assert status["ErrorType"] == "ExceedCommandFailureLimit"
+
+
+def test_success_resets_the_failure_count(browser: Browser) -> None:
+    browser.task_manager.failure_count = 3
+    browser.run()
+    assert browser.task_manager.failure_count == 0
