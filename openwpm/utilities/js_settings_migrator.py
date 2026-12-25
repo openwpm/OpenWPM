@@ -322,6 +322,7 @@ _LEGACY_ONLY_LOG_SETTINGS = ("preventSets", "recursive", "depth")
 
 
 _FLAGS = ("logCallStack", "logFunctionsAsStrings", "logFunctionGets")
+_MEMBER_LISTS = ("propertiesToInstrument", "nonExistingPropertiesToInstrument")
 
 
 def _stealth_log_settings(log_settings: Dict[str, Any]) -> Dict[str, Any]:
@@ -1084,69 +1085,73 @@ def _drop_duplicate_members(
     for entry in stealth_settings:
         log_settings = entry["logSettings"]
         label = entry["instrumentedName"]
-        members = []
-        for member in log_settings.get("propertiesToInstrument", []):
-            key = (entry["object"], entry.get("depth", 0), member)
-            if key not in claimed:
-                claimed[key] = entry
-                members.append(member)
-                continue
-            owner_label = claimed[key]["instrumentedName"]
-            claimed[key] = _add_flags(claimed[key], member, log_settings, split_off)
-            if owner_label == label:
-                continue
-            untranslated.append(
-                UntranslatedEntry(
-                    path=f"{label}.{member}",
-                    category="renamed",
-                    reason=(
-                        f"the same member of {entry['object']!r} is also "
-                        f"requested as {owner_label}.{member}; stealth instruments "
-                        f"a member once, so it is recorded only as "
-                        f"{owner_label}.{member}"
-                    ),
+        for field in _MEMBER_LISTS:
+            members = []
+            for member in log_settings[field]:
+                key = (entry["object"], entry["depth"], member)
+                if key not in claimed:
+                    claimed[key] = entry
+                    members.append(member)
+                    continue
+                owner_label = claimed[key]["instrumentedName"]
+                claimed[key] = _add_request(
+                    claimed[key], member, log_settings, split_off
                 )
-            )
-        log_settings["propertiesToInstrument"] = members
+                if owner_label == label:
+                    continue
+                untranslated.append(
+                    UntranslatedEntry(
+                        path=f"{label}.{member}",
+                        category="renamed",
+                        reason=(
+                            f"the same member of {entry['object']!r} is also "
+                            f"requested as {owner_label}.{member}; stealth "
+                            "instruments a member once, so it is recorded only as "
+                            f"{owner_label}.{member}"
+                        ),
+                    )
+                )
+            log_settings[field] = members
     kept: List[Dict[str, Any]] = []
     for entry in stealth_settings + split_off:
         log_settings = entry["logSettings"]
         if not log_settings["propertiesToInstrument"]:
-            if not log_settings.get("nonExistingPropertiesToInstrument"):
+            if not log_settings["nonExistingPropertiesToInstrument"]:
                 continue
             log_settings["propertiesToInstrument"] = [{"depth": 0, "propertyNames": []}]
         kept.append(entry)
     return kept
 
 
-def _add_flags(
+def _add_request(
     entry: Dict[str, Any],
     member: str,
-    log_settings: Dict[str, Any],
+    request: Dict[str, Any],
     split_off: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
-    """Set the flags of ``log_settings`` for ``member`` of ``entry``. Returns the
-    entry now listing the member."""
+    """Make ``entry``, which lists ``member``, satisfy another request for it.
+    Returns the entry now listing the member."""
     own = entry["logSettings"]
-    missing = {f: True for f in _FLAGS if log_settings.get(f) and not own.get(f)}
-    if not missing:
+    settings = {k: v for k, v in own.items() if k not in _MEMBER_LISTS}
+    united = {**settings, **{f: bool(own[f] or request[f]) for f in _FLAGS}}
+    if united == settings:
         return entry
-    if own["propertiesToInstrument"] == [member]:
-        own.update(missing)
+    if sum(len(own[f]) for f in _MEMBER_LISTS) == 1:
+        own.update(united)
         return entry
-    own["propertiesToInstrument"].remove(member)
-    split_off.append(
-        {
+    field = next(f for f in _MEMBER_LISTS if member in own[f])
+    own[field].remove(member)
+    for other in split_off:
+        if {**other, "logSettings": None} == {
             **entry,
-            "logSettings": {
-                **own,
-                **missing,
-                "propertiesToInstrument": [member],
-                "nonExistingPropertiesToInstrument": [],
-            },
-        }
-    )
-    return split_off[-1]
+            "logSettings": None,
+        } and united.items() <= other["logSettings"].items():
+            break
+    else:
+        other = {**entry, "logSettings": {**united, **{f: [] for f in _MEMBER_LISTS}}}
+        split_off.append(other)
+    other["logSettings"][field].append(member)
+    return other
 
 
 def _main(argv: Optional[List[str]] = None) -> int:
