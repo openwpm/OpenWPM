@@ -68,6 +68,9 @@ export class HttpInstrument {
   private onCompletedListener?: (
     details: browser.webRequest._OnCompletedDetails,
   ) => void;
+  private onErrorOccurredListener?: (
+    details: browser.webRequest._OnErrorOccurredDetails,
+  ) => void;
 
   constructor(dataReceiver: typeof import("../loggingdb")) {
     this.dataReceiver = dataReceiver;
@@ -131,6 +134,7 @@ export class HttpInstrument {
         "onBeforeSendHeaders",
         this.onBeforeSendHeadersHandler(
           details,
+          pendingRequest,
           crawlID,
           incrementedEventOrdinal(),
         ),
@@ -170,11 +174,13 @@ export class HttpInstrument {
       }
       const pendingResponse = this.getPendingResponse(details.requestId);
       pendingResponse.resolveOnCompletedEventDetails(details);
+      this.forgetRequest(details.requestId);
       logRejection(
         this.dataReceiver,
         "onCompleted",
         this.onCompletedHandler(
           details,
+          pendingResponse,
           crawlID,
           incrementedEventOrdinal(),
           saveContentOption,
@@ -185,6 +191,14 @@ export class HttpInstrument {
       this.onCompletedListener,
       filter,
       ["responseHeaders"],
+    );
+
+    this.onErrorOccurredListener = (details) => {
+      this.forgetRequest(details.requestId);
+    };
+    browser.webRequest.onErrorOccurred.addListener(
+      this.onErrorOccurredListener,
+      filter,
     );
   }
 
@@ -206,6 +220,11 @@ export class HttpInstrument {
     }
     if (this.onCompletedListener) {
       browser.webRequest.onCompleted.removeListener(this.onCompletedListener);
+    }
+    if (this.onErrorOccurredListener) {
+      browser.webRequest.onErrorOccurred.removeListener(
+        this.onErrorOccurredListener,
+      );
     }
   }
 
@@ -249,12 +268,22 @@ export class HttpInstrument {
     return this.pendingResponses[requestId];
   }
 
+  /**
+   * Not for redirects, whose next hop has the same request id. Handlers still
+   * running hold on to their own entry.
+   */
+  private forgetRequest(requestId: string) {
+    delete this.pendingRequests[requestId];
+    delete this.pendingResponses[requestId];
+  }
+
   /*
    * HTTP Request Handler and Helper Functions
    */
 
   private async onBeforeSendHeadersHandler(
     details: WebRequestOnBeforeSendHeadersEventDetails,
+    pendingRequest: PendingRequest,
     crawlID: number,
     eventOrdinal: number,
   ) {
@@ -309,7 +338,6 @@ export class HttpInstrument {
     update.referrer = escapeString(referrer);
 
     if (requestMethod === "POST" && !isOcsp /* don't process OCSP requests */) {
-      const pendingRequest = this.getPendingRequest(details.requestId);
       const resolved = await pendingRequest.resolvedWithinTimeout(1000);
       if (!resolved) {
         this.dataReceiver.logError(
@@ -579,11 +607,10 @@ export class HttpInstrument {
    */
 
   private async logWithResponseBody(
-    details: browser.webRequest._OnBeforeRequestDetails,
+    pendingResponse: PendingResponse,
     update: HttpResponse,
     visitId: number | null,
   ) {
-    const pendingResponse = this.getPendingResponse(details.requestId);
     try {
       const responseBodyListener = pendingResponse.responseBodyListener;
       const respBody = await responseBodyListener.getResponseBody();
@@ -613,6 +640,7 @@ export class HttpInstrument {
   // Instrument HTTP responses
   private async onCompletedHandler(
     details: browser.webRequest._OnCompletedDetails,
+    pendingResponse: PendingResponse,
     crawlID: number,
     eventOrdinal: number,
     saveContent: SaveContentOption,
@@ -675,7 +703,7 @@ export class HttpInstrument {
     update.location = parsedHeaders.location;
 
     if (this.shouldSaveContent(saveContent, details.type)) {
-      await this.logWithResponseBody(details, update, visitId);
+      await this.logWithResponseBody(pendingResponse, update, visitId);
     } else {
       this.dataReceiver.saveRecord("http_responses", update, visitId);
     }
