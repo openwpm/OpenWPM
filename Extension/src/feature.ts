@@ -4,6 +4,7 @@ import { DnsInstrument } from "./background/dns-instrument";
 import { HttpInstrument } from "./background/http-instrument";
 import { JavascriptInstrument } from "./background/javascript-instrument";
 import { NavigationInstrument } from "./background/navigation-instrument";
+import { WebStorageInstrument } from "./background/web-storage-instrument";
 
 import * as loggingDB from "./loggingdb";
 import { CallstackInstrument } from "./callstack-instrument";
@@ -88,9 +89,11 @@ async function main() {
   }
 
   if (config.storage_instrument) {
-    loggingDB.logDebug("Cookie instrumentation enabled");
+    loggingDB.logDebug("Storage instrumentation enabled");
     const cookieInstrument = new CookieInstrument(loggingDB);
     cookieInstrument.run(config.browser_id);
+    const webStorageInstrument = new WebStorageInstrument(loggingDB);
+    await webStorageInstrument.run(config.browser_id);
   }
 
   if (config.stealth_js_instrument) {

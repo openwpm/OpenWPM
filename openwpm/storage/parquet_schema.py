@@ -185,6 +185,32 @@ fields = [
 ]
 PQ_SCHEMAS["javascript_cookies"] = pa.schema(fields)
 
+# storage_changes
+fields = [
+    pa.field("browser_id", pa.uint32()),
+    pa.field("visit_id", pa.int64()),
+    pa.field("instance_id", pa.uint32(), nullable=False),
+    pa.field("extension_session_uuid", pa.string()),
+    pa.field("event_ordinal", pa.int64()),
+    pa.field("window_id", pa.int64()),
+    pa.field("tab_id", pa.int64()),
+    pa.field("frame_id", pa.int64()),
+    pa.field("document_url", pa.string()),
+    pa.field("top_level_url", pa.string()),
+    pa.field("storage_type", pa.string(), nullable=False),
+    pa.field("origin", pa.string()),
+    pa.field("partition_key", pa.string()),
+    pa.field("operation", pa.string(), nullable=False),
+    pa.field("key", pa.string()),
+    pa.field("key_full_length", pa.int64()),
+    pa.field("old_value", pa.string()),
+    pa.field("old_value_full_length", pa.int64()),
+    pa.field("new_value", pa.string()),
+    pa.field("new_value_full_length", pa.int64()),
+    pa.field("time_stamp", pa.string(), nullable=False),
+]
+PQ_SCHEMAS["storage_changes"] = pa.schema(fields)
+
 # navigations
 fields = [
     pa.field("incognito", pa.int32()),

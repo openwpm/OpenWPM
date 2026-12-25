@@ -9,6 +9,13 @@ export const escapeString = function (str: unknown): string {
   return encode_utf8(asString);
 };
 
+/** Writes lone surrogates, which UTF-8 cannot encode, out as `\\uXXXX`. */
+export const escapeLoneSurrogates = (str: string): string =>
+  str.replace(
+    /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g,
+    (unit) => "\\u" + unit.charCodeAt(0).toString(16),
+  );
+
 export const escapeUrl = function (
   url: string | undefined,
   stripDataUrlData: boolean = true,

@@ -1,0 +1,29 @@
+[
+  {
+    "namespace": "storageInstrument",
+    "functions": [
+      {
+        "name": "enable",
+        "type": "function",
+        "async": true,
+        "description": "Longer keys and values are cut. Lengths are in UTF-16 units.",
+        "parameters": [
+          { "name": "maxKeyLength", "type": "integer" },
+          { "name": "maxValueLength", "type": "integer" }
+        ]
+      }
+    ],
+    "events": [
+      {
+        "name": "onChanged",
+        "type": "function",
+        "parameters": [
+          {
+            "name": "change",
+            "type": "any"
+          }
+        ]
+      }
+    ]
+  }
+]

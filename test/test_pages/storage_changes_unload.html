@@ -1,0 +1,16 @@
+<!doctype html>
+<html>
+<head>
+<title>storage_changes while leaving</title>
+</head>
+<body>
+<script>
+for (const type of ["beforeunload", "pagehide", "unload"]) {
+    addEventListener(type, () => {
+        localStorage[type] = Date.now();
+        sessionStorage[type] = Date.now();
+    });
+}
+</script>
+</body>
+</html>
