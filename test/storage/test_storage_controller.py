@@ -348,3 +348,21 @@ async def test_bad_record_does_not_abort_shutdown(
     errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
     assert len(errors) == 1
     assert "Lost" in errors[0]
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+async def test_custom_table_without_visit_id(tmp_path: Path) -> None:
+    db = tmp_path / "crawl.sqlite"
+    provider = SQLiteStorageProvider(db)
+    await provider.init()
+    provider.execute_statement("CREATE TABLE custom (note TEXT)")
+    controller = StorageController(provider, None, Queue(), Queue(), Queue())
+    await controller.store_record(
+        TableName("custom"),
+        INVALID_VISIT_ID,
+        {"visit_id": INVALID_VISIT_ID, "note": "kept"},
+    )
+    await controller.finalize_visit_id(INVALID_VISIT_ID, success=True)
+    with sqlite3.connect(db) as con:
+        assert con.execute("SELECT note FROM custom").fetchall() == [("kept",)]
