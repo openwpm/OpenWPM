@@ -264,12 +264,13 @@ export const jsInstrumentationSettings: StealthJSInstrumentSettings = [
   },
 
   {
-    object: "document",
+    // Not `document`: an ImageDocument has one more prototype.
+    object: "Document",
     instrumentedName: "window.document",
     depth: 0,
     logSettings: {
       propertiesToInstrument: [
-        { depth: 2, propertyNames: ["cookie", "referrer"] },
+        { depth: 0, propertyNames: ["cookie", "referrer"] },
       ],
       nonExistingPropertiesToInstrument: [],
       excludedProperties: [],

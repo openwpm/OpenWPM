@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"></head>
+<body>
+<script>
+// Not the frame's first document, which would reuse the initial about:blank's
+// window and its already instrumented prototypes.
+const frame = document.createElement("iframe");
+frame.src = "stealth_frame_ownership_child.html?image";
+frame.onload = () => {
+    frame.onload = () => frame.contentDocument.cookie;
+    frame.src = "shared/test_image.png";
+};
+document.body.appendChild(frame);
+</script>
+</body>
+</html>
