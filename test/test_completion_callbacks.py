@@ -15,6 +15,7 @@ from pyarrow import Table
 from openwpm.browser_manager import BrowserManagerHandle
 from openwpm.command_sequence import CommandSequence
 from openwpm.config import BrowserParamsInternal, ManagerParamsInternal
+from openwpm.errors import CommandExecutionError
 from openwpm.storage import storage_controller
 from openwpm.storage.local_storage import LocalArrowProvider
 from openwpm.storage.sql_provider import SQLiteStorageProvider
@@ -147,6 +148,23 @@ def test_visits_are_saved_if_a_browser_cannot_be_closed(tmp_path: Path) -> None:
     other.shutdown_browser.assert_called_once()
     assert crawl.process.exitcode == 0
     assert crawl.calls == {v: [True] for v in VISIT_IDS[:3]}
+
+
+def test_failure_is_raised_if_a_browser_cannot_be_closed(tmp_path: Path) -> None:
+    crawl = Crawl(LocalArrowProvider(tmp_path))
+    crawl.manager.browsers = [
+        Mock(
+            browser_id=1,
+            command_thread=None,
+            shutdown_browser=Mock(side_effect=AssertionError),
+        )
+    ]
+    crawl.manager.failure_status = {
+        "ErrorType": "ExceedLaunchFailureLimit",
+        "CommandSequence": CommandSequence("https://example.com"),
+    }
+    with pytest.raises(CommandExecutionError, match="failed to launch browser"):
+        crawl.manager._check_failure_status()
 
 
 def test_close_from_callback_is_refused(tmp_path: Path) -> None:

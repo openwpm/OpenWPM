@@ -401,7 +401,10 @@ class TaskManager:
             return
 
         self.logger.debug("TaskManager failure status set, halting command execution.")
-        self._shutdown_manager()
+        try:
+            self._shutdown_manager()
+        except Exception:
+            self.logger.error("Failed to shut down cleanly", exc_info=True)
         if self.failure_status["ErrorType"] == "ExceedCommandFailureLimit":
             raise CommandExecutionError(
                 "TaskManager exceeded maximum consecutive command "
