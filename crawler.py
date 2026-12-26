@@ -19,6 +19,14 @@ from openwpm.storage.cloud_storage.gcp_storage import (
     GcsStructuredProvider,
     GcsUnstructuredProvider,
 )
+from openwpm.storage.cloud_storage.s3_storage import (
+    S3StructuredProvider,
+    S3UnstructuredProvider,
+)
+from openwpm.storage.storage_providers import (
+    StructuredStorageProvider,
+    UnstructuredStorageProvider,
+)
 from openwpm.task_manager import TaskManager
 from openwpm.utilities import rediswq
 
@@ -35,6 +43,19 @@ CRAWL_DIRECTORY = os.getenv("CRAWL_DIRECTORY", "crawl-data")
 GCS_BUCKET = os.getenv("GCS_BUCKET", "openwpm-crawls")
 GCP_PROJECT = os.getenv("GCP_PROJECT", "")
 AUTH_TOKEN = os.getenv("GCP_AUTH_TOKEN", "cloud")
+S3_BUCKET = os.getenv("S3_BUCKET", "openwpm-crawls")
+# Only needed for S3-compatible servers other than AWS
+S3_ENDPOINT = os.getenv("S3_ENDPOINT") or None
+
+USE_GCS = any(map(os.getenv, ["GCS_BUCKET", "GCP_PROJECT", "GCP_AUTH_TOKEN"]))
+USE_S3 = any(map(os.getenv, ["S3_BUCKET", "S3_ENDPOINT"]))
+if USE_GCS == USE_S3:
+    sys.exit(
+        f"{'Both GCS and S3 are' if USE_S3 else 'Neither GCS nor S3 is'} configured. "
+        "Set either GCS_BUCKET and GCP_PROJECT, or S3_BUCKET and, unless on AWS, "
+        "S3_ENDPOINT."
+    )
+BUCKET = S3_BUCKET if USE_S3 else GCS_BUCKET
 
 # Browser Params
 DISPLAY_MODE = os.getenv("DISPLAY_MODE", "headless")
@@ -88,18 +109,32 @@ for i in range(NUM_BROWSERS):
 manager_params.data_directory = Path.home() / "Desktop" / CRAWL_DIRECTORY
 manager_params.log_path = manager_params.data_directory / "openwpm.log"
 
-structured = GcsStructuredProvider(
-    project=GCP_PROJECT,
-    bucket_name=GCS_BUCKET,
-    base_path=CRAWL_DIRECTORY,
-    token=AUTH_TOKEN,
-)
-unstructured = GcsUnstructuredProvider(
-    project=GCP_PROJECT,
-    bucket_name=GCS_BUCKET,
-    base_path=CRAWL_DIRECTORY + "/data",
-    token=AUTH_TOKEN,
-)
+structured: StructuredStorageProvider
+unstructured: UnstructuredStorageProvider
+if USE_S3:
+    structured = S3StructuredProvider(
+        bucket_name=S3_BUCKET,
+        base_path=CRAWL_DIRECTORY,
+        endpoint_url=S3_ENDPOINT,
+    )
+    unstructured = S3UnstructuredProvider(
+        bucket_name=S3_BUCKET,
+        base_path=CRAWL_DIRECTORY + "/data",
+        endpoint_url=S3_ENDPOINT,
+    )
+else:
+    structured = GcsStructuredProvider(
+        project=GCP_PROJECT,
+        bucket_name=GCS_BUCKET,
+        base_path=CRAWL_DIRECTORY,
+        token=AUTH_TOKEN,
+    )
+    unstructured = GcsUnstructuredProvider(
+        project=GCP_PROJECT,
+        bucket_name=GCS_BUCKET,
+        base_path=CRAWL_DIRECTORY + "/data",
+        token=AUTH_TOKEN,
+    )
 # Instantiates the measurement platform
 # Commands time out by default after 60 seconds
 manager = TaskManager(
@@ -116,7 +151,7 @@ if SENTRY_DSN:
     scope = sentry_sdk.get_isolation_scope()
     # tags generate breakdown charts and search filters
     scope.set_tag("CRAWL_DIRECTORY", CRAWL_DIRECTORY)
-    scope.set_tag("GCS_BUCKET", GCS_BUCKET)
+    scope.set_tag("S3_BUCKET" if USE_S3 else "GCS_BUCKET", BUCKET)
     scope.set_tag("DISPLAY_MODE", DISPLAY_MODE)
     scope.set_tag("HTTP_INSTRUMENT", HTTP_INSTRUMENT)
     scope.set_tag("COOKIE_INSTRUMENT", COOKIE_INSTRUMENT)
@@ -128,7 +163,7 @@ if SENTRY_DSN:
     scope.set_tag("DWELL_TIME", DWELL_TIME)
     scope.set_tag("TIMEOUT", TIMEOUT)
     scope.set_tag("MAX_JOB_RETRIES", MAX_JOB_RETRIES)
-    scope.set_tag("CRAWL_REFERENCE", "%s/%s" % (GCS_BUCKET, CRAWL_DIRECTORY))
+    scope.set_tag("CRAWL_REFERENCE", "%s/%s" % (BUCKET, CRAWL_DIRECTORY))
     # context adds addition information that may be of interest
     if PREFS:
         scope.set_context("PREFS", json.loads(PREFS))

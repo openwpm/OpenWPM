@@ -27,7 +27,12 @@ Crawl = Callable[..., Result]
 
 @pytest.fixture
 def crawl(tmp_path: Path) -> Crawl:
-    def run(*jobs: str, scenario: str = "none", **env: str) -> Result:
+    def run(
+        *jobs: str,
+        scenario: str = "none",
+        storage: dict[str, str] = {"GCS_BUCKET": "bucket"},
+        **env: str,
+    ) -> Result:
         home = tmp_path / "home"
         cwd = tmp_path / "cwd"
         home.mkdir()
@@ -40,6 +45,7 @@ def crawl(tmp_path: Path) -> Crawl:
                 "PATH": os.environ["PATH"],
                 "PYTHONPATH": str(ROOT),
                 "HOME": str(home),
+                **storage,
                 **env,
             },
             capture_output=True,
@@ -141,3 +147,55 @@ def test_sigterm_does_not_interrupt_close_after_error(crawl: Crawl) -> None:
     assert result.returncode == 1
     assert "ValueError" in result.stderr
     assert [e["relaxed"] for e in result.named("closed")] == [False]
+
+
+def test_gcs(crawl: Crawl) -> None:
+    result = crawl(storage={"GCS_BUCKET": "bucket", "GCP_PROJECT": "project"})
+    assert result.returncode == 0, result.stderr
+    (init,) = result.named("init")
+    (structured, s_vars), (unstructured, u_vars) = init["storage"]
+    assert structured == "GcsStructuredProvider"
+    assert unstructured == "GcsUnstructuredProvider"
+    assert s_vars["base_path"] == "bucket/crawl-data/visits/{table_name}"
+    assert u_vars["base_path"] == "bucket/crawl-data/data/{filename}"
+    for provider_vars in (s_vars, u_vars):
+        assert provider_vars["project"] == "project"
+        assert provider_vars["token"] == "cloud"
+
+
+@pytest.mark.parametrize(
+    "storage, bucket, endpoint",
+    [
+        ({"S3_BUCKET": "bucket"}, "bucket", None),
+        ({"S3_ENDPOINT": "http://s3:9090"}, "openwpm-crawls", "http://s3:9090"),
+        ({"S3_BUCKET": "bucket", "S3_ENDPOINT": ""}, "bucket", None),
+    ],
+)
+def test_s3(
+    crawl: Crawl, storage: dict[str, str], bucket: str, endpoint: str | None
+) -> None:
+    result = crawl(storage=storage)
+    assert result.returncode == 0, result.stderr
+    (init,) = result.named("init")
+    (structured, s_vars), (unstructured, u_vars) = init["storage"]
+    assert structured == "S3StructuredProvider"
+    assert unstructured == "S3UnstructuredProvider"
+    assert s_vars["base_path"] == f"{bucket}/crawl-data/visits/{{table_name}}"
+    assert u_vars["base_path"] == f"{bucket}/crawl-data/data/{{filename}}"
+    for provider_vars in (s_vars, u_vars):
+        assert provider_vars["kwargs"] == {"endpoint_url": endpoint}
+
+
+@pytest.mark.parametrize(
+    "storage, message",
+    [
+        ({}, "Neither GCS nor S3 is configured"),
+        ({"GCS_BUCKET": "", "S3_BUCKET": ""}, "Neither GCS nor S3 is configured"),
+        ({"GCS_BUCKET": "a", "S3_BUCKET": "b"}, "Both GCS and S3 are configured"),
+    ],
+)
+def test_ambiguous_storage(crawl: Crawl, storage: dict[str, str], message: str) -> None:
+    result = crawl(storage=storage)
+    assert result.returncode == 1
+    assert message in result.stderr
+    assert result.events == []
