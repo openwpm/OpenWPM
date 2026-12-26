@@ -102,10 +102,22 @@ class SQLiteStorageProvider(StructuredStorageProvider):
         self._check_for_rollback()
         if interrupted:
             self.logger.warning("Visit with visit_id %d got interrupted", visit_id)
-            self.cur.execute("INSERT INTO incomplete_visits VALUES (?)", (visit_id,))
-        elif visit_id in self._rolled_back_visits:
+            try:
+                await self._mark_incomplete(visit_id)
+            except sqlite3.Error:
+                if not self.db.in_transaction:
+                    # The entry alone may still fit on a full disk
+                    self._check_for_rollback()
+                    await self._mark_incomplete(visit_id)
+                raise
+            return
+        if visit_id in self._rolled_back_visits:
             self._rolled_back_visits.remove(visit_id)
             raise RuntimeError("Records were rolled back")
+        await self.flush_cache()
+
+    async def _mark_incomplete(self, visit_id: VisitId) -> None:
+        self.cur.execute("INSERT INTO incomplete_visits VALUES (?)", (visit_id,))
         await self.flush_cache()
 
     async def shutdown(self) -> None:
