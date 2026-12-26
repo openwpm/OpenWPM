@@ -46,7 +46,10 @@ class LinkCountingCommand(BaseCommand):
 
 def get_screen_resolution(webdriver: Firefox) -> list[int]:
     """Returns the screen resolution [width, height] as seen by the page."""
-    return webdriver.execute_script("return [screen.width, screen.height];")
+    resolution: list[int] = webdriver.execute_script(
+        "return [screen.width, screen.height];"
+    )
+    return resolution
 
 
 class SetResolution(BaseCommand):

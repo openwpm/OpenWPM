@@ -89,12 +89,12 @@ class DumpProfileCommand(BaseCommand):
         manager_params: ManagerParamsInternal,
         extension_socket: ClientSocket,
     ) -> None:
+        assert browser_params.profile_path is not None
         # if this is a dump on close, close the webdriver and wait for checkpoint
         if self.close_webdriver:
             webdriver.close()
             sleep_until_sqlite_checkpoint(browser_params.profile_path)
 
-        assert browser_params.profile_path is not None
         dump_profile(
             browser_params.profile_path,
             self.tar_path,

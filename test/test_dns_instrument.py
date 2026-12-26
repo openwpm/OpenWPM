@@ -1,5 +1,4 @@
 from sqlite3 import Row
-from typing import cast
 from urllib.parse import urlparse
 
 from openwpm.utilities import db_utils
@@ -21,7 +20,7 @@ def test_name_resolution(
     manager.get(f"http://test.localhost:{server.port}")
     manager.close()
 
-    results = cast("list[Row]", db_utils.query_db(db, "SELECT * FROM dns_responses"))
+    results = db_utils.query_db(db, "SELECT * FROM dns_responses")
     result = results[0]
     assert isinstance(result, Row)
     assert result["used_address"] == "127.0.0.1"
@@ -76,7 +75,7 @@ def test_dns_failure_captured(
     manager.get("http://example.invalid/")
     manager.close()
 
-    results = cast("list[Row]", db_utils.query_db(db, "SELECT * FROM dns_responses"))
+    results = db_utils.query_db(db, "SELECT * FROM dns_responses")
     assert len(results) > 0, "No DNS responses captured for failed resolution"
     # Find the row for example.invalid
     dns_failure = [r for r in results if "example.invalid" in (r["hostname"] or "")]
@@ -118,13 +117,10 @@ def test_redirect_chain_dns(
         "/MAGIC_REDIRECT/hop2",
         "/test_pages/simple_b.html",
     ]
-    rows = cast(
-        "list[Row]",
-        db_utils.query_db(
-            db,
-            "SELECT * FROM dns_responses WHERE hostname = 'test.localhost' "
-            "ORDER BY time_stamp",
-        ),
+    rows = db_utils.query_db(
+        db,
+        "SELECT * FROM dns_responses WHERE hostname = 'test.localhost' "
+        "ORDER BY time_stamp",
     )
     chain_rows = [r for r in rows if urlparse(r["redirect_url"]).path in expected_paths]
 

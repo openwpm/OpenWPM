@@ -2,12 +2,13 @@ import logging
 import os
 import sys
 import traceback
+from typing import Any
 
 import multiprocess as mp
 import psutil
 
 
-def parse_traceback_for_sentry(tb):
+def parse_traceback_for_sentry(tb: list[str]) -> dict[str, str]:
     """Parse traceback to send Sentry-compatible strings
 
     Sentry appears to limit each `extra` string to 500 characters. This splits
@@ -36,11 +37,11 @@ def parse_traceback_for_sentry(tb):
 class Process(mp.Process):
     """Wrapper Process class that includes exception logging"""
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
         mp.Process.__init__(self, *args, **kwargs)
         self.logger = logging.getLogger("openwpm")
 
-    def run(self):
+    def run(self) -> None:
         # Enable coverage collection in child processes when COVERAGE_PROCESS_START is set
         if "COVERAGE_PROCESS_START" in os.environ:
             import coverage
@@ -66,7 +67,7 @@ class Process(mp.Process):
                     cov.stop()
                     cov.save()
 
-    def run_impl(self):
+    def run_impl(self) -> None:
         """Override this method in subclasses instead of run().
 
         The base implementation calls the target function (if provided),
@@ -76,7 +77,7 @@ class Process(mp.Process):
 
 
 def kill_process_and_children(
-    parent_process: psutil.Process, logger, timeout: int = 20
+    parent_process: psutil.Process, logger: logging.Logger, timeout: int = 20
 ) -> None:
     """Attempts to recursively kill the entire process tree under
     a given parent process"""
