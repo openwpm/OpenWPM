@@ -87,6 +87,11 @@ export class OpenWPMStealthChild extends JSWindowActorChild {
       innerWindowId: 0,
       browsingContextId: browsingContext?.id ?? 0,
       topBrowsingContextId: browsingContext?.top?.id ?? 0,
+      // Of a frame only. Its top-level document stays the same, except that a
+      // popup's initial about:blank hands its window to the first page.
+      topInnerWindowId:
+        browsingContext?.parentWindowContext?.topWindowContext.innerWindowId ??
+        0,
     };
     const sandbox = Cu.Sandbox(sandboxPrincipal(win), {
       sandboxName: "OpenWPM stealth instrument",
@@ -125,6 +130,7 @@ export class OpenWPMStealthChild extends JSWindowActorChild {
             payload,
             browsingContextId: realm.browsingContextId,
             topBrowsingContextId: realm.topBrowsingContextId,
+            topInnerWindowId: realm.topInnerWindowId,
             documentUrl: documentUrl(realm),
             innerWindowId: realm.innerWindowId,
           });

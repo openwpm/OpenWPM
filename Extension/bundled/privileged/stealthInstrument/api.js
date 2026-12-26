@@ -65,7 +65,6 @@ function tabState(tabId, extension) {
     ? {
         id: tab.id,
         windowId: tab.windowId,
-        url: tab.url,
         incognito: tab.incognito,
       }
     : null;
@@ -136,7 +135,17 @@ function resolveSender(data, senderPid, extension) {
     sender.frameId = attribution.frameId;
     attribution.tab =
       tabState(attribution.tabId, extension) ?? attribution.tab ?? null;
-    sender.tab = attribution.tab;
+    // Not the tab's URL, which a navigation changes before the old document's
+    // last records arrive. Undefined if the top-level document is unknown.
+    attribution.topLevelUrl =
+      (attribution.frameId === 0
+        ? sender.url
+        : WindowGlobalParent.getByInnerWindowId(data.topInnerWindowId)
+            ?.documentURI?.spec) ?? attribution.topLevelUrl;
+    sender.tab = attribution.tab && {
+      ...attribution.tab,
+      url: attribution.topLevelUrl,
+    };
   } catch (error) {
     console.error("OpenWPM: could not resolve stealth record sender", error);
   }

@@ -96,9 +96,8 @@ requires every legacy ``symbol`` among the mapped stealth ones.
   reads, or an argument's ``toString``) is recorded; legacy's re-entrancy guard
   drops it.
 
-Recorded values, failed sets and the ``top_level_url`` of navigated-away
-documents differ too (:ref:`stealth-residual-tells`), as does frame coverage
-(:ref:`frame attribution <stealth-frame-attribution>`).
+Recorded values and failed sets differ too (:ref:`stealth-residual-tells`), as
+does frame coverage (:ref:`frame attribution <stealth-frame-attribution>`).
 
 Shared-prototype members
 ~~~~~~~~~~~~~~~~~~~~~~~~

@@ -1235,15 +1235,16 @@ class TestStealthDeadRealm:
     ) -> None:
         rows = db_utils.query_db(
             observations[2],
-            "SELECT document_url, tab_id FROM javascript "
+            "SELECT document_url, tab_id, top_level_url FROM javascript "
             "WHERE symbol = 'HTMLCanvasElement.toDataURL' AND arguments = ?",
             (f'["image/png","dead_{tag}"]',),
             as_tuple=True,
         )
         assert len(rows) == 1, rows
-        url, tab_id = rows[0]
+        url, tab_id, top_level_url = rows[0]
         assert url == document or url.endswith(document), url
         if tag != "popup_closed":
+            assert top_level_url.endswith(DEAD_REALM_PAGE)
             top_tabs = db_utils.query_db(
                 observations[2],
                 "SELECT DISTINCT tab_id FROM javascript WHERE document_url LIKE ?",
@@ -1275,6 +1276,25 @@ class TestStealthDeadRealm:
             as_tuple=True,
         )
         assert top_tabs == [(tab_id,)], (top_tabs, tab_id)
+
+
+@pytest.mark.usefixtures("xpi", "server")
+def test_stealth_top_level_url_after_a_cross_site_navigation(
+    tmp_path: Path, server: ServerUrls
+) -> None:
+    """The page and its frame record calls while the tab leaves for another site."""
+    url = f"{server.base}/js_instrument/record_while_leaving.html"
+    params = _stealth_params(tmp_path)
+    provider = SQLiteStorageProvider(tmp_path / "crawl-data.sqlite")
+    with TaskManager(*params, provider, None) as manager:
+        manager.get(url + "?leave", sleep=3)
+    rows = db_utils.query_db(
+        tmp_path / "crawl-data.sqlite",
+        "SELECT DISTINCT frame_id != 0, top_level_url FROM javascript "
+        "WHERE document_url LIKE '%/record_while_leaving.html%'",
+        as_tuple=True,
+    )
+    assert set(rows) == {(0, url + "?pushed"), (1, url + "?pushed")}
 
 
 @pytest.mark.usefixtures("xpi", "server")
