@@ -36,7 +36,7 @@ jobs:
       - run: python demo.py --headless
   tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       matrix:
         group: [1, 2, 3, 4, 5, 6, 7]
