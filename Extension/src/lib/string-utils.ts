@@ -16,10 +16,18 @@ export const escapeLoneSurrogates = (str: string): string =>
     (unit) => "\\u" + unit.charCodeAt(0).toString(16),
   );
 
-export const escapeUrl = function (
+export function escapeUrl(url: string, stripDataUrlData?: boolean): string;
+export function escapeUrl(
+  url: string | undefined,
+  stripDataUrlData?: boolean,
+): string | undefined;
+export function escapeUrl(
   url: string | undefined,
   stripDataUrlData: boolean = true,
 ) {
+  if (url === undefined) {
+    return undefined;
+  }
   url = escapeString(url);
   // data:[<mediatype>][;base64],<data>
   if (
@@ -30,7 +38,7 @@ export const escapeUrl = function (
     url = url.substr(0, url.indexOf(",") + 1) + "<data-stripped>";
   }
   return url;
-};
+}
 
 // Base64 encoding, found on:
 // https://stackoverflow.com/questions/12710001/how-to-convert-uint8-array-to-base64-encoded-string/25644409#25644409

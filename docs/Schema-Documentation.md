@@ -56,9 +56,9 @@ update the description of the field here.
 | tab_id                       | int64  |          |             |
 | frame_id                     | int64  |          |             |
 | url                          | string | False    |             |
-| top_level_url                | string |          |             |
+| top_level_url                | string |          | NULL if Firefox names no document, as for subresources of a sandboxed top-level page. |
 | parent_frame_id              | int64  |          |             |
-| frame_ancestors              | string |          |             |
+| frame_ancestors              | string |          | NULL if Firefox does not supply them. |
 | method                       | string | False    |             |
 | referrer                     | string | False    |             |
 | headers                      | string | False    |             |
@@ -66,9 +66,9 @@ update the description of the field here.
 | is_XHR                       | bool   |          |             |
 | is_third_party_channel       | bool   |          |             |
 | is_third_party_to_top_window | bool   |          |             |
-| triggering_origin            | string |          |             |
-| loading_origin               | string |          |             |
-| loading_href                 | string |          |             |
+| triggering_origin            | string |          | NULL if Firefox names no origin: the crawler's own navigations and requests from opaque-origin (sandboxed, data:) documents. |
+| loading_origin               | string |          | NULL for top-level requests and for requests from opaque-origin (sandboxed, data:) documents. |
+| loading_href                 | string |          | NULL for top-level requests and for requests from opaque-origin (sandboxed, data:) documents. |
 | req_call_stack               | string |          |             |
 | resource_type                | string | False    |             |
 | post_body                    | string |          |             |

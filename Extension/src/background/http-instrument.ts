@@ -391,24 +391,17 @@ export class HttpInstrument {
     update.is_XHR = boolToInt(isXHR);
 
     // Grab the triggering and loading Principals
-    let triggeringOrigin;
-    let loadingOrigin;
     if (details.originUrl) {
-      const parsedOriginUrl = new URL(details.originUrl);
-      triggeringOrigin = parsedOriginUrl.origin;
+      update.triggering_origin = escapeString(
+        new URL(details.originUrl).origin,
+      );
     }
-    if (details.documentUrl) {
-      const parsedDocumentUrl = new URL(details.documentUrl);
-      loadingOrigin = parsedDocumentUrl.origin;
-    }
-    update.triggering_origin = escapeString(triggeringOrigin);
-    update.loading_origin = escapeString(loadingOrigin);
-
-    // loadingDocument's href
     // The loadingDocument is the document the element resides, regardless of
     // how the load was triggered.
-    const loadingHref = details.documentUrl;
-    update.loading_href = escapeString(loadingHref);
+    if (details.documentUrl) {
+      update.loading_origin = escapeString(new URL(details.documentUrl).origin);
+      update.loading_href = escapeString(details.documentUrl);
+    }
 
     // resourceType of the requesting node. This is set by the type of
     // node making the request (i.e. an <img src=...> node will set to type "image").
@@ -461,9 +454,11 @@ export class HttpInstrument {
     */
     update.top_level_url = escapeUrl(this.getDocumentUrlForRequest(details));
     update.parent_frame_id = details.parentFrameId;
-    update.frame_ancestors = escapeString(
-      JSON.stringify(details.frameAncestors),
-    );
+    if (details.frameAncestors) {
+      update.frame_ancestors = escapeString(
+        JSON.stringify(details.frameAncestors),
+      );
+    }
     this.dataReceiver.saveRecord("http_requests", update, visitId);
   }
 
@@ -487,15 +482,12 @@ export class HttpInstrument {
       // Url of the top-level document itself.
       return details.url;
     }
-    if (Object.prototype.hasOwnProperty.call(details, "frameAncestors")) {
+    if (details.frameAncestors?.length) {
       // In case of nested frames, retrieve url from top-most ancestor.
-      // If frameAncestors == [], request comes from the top-level-document.
-      return details.frameAncestors.length
-        ? details.frameAncestors[details.frameAncestors.length - 1].url
-        : details.documentUrl;
+      return details.frameAncestors[details.frameAncestors.length - 1].url;
     }
-    // type != 'main_frame' and frameAncestors == undefined
-    // For example service workers: https://bugzilla.mozilla.org/show_bug.cgi?id=1470537#c13
+    // If frameAncestors == [], request comes from the top-level-document.
+    // If frameAncestors == undefined, e.g. from a service worker: https://bugzilla.mozilla.org/show_bug.cgi?id=1470537#c13
     return details.documentUrl;
   }
 
