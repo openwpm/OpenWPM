@@ -252,7 +252,7 @@ Docker service.
 within the root OpenWPM directory:
 
 ```bash
-    docker build -f Dockerfile -t openwpm .
+    docker build --build-arg VERSION="$(git --git-dir=.git describe --tags --always)" -t openwpm .
 ```
 
 After a few minutes, the container is ready to use.
