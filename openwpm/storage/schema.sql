@@ -160,7 +160,7 @@ CREATE TABLE IF NOT EXISTS javascript(
 /*
 # storage_changes
 # storage_type: cookie, local, session
-# operation: set, remove, clear (local, session), snapshot (cookie export)
+# operation: set, remove, clear (local, session)
 # Cookies have no window, document or origin. A cookie removed with change_cause
 # "overwrite" is described by its replacement, whose value is in new_value.
 # Lone surrogates in local and session keys and values are written as \uXXXX.

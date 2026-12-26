@@ -124,15 +124,6 @@ export const getStorageController = function (): socket.SendingSocket | null {
   return storageController;
 };
 
-export const close = function () {
-  if (storageController != null) {
-    storageController.close();
-  }
-  if (logAggregator != null) {
-    logAggregator.close();
-  }
-};
-
 const makeLogJSON = function (lvl: number, msg: string) {
   const log_json = {
     name: "Extension-Logger",
@@ -145,19 +136,6 @@ const makeLogJSON = function (lvl: number, msg: string) {
     func: null,
   };
   return log_json;
-};
-
-export const logInfo = function (msg: string) {
-  // Always log to browser console
-  console.log(msg);
-
-  if (debugging) {
-    return;
-  }
-
-  // Log level INFO == 20 (https://docs.python.org/2/library/logging.html#logging-levels)
-  const log_json = makeLogJSON(20, msg);
-  logAggregator?.send(JSON.stringify(["EXT", JSON.stringify(log_json)]));
 };
 
 export const logDebug = function (msg: string) {
@@ -194,21 +172,8 @@ export const logError = function (msg: string) {
     return;
   }
 
-  // Log level INFO == 40 (https://docs.python.org/2/library/logging.html#logging-levels)
+  // Log level ERROR == 40 (https://docs.python.org/2/library/logging.html#logging-levels)
   const log_json = makeLogJSON(40, msg);
-  logAggregator?.send(JSON.stringify(["EXT", JSON.stringify(log_json)]));
-};
-
-export const logCritical = function (msg: string) {
-  // Always log to browser console
-  console.error(msg);
-
-  if (debugging) {
-    return;
-  }
-
-  // Log level CRITICAL == 50 (https://docs.python.org/2/library/logging.html#logging-levels)
-  const log_json = makeLogJSON(50, msg);
   logAggregator?.send(JSON.stringify(["EXT", JSON.stringify(log_json)]));
 };
 
@@ -222,12 +187,6 @@ interface InstrumentRecordFields {
   url?: string;
 }
 
-export const dataReceiver = {
-  saveRecord(instrument: string, record: object) {
-    console.log(instrument, record);
-  },
-};
-
 export const getVisitId = () => visitID;
 
 export const saveRecord = function (
@@ -239,7 +198,7 @@ export const saveRecord = function (
   fields.visit_id = visitId;
 
   if (!visitId && !debugging) {
-    // Navigations to about:blank can be triggered by OpenWPM. We drop those.
+    // Between visits, OpenWPM itself navigates to about:blank.
     if (instrument === "navigations" && fields.url === "about:blank") {
       logDebug(
         "Extension-" +
@@ -263,7 +222,6 @@ export const saveRecord = function (
   storageController?.send(JSON.stringify([instrument, record]));
 };
 
-// Stub for now
 export const saveContent = async function (
   content: string | Uint8Array,
   contentHash: string,

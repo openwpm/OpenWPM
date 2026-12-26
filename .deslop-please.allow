@@ -4,6 +4,7 @@ module-cycle openwpm/browser_manager,openwpm/task_manager
 tangle openwpm/browser_manager/BrowserManagerHandle,openwpm/task_manager/TaskManager
 field-leak openwpm/command_sequence/CommandSequence::reset
 wide-directory test/
+shallow-module openwpm/Extension/src/lib
 long-file test/test_stealth.py
 time-in-test test.crawler_harness.real_sleep
 time-in-test test.extension.test_request_memory.execute

@@ -2,7 +2,6 @@ import { DataReceiver } from "./data-receiver";
 import { escapeString, Uint8ToBase64 } from "./string-utils";
 
 export interface ParsedPostRequest {
-  post_headers?: any;
   post_body?: any;
   post_body_raw?: string;
 }

@@ -13,11 +13,9 @@ export interface DataReceiver {
    */
   saveRecord(instrument: string, record: object, visitId?: number | null): void;
   saveContent(content: string | Uint8Array, contentHash: string): Promise<void>;
-  logInfo(msg: string): void;
   logDebug(msg: string): void;
   logWarn(msg: string): void;
   logError(msg: string): void;
-  logCritical(msg: string): void;
 }
 
 /** An event handler's rejection loses its record and reaches no other log. */

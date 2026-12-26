@@ -64,13 +64,6 @@ const cookieColumns = (cookie: Cookie) => {
 
 export class CookieInstrument {
   private readonly dataReceiver: DataReceiver;
-  private onChangedListener:
-    | ((changeInfo: {
-        removed: boolean;
-        cookie: Cookie;
-        cause: OnChangedCause;
-      }) => Promise<void>)
-    | undefined;
 
   constructor(dataReceiver: DataReceiver) {
     this.dataReceiver = dataReceiver;
@@ -78,7 +71,7 @@ export class CookieInstrument {
 
   public run(crawlID: number) {
     // Instrument cookie changes
-    this.onChangedListener = async (changeInfo: {
+    const onChanged = async (changeInfo: {
       /** True if a cookie was removed. */
       removed: boolean;
       /** Information about the cookie that was set or removed. */
@@ -103,28 +96,6 @@ export class CookieInstrument {
       };
       this.dataReceiver.saveRecord("storage_changes", update);
     };
-    browser.cookies.onChanged.addListener(this.onChangedListener);
-  }
-
-  public async saveAllCookies(crawlID: number) {
-    const allCookies = await browser.cookies.getAll({});
-    await Promise.all(
-      allCookies.map((cookie: Cookie) => {
-        const update: StorageChangeRecord = {
-          operation: "snapshot",
-          new_value: escapeString(cookie.value),
-          browser_id: crawlID,
-          extension_session_uuid: extensionSessionUuid,
-          ...cookieColumns(cookie),
-        };
-        return this.dataReceiver.saveRecord("storage_changes", update);
-      }),
-    );
-  }
-
-  public cleanup() {
-    if (this.onChangedListener) {
-      browser.cookies.onChanged.removeListener(this.onChangedListener);
-    }
+    browser.cookies.onChanged.addListener(onChanged);
   }
 }

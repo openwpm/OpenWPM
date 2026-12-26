@@ -3,7 +3,7 @@ import { incrementedEventOrdinal } from "../lib/extension-session-event-ordinal"
 import { extensionSessionUuid } from "../lib/extension-session-uuid";
 import { HttpPostParser, ParsedPostRequest } from "../lib/http-post-parser";
 import { PendingRequest } from "../lib/pending-request";
-import { PendingResponse } from "../lib/pending-response";
+import { ResponseBodyListener } from "../lib/response-body-listener";
 import { boolToInt, escapeString, escapeUrl } from "../lib/string-utils";
 import { getTab } from "../lib/tabs";
 import { HttpRedirect, HttpRequest, HttpResponse } from "../schema";
@@ -52,25 +52,7 @@ export class HttpInstrument {
   private pendingRequests: {
     [requestId: string]: PendingRequest;
   } = {};
-  private pendingResponses: {
-    [requestId: string]: PendingResponse;
-  } = {};
-  // Assigned in run(); guarded before use in cleanup().
-  private onBeforeRequestListener?: (
-    details: browser.webRequest._OnBeforeRequestDetails,
-  ) => BlockingResponse;
-  private onBeforeSendHeadersListener?: (
-    details: browser.webRequest._OnBeforeSendHeadersDetails,
-  ) => void;
-  private onBeforeRedirectListener?: (
-    details: browser.webRequest._OnBeforeRedirectDetails,
-  ) => void;
-  private onCompletedListener?: (
-    details: browser.webRequest._OnCompletedDetails,
-  ) => void;
-  private onErrorOccurredListener?: (
-    details: browser.webRequest._OnErrorOccurredDetails,
-  ) => void;
+  private responseBodyListeners = new Map<string, ResponseBodyListener>();
 
   constructor(dataReceiver: typeof import("../loggingdb")) {
     this.dataReceiver = dataReceiver;
@@ -92,7 +74,7 @@ export class HttpInstrument {
      * Attach handlers to event listeners
      */
 
-    this.onBeforeRequestListener = (
+    const onBeforeRequest = (
       details: browser.webRequest._OnBeforeRequestDetails,
     ) => {
       const blockingResponseThatDoesNothing: BlockingResponse = {};
@@ -102,22 +84,23 @@ export class HttpInstrument {
       }
       const pendingRequest = this.getPendingRequest(details.requestId);
       pendingRequest.resolveOnBeforeRequestEventDetails(details);
-      const pendingResponse = this.getPendingResponse(details.requestId);
-      pendingResponse.resolveOnBeforeRequestEventDetails(details);
       if (this.shouldSaveContent(saveContentOption, details.type)) {
-        pendingResponse.addResponseResponseBodyListener(details);
+        this.responseBodyListeners.set(
+          details.requestId,
+          new ResponseBodyListener(details),
+        );
       }
       return blockingResponseThatDoesNothing;
     };
     browser.webRequest.onBeforeRequest.addListener(
-      this.onBeforeRequestListener,
+      onBeforeRequest,
       filter,
       this.isContentSavingEnabled(saveContentOption)
         ? ["requestBody", "blocking"]
         : ["requestBody"],
     );
 
-    this.onBeforeSendHeadersListener = (
+    const onBeforeSendHeaders = (
       baseDetails: browser.webRequest._OnBeforeSendHeadersDetails,
     ) => {
       // Firefox augments the event details with frameAncestors, which is not
@@ -141,12 +124,14 @@ export class HttpInstrument {
       );
     };
     browser.webRequest.onBeforeSendHeaders.addListener(
-      this.onBeforeSendHeadersListener,
+      onBeforeSendHeaders,
       filter,
       ["requestHeaders"],
     );
 
-    this.onBeforeRedirectListener = (details) => {
+    const onBeforeRedirect = (
+      details: browser.webRequest._OnBeforeRedirectDetails,
+    ) => {
       // Ignore requests made by extensions
       if (requestStemsFromExtension(details)) {
         return;
@@ -161,71 +146,41 @@ export class HttpInstrument {
         ),
       );
     };
-    browser.webRequest.onBeforeRedirect.addListener(
-      this.onBeforeRedirectListener,
-      filter,
-      ["responseHeaders"],
-    );
+    browser.webRequest.onBeforeRedirect.addListener(onBeforeRedirect, filter, [
+      "responseHeaders",
+    ]);
 
-    this.onCompletedListener = (details) => {
+    const onCompleted = (details: browser.webRequest._OnCompletedDetails) => {
       // Ignore requests made by extensions
       if (requestStemsFromExtension(details)) {
         return;
       }
-      const pendingResponse = this.getPendingResponse(details.requestId);
-      pendingResponse.resolveOnCompletedEventDetails(details);
+      const responseBodyListener = this.responseBodyListeners.get(
+        details.requestId,
+      );
       this.forgetRequest(details.requestId);
       logRejection(
         this.dataReceiver,
         "onCompleted",
         this.onCompletedHandler(
           details,
-          pendingResponse,
+          responseBodyListener,
           crawlID,
           incrementedEventOrdinal(),
           saveContentOption,
         ),
       );
     };
-    browser.webRequest.onCompleted.addListener(
-      this.onCompletedListener,
-      filter,
-      ["responseHeaders"],
-    );
+    browser.webRequest.onCompleted.addListener(onCompleted, filter, [
+      "responseHeaders",
+    ]);
 
-    this.onErrorOccurredListener = (details) => {
+    const onErrorOccurred = (
+      details: browser.webRequest._OnErrorOccurredDetails,
+    ) => {
       this.forgetRequest(details.requestId);
     };
-    browser.webRequest.onErrorOccurred.addListener(
-      this.onErrorOccurredListener,
-      filter,
-    );
-  }
-
-  public cleanup() {
-    if (this.onBeforeRequestListener) {
-      browser.webRequest.onBeforeRequest.removeListener(
-        this.onBeforeRequestListener,
-      );
-    }
-    if (this.onBeforeSendHeadersListener) {
-      browser.webRequest.onBeforeSendHeaders.removeListener(
-        this.onBeforeSendHeadersListener,
-      );
-    }
-    if (this.onBeforeRedirectListener) {
-      browser.webRequest.onBeforeRedirect.removeListener(
-        this.onBeforeRedirectListener,
-      );
-    }
-    if (this.onCompletedListener) {
-      browser.webRequest.onCompleted.removeListener(this.onCompletedListener);
-    }
-    if (this.onErrorOccurredListener) {
-      browser.webRequest.onErrorOccurred.removeListener(
-        this.onErrorOccurredListener,
-      );
-    }
+    browser.webRequest.onErrorOccurred.addListener(onErrorOccurred, filter);
   }
 
   private isContentSavingEnabled(saveContentOption: SaveContentOption) {
@@ -261,20 +216,13 @@ export class HttpInstrument {
     return this.pendingRequests[requestId];
   }
 
-  private getPendingResponse(requestId: string): PendingResponse {
-    if (!this.pendingResponses[requestId]) {
-      this.pendingResponses[requestId] = new PendingResponse();
-    }
-    return this.pendingResponses[requestId];
-  }
-
   /**
    * Not for redirects, whose next hop has the same request id. Handlers still
    * running hold on to their own entry.
    */
   private forgetRequest(requestId: string) {
     delete this.pendingRequests[requestId];
-    delete this.pendingResponses[requestId];
+    this.responseBodyListeners.delete(requestId);
   }
 
   /*
@@ -312,9 +260,8 @@ export class HttpInstrument {
     const current_time = new Date(details.timeStamp);
     update.time_stamp = current_time.toISOString();
 
-    let encodingType = "";
     let referrer = "";
-    const headers = [];
+    const headers: string[][] = [];
     let isOcsp = false;
     if (details.requestHeaders) {
       details.requestHeaders.map((requestHeader) => {
@@ -323,11 +270,11 @@ export class HttpInstrument {
         header_pair.push(escapeString(name));
         header_pair.push(escapeString(value));
         headers.push(header_pair);
-        if (name === "Content-Type") {
-          encodingType = value ?? "";
-          if (encodingType.includes("application/ocsp-request")) {
-            isOcsp = true;
-          }
+        if (
+          name === "Content-Type" &&
+          value?.includes("application/ocsp-request")
+        ) {
+          isOcsp = true;
         }
         if (name === "Referer") {
           referrer = value ?? "";
@@ -355,24 +302,6 @@ export class HttpInstrument {
           );
           const postObj: ParsedPostRequest = postParser.parsePostRequest();
 
-          // Add (POST) request headers from upload stream
-          if ("post_headers" in postObj) {
-            // Only store POST headers that we know and need. We may misinterpret POST data as headers
-            // as detection is based on "key:value" format (non-header POST data can be in this format as well)
-            const contentHeaders = [
-              "Content-Type",
-              "Content-Disposition",
-              "Content-Length",
-            ];
-            for (const name in postObj.post_headers) {
-              if (contentHeaders.includes(name)) {
-                const header_pair = [];
-                header_pair.push(escapeString(name));
-                header_pair.push(escapeString(postObj.post_headers[name]));
-                headers.push(header_pair);
-              }
-            }
-          }
           // we store POST body in JSON format, except when it's a string without a (key-value) structure
           if ("post_body" in postObj) {
             update.post_body = postObj.post_body;
@@ -409,49 +338,6 @@ export class HttpInstrument {
     // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/webRequest/ResourceType
     update.resource_type = details.type;
 
-    /*
-    // TODO: Refactor to corresponding webext logic or discard
-    const ThirdPartyUtil = Cc["@mozilla.org/thirdpartyutil;1"].getService(
-                           Ci.mozIThirdPartyUtil);
-    // Do third-party checks
-    // These specific checks are done because it's what's used in Tracking Protection
-    // See: http://searchfox.org/mozilla-central/source/netwerk/base/nsChannelClassifier.cpp#107
-    try {
-      const isThirdPartyChannel = ThirdPartyUtil.isThirdPartyChannel(details);
-      const topWindow = ThirdPartyUtil.getTopWindowForChannel(details);
-      const topURI = ThirdPartyUtil.getURIFromWindow(topWindow);
-      if (topURI) {
-        const topUrl = topURI.spec;
-        const channelURI = details.URI;
-        const isThirdPartyToTopWindow = ThirdPartyUtil.isThirdPartyURI(
-          channelURI,
-          topURI,
-        );
-        update.is_third_party_to_top_window = isThirdPartyToTopWindow;
-        update.is_third_party_channel = isThirdPartyChannel;
-      }
-    } catch (anError) {
-      // Exceptions expected for channels triggered or loading in a
-      // NullPrincipal or SystemPrincipal. They are also expected for favicon
-      // loads, which we attempt to filter. Depending on the naming, some favicons
-      // may continue to lead to error logs.
-      if (
-        update.triggering_origin !== "[System Principal]" &&
-        update.triggering_origin !== undefined &&
-        update.loading_origin !== "[System Principal]" &&
-        update.loading_origin !== undefined &&
-        !update.url.endsWith("ico")
-      ) {
-        this.dataReceiver.logError(
-          "Error while retrieving additional channel information for URL: " +
-          "\n" +
-          update.url +
-          "\n Error text:" +
-          JSON.stringify(anError),
-        );
-      }
-    }
-    */
     update.top_level_url = escapeUrl(this.getDocumentUrlForRequest(details));
     update.parent_frame_id = details.parentFrameId;
     if (details.frameAncestors) {
@@ -497,77 +383,9 @@ export class HttpInstrument {
     eventOrdinal: number,
   ) {
     const visitId = this.dataReceiver.getVisitId();
-    /*
-    console.log(
-      "onBeforeRedirectHandler (previously httpRequestHandler)",
-      details,
-      crawlID,
-    );
-    */
 
     // Save HTTP redirect events
     // Events are saved to the `http_redirects` table
-
-    /*
-    // TODO: Refactor to corresponding webext logic or discard
-    // Events are saved to the `http_redirects` table, and map the old
-    // request/response channel id to the new request/response channel id.
-    // Implementation based on: https://stackoverflow.com/a/11240627
-    const oldNotifications = details.notificationCallbacks;
-    let oldEventSink = null;
-    details.notificationCallbacks = {
-      QueryInterface: XPCOMUtils.generateQI([
-        Ci.nsIInterfaceRequestor,
-        Ci.nsIChannelEventSink,
-      ]),
-
-      getInterface(iid) {
-        // We are only interested in nsIChannelEventSink,
-        // return the old callbacks for any other interface requests.
-        if (iid.equals(Ci.nsIChannelEventSink)) {
-          try {
-            oldEventSink = oldNotifications.QueryInterface(iid);
-          } catch (anError) {
-            this.dataReceiver.logError(
-              "Error during call to custom notificationCallbacks::getInterface." +
-                JSON.stringify(anError),
-            );
-          }
-          return this;
-        }
-
-        if (oldNotifications) {
-          return oldNotifications.getInterface(iid);
-        } else {
-          throw Cr.NS_ERROR_NO_INTERFACE;
-        }
-      },
-
-      asyncOnChannelRedirect(oldChannel, newChannel, flags, callback) {
-
-        newChannel.QueryInterface(Ci.nsIHttpChannel);
-
-        const httpRedirect: HttpRedirect = {
-          browser_id: crawlID,
-          old_request_id: oldChannel.channelId,
-          new_request_id: newChannel.channelId,
-          time_stamp: new Date().toISOString(),
-        };
-        this.dataReceiver.saveRecord("http_redirects", httpRedirect);
-
-        if (oldEventSink) {
-          oldEventSink.asyncOnChannelRedirect(
-            oldChannel,
-            newChannel,
-            flags,
-            callback,
-          );
-        } else {
-          callback.onRedirectVerifyCallback(Cr.NS_OK);
-        }
-      },
-    };
-    */
 
     const responseStatus = details.statusCode;
     const responseStatusText = details.statusLine;
@@ -599,26 +417,20 @@ export class HttpInstrument {
    */
 
   private async logWithResponseBody(
-    pendingResponse: PendingResponse,
+    responseBodyListener: ResponseBodyListener | undefined,
     update: HttpResponse,
     visitId: number | null,
   ) {
     try {
-      const responseBodyListener = pendingResponse.responseBodyListener;
+      if (!responseBodyListener) {
+        throw new Error("No listener for this request");
+      }
       const respBody = await responseBodyListener.getResponseBody();
       const contentHash = await responseBodyListener.getContentHash();
       this.dataReceiver.saveContent(respBody, escapeString(contentHash));
       update.content_hash = contentHash;
       this.dataReceiver.saveRecord("http_responses", update, visitId);
     } catch (err) {
-      /*
-      // TODO: Refactor to corresponding webext logic or discard
-      dataReceiver.logError(
-        "Unable to retrieve response body." + JSON.stringify(aReason),
-      );
-      update.content_hash = "<error>";
-      dataReceiver.saveRecord("http_responses", update);
-      */
       const error = err instanceof Error ? err : new Error(String(err));
       this.dataReceiver.logError(
         `Unable to retrieve response body. ` +
@@ -632,21 +444,12 @@ export class HttpInstrument {
   // Instrument HTTP responses
   private async onCompletedHandler(
     details: browser.webRequest._OnCompletedDetails,
-    pendingResponse: PendingResponse,
+    responseBodyListener: ResponseBodyListener | undefined,
     crawlID: number,
     eventOrdinal: number,
     saveContent: SaveContentOption,
   ) {
     const visitId = this.dataReceiver.getVisitId();
-    /*
-    console.log(
-      "onCompletedHandler (previously httpRequestHandler)",
-      details,
-      crawlID,
-      saveContent,
-    );
-    */
-
     const tab = await getTab(details.tabId);
 
     const update = {} as HttpResponse;
@@ -695,7 +498,7 @@ export class HttpInstrument {
     update.location = parsedHeaders.location;
 
     if (this.shouldSaveContent(saveContent, details.type)) {
-      await this.logWithResponseBody(pendingResponse, update, visitId);
+      await this.logWithResponseBody(responseBodyListener, update, visitId);
     } else {
       this.dataReceiver.saveRecord("http_responses", update, visitId);
     }
