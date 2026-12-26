@@ -223,7 +223,9 @@ try:
         command_sequence.get(sleep=DWELL_TIME, timeout=TIMEOUT)
         manager.execute_command_sequence(command_sequence)
     manager.logger.info("Job queue finished, exiting.")
+    shutting_down = True
 except BaseException:
+    shutting_down = True
     # An unclosed manager's threads would keep the process alive
     if not manager.closing:
         manager.logger.error("Crawl aborted, shutting down", exc_info=True)

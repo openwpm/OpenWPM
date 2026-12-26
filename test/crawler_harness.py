@@ -105,6 +105,7 @@ class FakeManager:
             sigterm_during("submission")
 
     def close(self, relaxed: bool = True) -> None:
+        sigterm_during("close_start")
         with self.lock:
             self.closing = True
         sigterm_during("close")
