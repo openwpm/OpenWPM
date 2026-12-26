@@ -276,9 +276,6 @@ as CanvasBlocker.
   ``TRUNCATED``. Non-object arguments are always recorded.
 - **Assignments to getter-only properties** (``navigator.userAgent = x``) are
   not recorded; legacy records a ``set(failed)`` row.
-- **top_level_url of a navigated-away document.** A call through a member of a
-  navigated-away document is recorded with that document's ``document_url``
-  but the tab's current top-level URL.
 
 .. _stealth-performance:
 

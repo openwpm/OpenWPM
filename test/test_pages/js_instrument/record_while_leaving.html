@@ -1,0 +1,33 @@
+<!doctype html>
+<html>
+  <head>
+    <title>Records calls while its tab closes or, given ?leave, changes site</title>
+    <script>
+      const leave = location.search === "?leave";
+      const record = () => navigator.platform;
+      addEventListener("pagehide", record);
+      document.addEventListener("visibilitychange", record);
+      addEventListener("load", () => {
+        if (window !== top) {
+          return;
+        }
+        history.pushState(null, "", "?pushed");
+        navigator.userAgent;
+        if (leave) {
+          location.href = `http://127.0.0.1:${location.port}/test_pages/simple_a.html`;
+        }
+      });
+    </script>
+  </head>
+  <body>
+    <script>
+      if (window === top) {
+        document.body.append(
+          Object.assign(document.createElement("iframe"), {
+            src: "record_while_leaving.html",
+          }),
+        );
+      }
+    </script>
+  </body>
+</html>
