@@ -1,10 +1,13 @@
 import asyncio
+import base64
 import fcntl
+import gzip
+import io
 import logging
 import sqlite3
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import pandas as pd
 import pyarrow.parquet as pq
@@ -13,12 +16,12 @@ from multiprocess import Queue
 from pandas.testing import assert_frame_equal
 
 from openwpm.mp_logger import MPLogger
-from openwpm.storage import storage_controller
+from openwpm.storage import arrow_storage, storage_controller
 from openwpm.storage.in_memory_storage import (
     MemoryArrowProvider,
     MemoryStructuredProvider,
 )
-from openwpm.storage.local_storage import LocalArrowProvider
+from openwpm.storage.local_storage import LocalArrowProvider, LocalGzipProvider
 from openwpm.storage.sql_provider import SQLiteStorageProvider
 from openwpm.storage.storage_controller import (
     ACTION_TYPE_FINALIZE,
@@ -93,7 +96,7 @@ def test_arrow_provider(mp_logger: MPLogger, test_values: dt_test_values) -> Non
 @pytest.mark.pyonly
 def test_unencodable_string_is_stored(mp_logger: MPLogger, tmp_path: Path) -> None:
     """A lone surrogate (e.g. from a page-chosen JS string) cannot be encoded as
-    UTF-8. It must not drop the producer's connection, losing later records."""
+    UTF-8. Neither it nor the records after it may be lost."""
     db = tmp_path / "crawl-data.sqlite"
     controller_handle = StorageControllerHandle(SQLiteStorageProvider(db), None)
     controller_handle.launch()
@@ -316,7 +319,8 @@ async def test_bad_record_does_not_affect_later_flushes(
     assert sorted(callstacks["request_id"].to_pylist()) == [0, 1, 2]
     errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
     assert len(errors) == 1
-    assert "Lost 1 records for table callstacks and visit_id -1" in errors[0]
+    assert "Lost data of visit_id -1" in errors[0]
+    assert "Lost 1 records for table callstacks" in caplog.text
 
 
 @pytest.mark.pyonly
@@ -506,3 +510,234 @@ def test_unread_statuses_do_not_block_exit(
     assert isinstance(process, Process)
     process.join(20)
     assert process.exitcode == 0
+
+
+async def shut_down(controller: StorageController, visits: int) -> List[Any]:
+    completion_queue_task = asyncio.create_task(controller.update_completion_queue())
+    await asyncio.wait_for(controller.shutdown(completion_queue_task), timeout=20)
+    return [controller.completion_queue.get(timeout=5) for _ in range(visits)]
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider_name", ["sqlite", "arrow"])
+async def test_visit_that_lost_a_record_is_incomplete(
+    caplog: pytest.LogCaptureFixture, tmp_path: Path, provider_name: str
+) -> None:
+    db = tmp_path / "crawl.sqlite"
+    provider: StructuredStorageProvider = (
+        SQLiteStorageProvider(db)
+        if provider_name == "sqlite"
+        else LocalArrowProvider(tmp_path)
+    )
+    await provider.init()
+    controller = StorageController(provider, None, Queue(), Queue(), Queue())
+
+    async def store(visit_id: int, table: str = "callstacks", **data: Any) -> None:
+        row = {"visit_id": visit_id, "browser_id": 1, **data}
+        await controller.store_record(TableName(table), VisitId(visit_id), row)
+
+    for visit_id in range(1, 5):
+        await store(visit_id, request_id=visit_id)
+    await store(2, request_id=2**70)
+    await store(3, table="no_schema")
+    for visit_id in range(1, 5):
+        await controller._handle_meta(VisitId(visit_id), FINALIZE)
+    for visit_id in (3, 4):  # After their finalize
+        await store(visit_id, request_id=2**70)
+
+    completed = await shut_down(controller, 4)
+    assert sorted(completed) == [(1, True), (2, False), (3, False), (4, False)]
+    if provider_name == "sqlite":
+        with sqlite3.connect(db) as con:
+            incomplete = [v for (v,) in con.execute("SELECT * FROM incomplete_visits")]
+    else:
+        table = pq.read_table(tmp_path / "incomplete_visits")
+        incomplete = table["visit_id"].to_pylist()
+    assert sorted(incomplete) == [2, 3, 4]
+    assert "Lost 1 record for table no_schema" in caplog.text
+
+
+@pytest.mark.pyonly
+def test_failed_message_does_not_end_the_connection(tmp_path: Path) -> None:
+    class FlakyProvider(LocalGzipProvider):
+        failed = False
+
+        def _compress(self, blob: bytes) -> io.BytesIO:  # type: ignore[override]
+            compressed = super()._compress(blob)
+            if blob == b"bad" and not self.failed:
+                self.failed = True
+                compressed.close()  # Fails once the file is open
+            return compressed
+
+    handle = StorageControllerHandle(
+        LocalArrowProvider(tmp_path), FlakyProvider(tmp_path)
+    )
+    handle.launch()
+    assert handle.listener_address is not None
+    sock = DataSocket(handle.listener_address, "Test")
+    sock.socket.send(5)  # Malformed
+    # Visit 3 refers to a file sent before
+    for visit_id, content_hash, send in [
+        (1, "good", True),
+        (2, "bad", True),
+        (3, "bad", False),
+        (4, "other", True),
+        (5, "bad", True),
+    ]:
+        if send:
+            content = base64.b64encode(content_hash.encode()).decode()
+            sock.socket.send(("page_content", (content, content_hash)))
+        row = {"browser_id": 1, **COOKIE_CHANGE, "new_value_hash": content_hash}
+        sock.store_record(TableName("storage_changes"), VisitId(visit_id), row)
+        sock.finalize_visit_id(VisitId(visit_id), True)
+    sock.close()
+    handle.shutdown()
+    completed = handle.get_new_completed_visits()
+    assert sorted(completed) == [
+        (1, True),
+        (2, False),
+        (3, False),
+        (4, True),
+        (5, True),
+    ]
+    assert pq.read_table(tmp_path / "storage_changes").num_rows == 5
+    for name in ("good", "bad", "other"):
+        content = gzip.decompress((tmp_path / f"{name}.zip").read_bytes()).decode()
+        assert content == name
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+async def test_interrupted_visit_with_a_bad_value_is_flushed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(arrow_storage, "CACHE_SIZE", 0)
+    provider = LocalArrowProvider(tmp_path)
+    await provider.init()
+    controller = StorageController(provider, None, Queue(), Queue(), Queue())
+    visit_id = VisitId(1)
+    row = {"visit_id": visit_id, "browser_id": 1}
+    await controller.store_record(TableName("crawl_history"), visit_id, {**row})
+    bad_row = {**row, "request_id": 2**70}
+    await controller.store_record(TableName("callstacks"), visit_id, bad_row)
+    await controller._handle_meta(visit_id, {**FINALIZE, "success": False})
+
+    ((_, token, _),) = controller.finalize_tasks
+    assert token is not None
+    for table in ("crawl_history", "incomplete_visits"):
+        assert pq.read_table(tmp_path / table)["visit_id"].to_pylist() == [visit_id]
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+async def test_dict_in_a_hash_column(tmp_path: Path) -> None:
+    provider = SQLiteStorageProvider(tmp_path / "crawl.sqlite")
+    await provider.init()
+    provider.execute_statement("CREATE TABLE custom (visit_id INTEGER, a_hash TEXT)")
+    controller = StorageController(provider, None, Queue(), Queue(), Queue())
+    row = {"visit_id": 1, "a_hash": {"sha256": "x"}}
+    await controller.store_record(TableName("custom"), VisitId(1), row)
+    await controller._handle_meta(VisitId(1), FINALIZE)
+    assert await shut_down(controller, 1) == [(1, True)]
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+async def test_visit_finalized_during_shutdown_is_reported(
+    tmp_path: Path,
+) -> None:
+    provider = SQLiteStorageProvider(tmp_path / "crawl.sqlite")
+    await provider.init()
+    controller = StorageController(provider, None, Queue(), Queue(), Queue())
+    controller.shutdown_queue.put(SHUTDOWN_SIGNAL)
+    await controller.should_shutdown()
+    completion_queue_task = asyncio.create_task(controller.update_completion_queue())
+    await asyncio.sleep(0)
+    # Handlers go on until their clients have closed
+    row = {"visit_id": 1, "browser_id": 1, "request_id": 1}
+    await controller.store_record(TableName("callstacks"), VisitId(1), row)
+    await controller._handle_meta(VisitId(1), FINALIZE)
+    await asyncio.wait_for(controller.shutdown(completion_queue_task), timeout=20)
+    assert controller.completion_queue.get(timeout=5) == (VisitId(1), True)
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+async def test_late_record_lost_during_the_finalize(tmp_path: Path) -> None:
+    finalizing = asyncio.Event()
+    resume = asyncio.Event()
+
+    class BlockingProvider(SQLiteStorageProvider):
+        async def finalize_visit_id(
+            self, visit_id: VisitId, interrupted: bool = False
+        ) -> None:
+            if not finalizing.is_set():
+                finalizing.set()
+                await resume.wait()
+            await super().finalize_visit_id(visit_id, interrupted)
+
+    provider = BlockingProvider(tmp_path / "crawl.sqlite")
+    await provider.init()
+    controller = StorageController(provider, None, Queue(), Queue(), Queue())
+    visit_id = VisitId(1)
+    table = TableName("callstacks")
+    row = {"visit_id": visit_id, "browser_id": 1}
+    await controller.store_record(table, visit_id, {**row, "request_id": 1})
+    finalize = asyncio.create_task(controller._handle_meta(visit_id, FINALIZE))
+    await finalizing.wait()
+    await controller.store_record(table, visit_id, {**row, "request_id": 2**70})
+    await asyncio.gather(*controller._late_flush_tasks)
+    resume.set()
+    await finalize
+
+    assert await shut_down(controller, 1) == [(visit_id, False)]
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "next_call", ["store_record", "flush_cache", "finalize_visit_id"]
+)
+async def test_rollback_fails_all_visits_in_the_transaction(
+    tmp_path: Path, next_call: str
+) -> None:
+    db = tmp_path / "crawl.sqlite"
+    provider = SQLiteStorageProvider(db)
+    await provider.init()
+    controller = StorageController(provider, None, Queue(), Queue(), Queue())
+
+    async def store(visit_id: int, site_url: str = "https://example.com") -> None:
+        row = {"visit_id": visit_id, "browser_id": 1, "site_url": site_url}
+        table = TableName("site_visits")
+        await controller.store_record(table, VisitId(visit_id), row)
+        await asyncio.wait(controller.store_record_tasks[VisitId(visit_id)])
+
+    await store(1)
+    await controller._handle_meta(VisitId(1), FINALIZE)
+    await store(2)
+    (pages,) = provider.db.execute("PRAGMA page_count").fetchone()
+    provider.db.execute(f"PRAGMA max_page_count = {pages}")
+    await store(3, site_url="x" * 10**7)
+    assert not provider.db.in_transaction
+    if next_call == "store_record":
+        await store(4)
+    elif next_call == "flush_cache":
+        await provider.flush_cache()
+    await controller._handle_meta(VisitId(2), FINALIZE)
+    if next_call != "store_record":
+        await store(4)
+    for visit_id in (3, 4):
+        await controller._handle_meta(VisitId(visit_id), FINALIZE)
+
+    assert await shut_down(controller, 4) == [
+        (1, True),
+        (2, False),
+        (3, False),
+        (4, True),
+    ]
+    with sqlite3.connect(db) as con:
+        saved = con.execute("SELECT visit_id FROM site_visits")
+        assert sorted(saved) == [(1,), (4,)]
+        incomplete = con.execute("SELECT * FROM incomplete_visits")
+        assert sorted(incomplete) == [(2,), (3,)]

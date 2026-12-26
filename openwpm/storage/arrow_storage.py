@@ -84,7 +84,10 @@ class ArrowProvider(StructuredStorageProvider):
         records[table].append(record)
 
     def _create_batch(self, visit_id: VisitId) -> None:
-        """Create record batches for all records from `visit_id`"""
+        """Create record batches for all records from `visit_id`
+
+        :raises ExceptionGroup: if tables could not be converted, after the others were
+        """
         if visit_id not in self._records:
             # A concurrent finalize of the same visit already took its records,
             # e.g. a late record racing the visit's first finalize.
@@ -92,6 +95,7 @@ class ArrowProvider(StructuredStorageProvider):
             return
         # Take the records first: any left behind would be batched again by the
         # visit's next finalize.
+        errors = []
         for table_name, data in self._records.pop(visit_id).items():
             try:
                 batches = [
@@ -109,17 +113,13 @@ class ArrowProvider(StructuredStorageProvider):
                     "Successfully created batch for table %s and "
                     "visit_id %s" % (table_name, visit_id)
                 )
-            except Exception:
+            except Exception as e:
                 # Bad values raise ArrowInvalid, ValueError or OverflowError,
                 # depending on the value.
-                self.logger.error(
-                    "Lost %d records for table %s and visit_id %d: "
-                    "could not create a record batch",
-                    len(data),
-                    table_name,
-                    visit_id,
-                    exc_info=True,
-                )
+                e.add_note(f"Lost {len(data)} records for table {table_name}")
+                errors.append(e)
+        if errors:
+            raise ExceptionGroup("Could not create all record batches", errors)
 
     def _is_cache_full(self) -> bool:
         for batches in self._batches.values():

@@ -3,15 +3,8 @@ import logging
 import os
 import sqlite3
 from pathlib import Path
-from sqlite3 import (
-    Connection,
-    Cursor,
-    IntegrityError,
-    InterfaceError,
-    OperationalError,
-    ProgrammingError,
-)
-from typing import Any, Dict, List, Tuple
+from sqlite3 import Connection, Cursor
+from typing import Any, Dict, List, Set, Tuple
 
 from openwpm.types import VisitId
 
@@ -29,6 +22,9 @@ class SQLiteStorageProvider(StructuredStorageProvider):
         self.db_path = db_path
         self._sql_counter = 0
         self._sql_commit_time = 0
+        # All visits share one transaction
+        self._uncommitted_visits: Set[VisitId] = set()
+        self._rolled_back_visits: Set[VisitId] = set()
         self.logger = logging.getLogger("openwpm")
 
     async def init(self) -> None:
@@ -47,8 +43,16 @@ class SQLiteStorageProvider(StructuredStorageProvider):
             self.db.execute("ALTER TABLE javascript ADD COLUMN receiver TEXT")
         self.db.commit()
 
+    def _check_for_rollback(self) -> None:
+        """SQLite itself rolls back on some errors, e.g. a full disk"""
+        if not self.db.in_transaction:
+            self._rolled_back_visits |= self._uncommitted_visits
+            self._uncommitted_visits.clear()
+
     async def flush_cache(self) -> None:
+        self._check_for_rollback()
         self.db.commit()
+        self._uncommitted_visits.clear()
 
     async def store_record(
         self, table: TableName, visit_id: VisitId, record: Dict[str, Any]
@@ -57,6 +61,7 @@ class SQLiteStorageProvider(StructuredStorageProvider):
         The storing might not happen immediately
         """
         assert self.cur is not None
+        self._check_for_rollback()
         statement, args = self._generate_insert(table=table, data=record)
         for i in range(len(args)):
             if isinstance(args[i], bytes):
@@ -65,19 +70,9 @@ class SQLiteStorageProvider(StructuredStorageProvider):
                 args[i] = str(args[i])
             elif type(args[i]) == dict:
                 args[i] = json.dumps(args[i])
-        try:
-            self.cur.execute(statement, args)
-            self._sql_counter += 1
-        except (
-            OperationalError,
-            ProgrammingError,
-            IntegrityError,
-            InterfaceError,
-        ) as e:
-            self.logger.error(
-                "Unsupported record:\n%s\n%s\n%s\n%s\n"
-                % (type(e), e, statement, repr(args))
-            )
+        self.cur.execute(statement, args)
+        self._uncommitted_visits.add(visit_id)
+        self._sql_counter += 1
 
     @staticmethod
     def _generate_insert(
@@ -104,10 +99,14 @@ class SQLiteStorageProvider(StructuredStorageProvider):
     async def finalize_visit_id(
         self, visit_id: VisitId, interrupted: bool = False
     ) -> None:
+        self._check_for_rollback()
         if interrupted:
             self.logger.warning("Visit with visit_id %d got interrupted", visit_id)
             self.cur.execute("INSERT INTO incomplete_visits VALUES (?)", (visit_id,))
-        self.db.commit()
+        elif visit_id in self._rolled_back_visits:
+            self._rolled_back_visits.remove(visit_id)
+            raise RuntimeError("Records were rolled back")
+        await self.flush_cache()
 
     async def shutdown(self) -> None:
         self.db.commit()

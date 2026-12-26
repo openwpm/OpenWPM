@@ -217,6 +217,10 @@ update the description of the field here.
 
 ## incomplete_visits
 
+Visits that were interrupted, or of which a record or a saved file was lost.
+Their `CommandSequence` callback gets `False`, unless the loss came after it ran.
+If the disk is full, a visit may be missing here although its callback got `False`.
+
 | Column Name | Type   | nullable | Description |
 | ----------- | ------ | -------- | ----------- |
 | visit_id    | int64  | False    |             |
