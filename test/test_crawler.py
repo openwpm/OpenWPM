@@ -149,6 +149,24 @@ def test_sigterm_does_not_interrupt_close_after_error(crawl: Crawl) -> None:
     assert [e["relaxed"] for e in result.named("closed")] == [False]
 
 
+@pytest.mark.parametrize(
+    "storage",
+    [
+        {"GCS_BUCKET": "", "GCP_PROJECT": "project"},
+        {"GCS_BUCKET": "", "GCP_AUTH_TOKEN": "cloud"},
+        {"GCP_PROJECT": "project", "GCP_AUTH_TOKEN": ""},
+    ],
+)
+def test_empty_gcs_variables(crawl: Crawl, storage: dict[str, str]) -> None:
+    result = crawl(storage=storage)
+    assert result.returncode == 0, result.stderr
+    (init,) = result.named("init")
+    for name, provider_vars in init["storage"]:
+        assert name.startswith("Gcs")
+        assert provider_vars["base_path"].startswith("openwpm-crawls/crawl-data/")
+        assert provider_vars["token"] == "cloud"
+
+
 def test_gcs(crawl: Crawl) -> None:
     result = crawl(storage={"GCS_BUCKET": "bucket", "GCP_PROJECT": "project"})
     assert result.returncode == 0, result.stderr
@@ -169,6 +187,11 @@ def test_gcs(crawl: Crawl) -> None:
         ({"S3_BUCKET": "bucket"}, "bucket", None),
         ({"S3_ENDPOINT": "http://s3:9090"}, "openwpm-crawls", "http://s3:9090"),
         ({"S3_BUCKET": "bucket", "S3_ENDPOINT": ""}, "bucket", None),
+        (
+            {"S3_BUCKET": "", "S3_ENDPOINT": "http://s3:9090"},
+            "openwpm-crawls",
+            "http://s3:9090",
+        ),
     ],
 )
 def test_s3(
