@@ -24,7 +24,6 @@ TARGET = "javascript_cookies"
 RECORD_TYPES = {
     "set": "added-or-changed",
     "remove": "deleted",
-    "snapshot": "manual-export",
 }
 
 SQL_TABLE = f"""CREATE TABLE {TARGET}(

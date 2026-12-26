@@ -40,20 +40,10 @@ export const transformWebNavigationBaseEventDetailsToOpenWPMSchema = async (
 };
 
 export class NavigationInstrument {
-  public static navigationId(
-    processId: number | undefined,
-    tabId: number,
-    frameId: number,
-  ): string {
-    return `${processId}-${tabId}-${frameId}`;
+  public static navigationId(tabId: number, frameId: number): string {
+    return `${tabId}-${frameId}`;
   }
   private readonly dataReceiver: DataReceiver;
-  private onBeforeNavigateListener?: (
-    details: WebNavigationOnBeforeNavigateEventDetails,
-  ) => void;
-  private onCommittedListener?: (
-    details: WebNavigationOnCommittedEventDetails,
-  ) => void;
   private pendingNavigations: {
     [navigationId: string]: PendingNavigation;
   } = {};
@@ -67,7 +57,6 @@ export class NavigationInstrument {
       details: WebNavigationOnBeforeNavigateEventDetails,
     ) => {
       const navigationId = NavigationInstrument.navigationId(
-        details.processId,
         details.tabId,
         details.frameId,
       );
@@ -84,21 +73,18 @@ export class NavigationInstrument {
       ).toISOString();
       pendingNavigation.resolveOnBeforeNavigateEventNavigation(navigation);
     };
-    this.onBeforeNavigateListener = (details) =>
+    browser.webNavigation.onBeforeNavigate.addListener((details) =>
       logRejection(
         this.dataReceiver,
         "onBeforeNavigate",
         onBeforeNavigate(details),
-      );
-    browser.webNavigation.onBeforeNavigate.addListener(
-      this.onBeforeNavigateListener,
+      ),
     );
     const onCommitted = async (
       details: WebNavigationOnCommittedEventDetails,
     ) => {
       const visitId = this.dataReceiver.getVisitId();
       const navigationId = NavigationInstrument.navigationId(
-        details.processId,
         details.tabId,
         details.frameId,
       );
@@ -135,22 +121,9 @@ export class NavigationInstrument {
 
       this.dataReceiver.saveRecord("navigations", navigation, visitId);
     };
-    this.onCommittedListener = (details) =>
-      logRejection(this.dataReceiver, "onCommitted", onCommitted(details));
-    browser.webNavigation.onCommitted.addListener(this.onCommittedListener);
-  }
-
-  public cleanup() {
-    if (this.onBeforeNavigateListener) {
-      browser.webNavigation.onBeforeNavigate.removeListener(
-        this.onBeforeNavigateListener,
-      );
-    }
-    if (this.onCommittedListener) {
-      browser.webNavigation.onCommitted.removeListener(
-        this.onCommittedListener,
-      );
-    }
+    browser.webNavigation.onCommitted.addListener((details) =>
+      logRejection(this.dataReceiver, "onCommitted", onCommitted(details)),
+    );
   }
 
   private instantiatePendingNavigation(

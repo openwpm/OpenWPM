@@ -180,7 +180,7 @@ export interface StorageChangeRecord {
   storage_type: "cookie" | "local" | "session";
   origin?: string;
   partition_key?: string;
-  operation: "set" | "remove" | "clear" | "snapshot";
+  operation: "set" | "remove" | "clear";
   key?: string;
   key_full_length?: number;
   old_value?: string;

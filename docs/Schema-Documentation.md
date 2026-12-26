@@ -77,6 +77,8 @@ update the description of the field here.
 
 ## http_responses
 
+An aborted response has no row, e.g. one still open when its tab closes. A keepalive response that completes later is in the visit running then.
+
 | Column Name            | Type   | nullable | Description |
 | ---------------------- | ------ | -------- | ----------- |
 | incognito              | int32  |          |             |
@@ -152,6 +154,8 @@ update the description of the field here.
 
 ## javascript_cookies
 
+Replaced by `storage_changes` (see `openwpm/storage/schema.sql`), from which `openwpm.utilities.rebuild_javascript_cookies` rebuilds it.
+
 | Column Name            | Type   | nullable | Description |
 | ---------------------- | ------ | -------- | ----------- |
 | crawl_id               | uint32 |          |             |
@@ -177,6 +181,8 @@ update the description of the field here.
 
 ## navigations
 
+Every complete visit includes a navigation to `about:blank` by OpenWPM, in the tab it opens at the end.
+
 | Column Name                   | Type   | nullable | Description |
 | ----------------------------- | ------ | -------- | ----------- |
 | incognito                     | int32  |          |             |
@@ -184,7 +190,7 @@ update the description of the field here.
 | visit_id                      | int64  |          |             |
 | instance_id                   | uint32 | False    |             |
 | extension_session_uuid        | string |          |             |
-| process_id                    | int64  |          |             |
+| process_id                    | int64  |          | Always NULL: Firefox does not supply it. |
 | window_id                     | int64  |          |             |
 | tab_id                        | int64  |          |             |
 | tab_opener_tab_id             | int64  |          |             |

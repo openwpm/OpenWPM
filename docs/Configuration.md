@@ -424,8 +424,8 @@ page load that are **not** reflected back into the seed profile.
 Response body content
 
 - Saves all files encountered during the crawl to a `LevelDB`
-    database de-duplicated by the md5 hash of the content.
-- The `content_hash` column of the `http_responses` table contains the md5
+    database de-duplicated by the SHA-256 hash of the content.
+- The `content_hash` column of the `http_responses` table contains the SHA-256
     hash for each script, and can be used to do content lookups in the
     LevelDB content database.
 - NOTE: this instrumentation may lead to performance issues when a large

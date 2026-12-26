@@ -216,7 +216,6 @@ CHANGES = [
     _cookie(),
     _cookie(operation="remove", new_value=None, old_value="gone"),
     _cookie(operation="remove", change_cause="overwrite", new_value="next"),
-    _cookie(operation="snapshot", change_cause=None, event_ordinal=None),
     {
         "browser_id": 1,
         "visit_id": 7,
@@ -232,7 +231,6 @@ REBUILT = [
     ("added-or-changed", "explicit", "value", 3),
     ("deleted", "explicit", "gone", 3),
     ("deleted", "overwrite", "next", 3),
-    ("manual-export", None, "value", None),
 ]
 
 

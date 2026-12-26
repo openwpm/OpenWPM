@@ -145,15 +145,9 @@ interface InstrumentMessage {
 
 document.addEventListener(eventId, (e: Event) => {
   // pass these on to the background page
-  const msgs = (e as CustomEvent<InstrumentMessage | InstrumentMessage[]>)
-    .detail;
-  if (Array.isArray(msgs)) {
-    msgs.forEach((msg) => {
-      emitMsg(msg.type, msg.content);
-    });
-  } else {
-    emitMsg(msgs.type, msgs.content);
-  }
+  (e as CustomEvent<InstrumentMessage[]>).detail.forEach((msg) => {
+    emitMsg(msg.type, msg.content);
+  });
 });
 
 export const injectJavascriptInstrumentPageScript = (

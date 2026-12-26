@@ -40,7 +40,6 @@ const toBytes = (data: string | Uint8Array<ArrayBuffer>) =>
 
 export class WebStorageInstrument {
   private readonly dataReceiver: DataReceiver;
-  private onChangedListener?: (change: StorageChange) => void;
   /** Hashes of the blobs sent last, most recent at the end. */
   private readonly sentHashes = new Set<string>();
 
@@ -49,7 +48,7 @@ export class WebStorageInstrument {
   }
 
   public async run(crawlID: number, inlineLimit: number | null) {
-    this.onChangedListener = (change) => {
+    const onChanged = (change: StorageChange) => {
       const oldValue = this.storeValue(change.oldValue, inlineLimit);
       const newValue = this.storeValue(change.newValue, inlineLimit);
       const update: StorageChangeRecord = {
@@ -77,7 +76,7 @@ export class WebStorageInstrument {
       };
       this.dataReceiver.saveRecord("storage_changes", update);
     };
-    browser.storageInstrument.onChanged.addListener(this.onChangedListener);
+    browser.storageInstrument.onChanged.addListener(onChanged);
     await browser.storageInstrument.enable(
       MAX_LENGTH,
       inlineLimit === null ? MAX_LENGTH : null,
@@ -112,13 +111,5 @@ export class WebStorageInstrument {
       this.sentHashes.delete(this.sentHashes.values().next().value!);
     }
     return hash;
-  }
-
-  public cleanup() {
-    if (this.onChangedListener) {
-      browser.storageInstrument.onChanged.removeListener(
-        this.onChangedListener,
-      );
-    }
   }
 }

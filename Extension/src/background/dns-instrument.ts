@@ -16,10 +16,6 @@ const DNS_ERROR_STRINGS = ["NS_ERROR_UNKNOWN_HOST"];
 
 export class DnsInstrument {
   private readonly dataReceiver: DataReceiver;
-  private onHeadersReceivedListener:
-    ((details: WebRequestOnHeadersReceivedDetails) => void) | undefined;
-  private onErrorOccurredListener:
-    ((details: WebRequestOnErrorOccurredDetails) => void) | undefined;
 
   constructor(dataReceiver: DataReceiver) {
     this.dataReceiver = dataReceiver;
@@ -42,9 +38,7 @@ export class DnsInstrument {
     /*
      * Attach handlers to event listeners
      */
-    this.onHeadersReceivedListener = (
-      details: WebRequestOnHeadersReceivedDetails,
-    ) => {
+    const onHeadersReceived = (details: WebRequestOnHeadersReceivedDetails) => {
       // Ignore requests made by extensions
       if (requestStemsFromExtension(details)) {
         return;
@@ -57,14 +51,9 @@ export class DnsInstrument {
       );
     };
 
-    browser.webRequest.onHeadersReceived.addListener(
-      this.onHeadersReceivedListener,
-      filter,
-    );
+    browser.webRequest.onHeadersReceived.addListener(onHeadersReceived, filter);
 
-    this.onErrorOccurredListener = (
-      details: WebRequestOnErrorOccurredDetails,
-    ) => {
+    const onErrorOccurred = (details: WebRequestOnErrorOccurredDetails) => {
       // Ignore requests made by extensions
       if (requestStemsFromExtension(details)) {
         return;
@@ -81,23 +70,7 @@ export class DnsInstrument {
       this.onErrorOccurredDnsHandler(details, crawlID);
     };
 
-    browser.webRequest.onErrorOccurred.addListener(
-      this.onErrorOccurredListener,
-      filter,
-    );
-  }
-
-  public cleanup() {
-    if (this.onHeadersReceivedListener) {
-      browser.webRequest.onHeadersReceived.removeListener(
-        this.onHeadersReceivedListener,
-      );
-    }
-    if (this.onErrorOccurredListener) {
-      browser.webRequest.onErrorOccurred.removeListener(
-        this.onErrorOccurredListener,
-      );
-    }
+    browser.webRequest.onErrorOccurred.addListener(onErrorOccurred, filter);
   }
 
   private async onHeadersReceivedDnsHandler(
