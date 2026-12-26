@@ -741,3 +741,44 @@ async def test_rollback_fails_all_visits_in_the_transaction(
         assert sorted(saved) == [(1,), (4,)]
         incomplete = con.execute("SELECT * FROM incomplete_visits")
         assert sorted(incomplete) == [(2,), (3,)]
+
+
+class FullDiskConnection(sqlite3.Connection):
+    disk_full = False
+
+    def commit(self) -> None:
+        if self.disk_full:
+            self.disk_full = False
+            self.rollback()
+            raise sqlite3.OperationalError("database or disk is full")
+        super().commit()
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+async def test_rolled_back_commit_keeps_the_incomplete_entry(tmp_path: Path) -> None:
+    db = tmp_path / "crawl.sqlite"
+    provider = SQLiteStorageProvider(db)
+    await provider.init()
+    provider.db.close()
+    connection = sqlite3.connect(db, factory=FullDiskConnection)
+    provider.db, provider.cur = connection, connection.cursor()
+    controller = StorageController(provider, None, Queue(), Queue(), Queue())
+
+    async def store(visit_id: int, request_id: int) -> None:
+        row = {"visit_id": visit_id, "browser_id": 1, "request_id": request_id}
+        await controller.store_record(TableName("callstacks"), VisitId(visit_id), row)
+        await asyncio.wait(controller.store_record_tasks[VisitId(visit_id)])
+
+    await store(2, request_id=1)
+    await store(1, request_id=2)
+    await controller._handle_meta(VisitId(1), FINALIZE)  # Commits both rows
+    await store(2, request_id=3)
+    connection.disk_full = True
+    await controller._handle_meta(VisitId(2), {**FINALIZE, "success": False})
+
+    assert await shut_down(controller, 2) == [(1, True), (2, False)]
+    with sqlite3.connect(db) as con:
+        saved = con.execute("SELECT visit_id, request_id FROM callstacks")
+        assert sorted(saved) == [(1, 2), (2, 1)]
+        assert list(con.execute("SELECT * FROM incomplete_visits")) == [(2,)]
