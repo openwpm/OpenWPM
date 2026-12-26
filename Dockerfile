@@ -31,5 +31,9 @@ ENV PATH $HOME/conda/envs/openwpm/bin:$PATH
 RUN mv firefox-bin /opt/firefox-bin
 ENV FIREFOX_BINARY /opt/firefox-bin/firefox-bin
 
+# The image has no .git to describe the version from
+ARG VERSION
+RUN if [ -n "$VERSION" ]; then echo "$VERSION" > VERSION; fi
+
 # Setting demo.py as the default command
 CMD [ "python", "demo.py"]

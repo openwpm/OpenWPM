@@ -68,13 +68,14 @@ def get_firefox_binary_path():
 
 def get_version():
     """Return OpenWPM version tag/current commit and Firefox version"""
+    root_dir = os.path.abspath(os.path.dirname(__file__) + "/../..")
     try:
+        # Without --git-dir, git would also accept a repository around OpenWPM.
         openwpm = subprocess.check_output(
-            ["git", "describe", "--tags", "--always"]
+            ["git", f"--git-dir={root_dir}/.git", "describe", "--tags", "--always"]
         ).strip()
-    except subprocess.CalledProcessError:
-        ver = os.path.join(os.path.dirname(__file__), "../../VERSION")
-        with open(ver, "r") as f:
+    except (OSError, subprocess.CalledProcessError):
+        with open(os.path.join(root_dir, "VERSION"), "r") as f:
             openwpm = f.readline().strip()
 
     firefox_binary_path = get_firefox_binary_path()
