@@ -36,4 +36,7 @@ dependencies:
         - dataclasses-json
         - domain-utils
         - jsonschema
+        # Switch to the PyPI release once 0.3.0 is out.
+        - openwpm-utils @ git+https://github.com/openwpm/openwpm-utils@48aa7266fe0f66316a8ced38e5ae7b2ed6cc691d
+        - tldextract
         - tranco

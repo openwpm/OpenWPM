@@ -39,7 +39,7 @@ let
 
   condaEnv = pkgs.conda.override {
     condaDeps = [];
-    extraPkgs = firefoxDeps;
+    extraPkgs = firefoxDeps ++ [ pkgs.git ]; # pip installs openwpm-utils from git
     runScript = toString (pkgs.writeShellScript "openwpm-shell" ''
       # Disable default Anaconda channels (we only use conda-forge)
       cat > "$HOME/.condarc" <<'CONDARC'

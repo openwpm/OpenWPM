@@ -11,7 +11,7 @@ markers = [
 [tool.isort]
 profile = "black"
 known_future_library = "future"
-known_first_party = ["openwpm", "openwpmtest", "test"]
+known_first_party = ["analysis", "openwpm", "openwpmtest", "test"]
 default_section = "THIRDPARTY"
 skip = ["venv", "Extension", "firefox-bin"]
 
