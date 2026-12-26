@@ -617,6 +617,52 @@ class TestJSInstrumentFlush(OpenWPMJSTest):
         ]
 
 
+class TestJSInstrumentAttribution(OpenWPMJSTest):
+    STEALTH_UNSUPPORTED_REASON = (
+        "Stealth attributes records in the browser; test_stealth.py tests that."
+    )
+
+    JS_INSTRUMENT_SETTINGS: List[Union[str, dict]] = [
+        {"window.navigator": ["userAgent", "platform"]}
+    ]
+
+    PAGE = "/js_instrument/record_while_leaving.html"
+
+    def test_records_of_a_closing_tab(self):
+        url = self.server.base + self.PAGE
+        rows = self._js_rows(self.visit(self.PAGE, sleep_after=1))
+        [pushed] = [row for row in rows if row["symbol"].endswith("userAgent")]
+        assert pushed["top_level_url"] == url + "?pushed"
+        leaving = [row for row in rows if row["symbol"].endswith("platform")]
+        assert {row["frame_id"] == 0 for row in leaving} == {True, False}
+        for row in leaving:
+            assert row["frame_id"] is not None
+            assert row["tab_id"] == pushed["tab_id"]
+            assert row["window_id"] == pushed["window_id"]
+            assert row["top_level_url"] in (url, url + "?pushed")
+
+    def test_records_before_a_cross_site_navigation(self):
+        url = self.server.base + self.PAGE
+        rows = self._js_rows(self.visit(self.PAGE + "?leave", sleep_after=3))
+        rows = [row for row in rows if row["symbol"].endswith("platform")]
+        assert {row["frame_id"] == 0 for row in rows} == {True, False}
+        for row in rows:
+            assert row["frame_id"] is not None
+            assert row["top_level_url"] in (url + "?leave", url + "?pushed")
+
+
+class TestJSInstrumentLoneSurrogate(OpenWPMJSTest):
+    STEALTH_UNSUPPORTED_REASON = None
+
+    JS_INSTRUMENT_SETTINGS: List[Union[str, dict]] = [{"window": ["name"]}]
+
+    def test_value_is_recorded(self):
+        rows = self._js_rows(self.visit("/js_instrument/lone_surrogate.html"))
+        assert [(row["operation"], row["value"]) for row in rows] == [
+            ("set", "a\\ud83d")
+        ]
+
+
 class RecordSessionCommand(BaseCommand):
     """Appends the WebDriver session id, which changes on a browser restart"""
 

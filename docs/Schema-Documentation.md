@@ -146,7 +146,7 @@ update the description of the field here.
 | symbol                    | string |          |             |
 | receiver                  | string |          | Stealth only: interface of the object the member was called, read or set on (`GainNode` for `AudioNode.connect`). `openwpm.utilities.db_utils.legacy_symbol` maps `symbol` and `receiver` to legacy's `symbol`. |
 | operation                 | string |          |             |
-| value                     | string |          |             |
+| value                     | string |          | Lone surrogates are written as `\uXXXX`. |
 | arguments                 | string |          |             |
 | time_stamp                | string | False    |
 

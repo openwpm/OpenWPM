@@ -102,15 +102,20 @@ function insertScript(
 }
 
 let currentFailure: InstrumentFailure | null = null;
+/** The background's reply to the first status, sent back with each record */
+let firstSender: unknown;
 
 // Not through the DOM, where the page could see and remove it.
 function reportStatus(failure: InstrumentFailure | null) {
   currentFailure = failure;
-  browser.runtime.sendMessage({
-    namespace: "javascript-instrumentation",
-    type: "status",
-    failure,
-  });
+  void (async () => {
+    const reply = await browser.runtime.sendMessage({
+      namespace: "javascript-instrumentation",
+      type: "status",
+      failure,
+    });
+    firstSender ??= reply;
+  })();
 }
 
 // Back from the bfcache, where another document's status replaced this one's.
@@ -126,6 +131,7 @@ function emitMsg(type: string, msg: { timeStamp?: string }) {
     namespace: "javascript-instrumentation",
     type,
     data: msg,
+    firstSender,
   });
 }
 
