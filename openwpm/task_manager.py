@@ -84,6 +84,13 @@ class TaskManager:
                 "BrowserParams.storage_value_inline_limit requires an "
                 "unstructured storage provider."
             )
+        if unstructured_storage_provider is None and any(
+            params.http_instrument and params.save_content
+            for params in browser_params_temp
+        ):
+            raise ConfigError(
+                "BrowserParams.save_content requires an unstructured storage provider."
+            )
         check_extension()
         manager_params = ManagerParamsInternal.from_dict(manager_params_temp.to_dict())
         browser_params = [

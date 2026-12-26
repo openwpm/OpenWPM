@@ -436,4 +436,5 @@ Response body content
     `browser_params.save_content = "image,script"` to save Images and Javascript
     files. This will lessen the performance impact of this instrumentation
     when a large number of browsers are used in parallel. 
-- You will also need to import LevelDbProvider from openwpm/storage/leveldb.py and instantiate it in the TaskManager in demo.py
+- With `http_instrument`, this requires an unstructured storage provider, e.g. `LevelDbProvider` from
+    `openwpm/storage/leveldb.py`, passed to the `TaskManager`.

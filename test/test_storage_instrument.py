@@ -603,10 +603,15 @@ def test_leveldb_lookup_by_recorded_hash(
 
 
 @pytest.mark.pyonly
-def test_inline_limit_requires_unstructured_storage(tmp_path: Path) -> None:
-    params = _params(tmp_path, storage_value_inline_limit=0)
+@pytest.mark.parametrize(
+    "name, value", [("storage_value_inline_limit", 0), ("save_content", "script")]
+)
+def test_setting_requires_unstructured_storage(
+    tmp_path: Path, name: str, value: Any
+) -> None:
+    params = _params(tmp_path, http_instrument=True, **{name: value})
     provider = SQLiteStorageProvider(tmp_path / "crawl-data.sqlite")
-    with pytest.raises(ConfigError, match="unstructured storage provider"):
+    with pytest.raises(ConfigError, match=f"{name} requires an unstructured storage"):
         TaskManager(*params, provider, None)
 
 
