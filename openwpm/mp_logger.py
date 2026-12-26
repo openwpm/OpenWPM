@@ -6,14 +6,11 @@ import re
 import struct
 import sys
 import threading
-import time
 from pathlib import Path
-from queue import Empty as EmptyQueue
 from typing import Any, Optional
 
 import dill
 import sentry_sdk
-from multiprocess import JoinableQueue
 from sentry_sdk.integrations.logging import BreadcrumbHandler, EventHandler
 from tblib import pickling_support
 
@@ -120,7 +117,6 @@ class MPLogger(object):
         self._log_level_sentry_breadcrumb = log_level_sentry_breadcrumb
         self._log_level_sentry_event = log_level_sentry_event
         # Configure log handlers
-        self._status_queue = JoinableQueue()
         self._log_file = os.path.expanduser(log_file)
 
         self._initialize_loggers()
@@ -152,11 +148,12 @@ class MPLogger(object):
         handler.setLevel(self._log_level_file)
         self._file_handler = handler
 
-        self._listener = threading.Thread(target=self._start_listener)
+        self._server = ServerSocket(name="loggingserver")
+        self.logger_address = self._server.get_address()
+        self._server.start_accepting()
+        self._listener = threading.Thread(target=self._listen)
         self._listener.daemon = True
         self._listener.start()
-        self.logger_address = self._status_queue.get(timeout=60)
-        self._status_queue.task_done()
 
         # Attach console handler to log to console
         consoleHandler = logging.StreamHandler(sys.stdout)
@@ -168,7 +165,12 @@ class MPLogger(object):
         # Attach socket handler to logger to serialize writes to file
         socketHandler = ClientSocketHandler(*self.logger_address)
         socketHandler.setLevel(logging.DEBUG)
+        # The listener writes its own records, see _handle_extension_log
+        socketHandler.addFilter(
+            lambda _: threading.current_thread() is not self._listener
+        )
         logger.addHandler(socketHandler)
+        self._socket_handler = socketHandler
 
     def _sentry_before_send(self, event, hint):
         """Update sentry events before they are sent
@@ -221,30 +223,10 @@ class MPLogger(object):
                 self._crawl_reference,
             )
 
-    def _start_listener(self):
-        """Start listening socket for remote logs from extension"""
-        socket = ServerSocket(name="loggingserver")
-        self._status_queue.put(socket.sock.getsockname())
-        socket.start_accepting()
-        self._status_queue.join()  # block to allow parent to retrieve address
-
-        while True:
-            # Check for shutdown
-            if not self._status_queue.empty():
-                self._status_queue.get()
-                socket.close()
-                time.sleep(3)  # TODO: the socket needs a better way of closing
-                while not socket.queue.empty():
-                    obj = socket.queue.get()
-                    self._process_record(obj)
-                break
-
-            # Process logs
-            try:
-                obj = socket.queue.get(True, 10)
-                self._process_record(obj)
-            except EmptyQueue:
-                pass
+    def _listen(self) -> None:
+        """Write the records from all processes and the extension until close()"""
+        for obj in self._server.messages():
+            self._process_record(obj)
 
     def _process_record(self, obj: Any) -> None:
         """Must not raise, as that would end the listener thread"""
@@ -285,6 +267,8 @@ class MPLogger(object):
         )
         logger = logging.getLogger("openwpm")
         logger.handle(record)
+        # Sent to the socket, it could arrive after the end of the log
+        self._write(record)
 
     def _handle_serialized_writes(self, obj):
         """Handle records that must be serialized to the main process
@@ -296,7 +280,9 @@ class MPLogger(object):
             obj["exc_info"] = dill.loads(obj["exc_info"])
         if obj["args"]:
             obj["args"] = dill.loads(obj["args"])
-        record = logging.makeLogRecord(obj)
+        self._write(logging.makeLogRecord(obj))
+
+    def _write(self, record: logging.LogRecord) -> None:
         self._file_handler.format(record)  # emit() would hide errors
         self._file_handler.emit(record)
         if self._sentry_dsn:
@@ -306,7 +292,18 @@ class MPLogger(object):
                 self._event_handler.handle(record)
 
     def close(self) -> None:
-        self._status_queue.put("SHUTDOWN")
+        """Returns once everything sent before is written, or after a timeout"""
+        logging.getLogger("openwpm").removeHandler(self._socket_handler)
+        # Threads that are already waiting for its lock must not connect again
+        self._socket_handler.createSocket = lambda: None
+        # In a thread, as another one may be stuck while it holds the lock. drain()
+        # waits for the connection to end.
+        threading.Thread(target=self._socket_handler.close, daemon=True).start()
+        if not self._server.drain(CLOSE_TIMEOUT):
+            sys.stderr.write(
+                "Some clients are still connected to the log after "
+                f"{CLOSE_TIMEOUT} seconds. What they log from now on is lost\n"
+            )
         self._listener.join(CLOSE_TIMEOUT)
         if self._listener.is_alive():
             # Not logged, as the stuck thread may hold a handler's lock

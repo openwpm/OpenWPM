@@ -4,14 +4,14 @@ import json
 import socket
 import struct
 import threading
+import time
 import traceback
 from queue import Queue
 from typing import Any
 
 import dill
 
-# TODO - Implement a cleaner shutdown for server socket
-# see: https://stackoverflow.com/a/1148237
+END = object()
 
 
 class ServerSocket:
@@ -23,12 +23,24 @@ class ServerSocket:
     def __init__(self, name=None, verbose=False):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.sock.bind(("localhost", 0))
-        self.sock.listen(10)  # queue a max of n connect requests
+        # A client that finds the queue full is accepted later than its turn, which
+        # drain() cannot see. The kernel caps this at net.core.somaxconn.
+        self.sock.listen(1024)
         self.verbose = verbose
         self.name = name
         self.queue = Queue()
+        self._conn_threads = []
+        self._last_client = None
         if self.verbose:
             print("Server bound to: " + str(self.sock.getsockname()))
+
+    def get_address(self):
+        return self.sock.getsockname()
+
+    def messages(self):
+        """Yields the messages of all clients, until drain() has finished"""
+        while (msg := self.queue.get()) is not END:
+            yield msg
 
     def start_accepting(self):
         """Start the listener thread"""
@@ -36,6 +48,7 @@ class ServerSocket:
         thread.daemon = True  # stops from blocking shutdown
         if self.name is not None:
             thread.name = thread.name + "-" + self.name
+        self._accept_thread = thread
         thread.start()
 
     def _accept(self):
@@ -43,11 +56,15 @@ class ServerSocket:
         while True:
             try:
                 client, address = self.sock.accept()
+                if address == self._last_client:
+                    return
                 thread = threading.Thread(
                     target=self._handle_conn, args=(client, address)
                 )
                 thread.daemon = True
                 thread.start()
+                self._conn_threads = [t for t in self._conn_threads if t.is_alive()]
+                self._conn_threads.append(thread)
             except OSError as e:
                 # Only treat genuine teardown of the listening socket as a
                 # normal shutdown. Closing the socket while we are blocked in
@@ -119,6 +136,32 @@ class ServerSocket:
                 raise RuntimeError("socket connection broken")
             msg = msg + chunk
         return msg
+
+    def drain(self, timeout: float) -> bool:
+        """Stop accepting clients and wait for the connected ones to disconnect.
+
+        Returns whether they did so within the timeout. If so, messages() ends after
+        the last message that was sent, unless more clients than listen() allows
+        were waiting to be accepted.
+        """
+        deadline = time.monotonic() + timeout
+        try:
+            # Clients are accepted in order, so this one comes after all that
+            # are waiting. Closing the socket right away would drop those.
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as last:
+                last.bind(("localhost", 0))
+                self._last_client = last.getsockname()
+                last.settimeout(timeout)
+                last.connect(self.sock.getsockname())
+                self._accept_thread.join(max(0, deadline - time.monotonic()))
+        except OSError:  # Already closed, or the accept thread has died
+            pass
+        self.close()
+        threads = [self._accept_thread, *self._conn_threads]
+        for thread in threads:
+            thread.join(max(0, deadline - time.monotonic()))
+        self.queue.put(END)
+        return not any(thread.is_alive() for thread in threads)
 
     def close(self):
         self.sock.close()

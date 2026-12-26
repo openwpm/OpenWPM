@@ -8,6 +8,7 @@ from typing import Any, Dict
 
 import dill
 import pytest
+from multiprocess import Event
 
 from openwpm import mp_logger
 from openwpm.socket_interface import ClientSocket
@@ -184,10 +185,10 @@ def test_child_process_logging(tmpdir):
     assert "I'm logging an exception" in log_content
 
 
-def close_with_timeout(openwpm_logger: mp_logger.MPLogger) -> None:
+def close_with_timeout(openwpm_logger: mp_logger.MPLogger, timeout: float = 20) -> None:
     closer = threading.Thread(target=openwpm_logger.close, daemon=True)
     closer.start()
-    closer.join(20)
+    closer.join(timeout)
     assert not closer.is_alive(), "close() hangs"
 
 
@@ -267,3 +268,125 @@ def test_close_gives_up_on_a_stuck_listener(
     finally:
         release.set()
     assert "The log is incomplete" in capsys.readouterr().err
+
+
+def send_extension_log(address: Any, message: str) -> ClientSocket:
+    record = {
+        "level": logging.INFO,
+        "pathname": "",
+        "lineno": 1,
+        "msg": message,
+        "args": [],
+        "exc_info": None,
+        "func": "",
+    }
+    client = ClientSocket()
+    client.connect(*address)
+    client.send(["EXT", json.dumps(record)])
+    return client
+
+
+@pytest.mark.pyonly
+def test_close_is_quick_and_writes_all_that_was_sent(tmp_path: Path) -> None:
+    log_file = tmp_path / "openwpm.log"
+    openwpm_logger = mp_logger.MPLogger(log_file)
+
+    def log_from_child() -> None:
+        for i in range(500):
+            logger.info("child %d.", i)
+
+    child = Process(target=log_from_child)
+    child.start()
+    child.join()
+    for i in range(50):
+        logger.info("parent %d.", i)
+        send_extension_log(openwpm_logger.logger_address, f"extension {i}.").close()
+    close_with_timeout(openwpm_logger, 3)
+
+    log_content = log_file.read_text()
+    for source, count in [("child", 500), ("parent", 50), ("extension", 50)]:
+        for i in range(count):
+            assert log_content.count(f": {source} {i}.\n") == 1
+
+
+@pytest.mark.pyonly
+def test_close_waits_for_connected_clients(tmp_path: Path) -> None:
+    log_file = tmp_path / "openwpm.log"
+    openwpm_logger = mp_logger.MPLogger(log_file)
+    end = Event()
+
+    def child() -> None:
+        while not end.wait(0.5):
+            logger.info("still running")
+        logger.info("last words")
+
+    logger.info("a record")
+    process = Process(target=child, daemon=True)
+    process.start()
+    closer = threading.Thread(target=openwpm_logger.close, daemon=True)
+    closer.start()
+    closer.join(5)
+    assert closer.is_alive()
+    end.set()
+    closer.join(20)
+    assert not closer.is_alive()
+    assert "last words" in log_file.read_text()
+
+
+@pytest.mark.pyonly
+def test_close_gives_up_on_a_stuck_thread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(mp_logger, "CLOSE_TIMEOUT", 1)
+    stuck, release = threading.Event(), threading.Event()
+
+    class Unpicklable:
+        def __reduce__(self) -> str:
+            stuck.set()
+            release.wait()
+            raise TypeError
+
+    openwpm_logger = mp_logger.MPLogger(tmp_path / "openwpm.log")
+    logger.info("a record")
+    threading.Thread(target=logger.info, args=("%s", Unpicklable())).start()
+    try:
+        assert stuck.wait(10)
+        close_with_timeout(openwpm_logger)
+    finally:
+        release.set()
+    assert "still connected" in capsys.readouterr().err
+
+
+@pytest.mark.pyonly
+def test_record_logged_during_close_does_not_reconnect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(mp_logger, "CLOSE_TIMEOUT", 1)
+    openwpm_logger = mp_logger.MPLogger(tmp_path / "openwpm.log")
+    logger.info("a record")
+    drain = openwpm_logger._server.drain
+
+    def log_and_drain(timeout: float) -> bool:
+        # Like a thread that was waiting for the handler's lock
+        openwpm_logger._socket_handler.handle(logging.makeLogRecord({"msg": "late"}))
+        return drain(timeout)
+
+    monkeypatch.setattr(openwpm_logger._server, "drain", log_and_drain)
+    close_with_timeout(openwpm_logger)
+    assert "still connected" not in capsys.readouterr().err
+
+
+@pytest.mark.pyonly
+def test_close_gives_up_on_a_connected_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(mp_logger, "CLOSE_TIMEOUT", 1)
+    log_file = tmp_path / "openwpm.log"
+    openwpm_logger = mp_logger.MPLogger(log_file)
+    client = send_extension_log(openwpm_logger.logger_address, "a record")
+    close_with_timeout(openwpm_logger)
+    client.close()
+    assert "a record" in log_file.read_text()
+    err = capsys.readouterr().err
+    assert "still connected" in err
+    assert "The log is incomplete" not in err
