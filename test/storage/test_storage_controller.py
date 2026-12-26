@@ -335,8 +335,9 @@ async def test_bad_record_does_not_abort_shutdown(
     controller = StorageController(provider, None, Queue(), Queue(), Queue())
     visit_ids = [VisitId(i) for i in range(1, 6)]
     for visit_id in visit_ids:
-        row = {"browser_id": 1, "visit_id": visit_id, "request_id": visit_id}
-        await controller.store_record(TableName("callstacks"), visit_id, row)
+        row = {"browser_id": 1, "visit_id": visit_id}
+        # Not bad_table: a good batch there would hide a bad one
+        await controller.store_record(TableName("crawl_history"), visit_id, row)
         await controller._handle_meta(visit_id, FINALIZE)
     pending = VisitId(6)
     await controller.store_record(
@@ -347,8 +348,8 @@ async def test_bad_record_does_not_abort_shutdown(
     controller._shutdown_flag = True
     await controller.shutdown(asyncio.create_task(controller.update_completion_queue()))
 
-    callstacks = pq.read_table(tmp_path / "callstacks")
-    assert sorted(callstacks["visit_id"].to_pylist()) == visit_ids
+    history = pq.read_table(tmp_path / "crawl_history")
+    assert sorted(history["visit_id"].to_pylist()) == visit_ids
     incomplete = pq.read_table(tmp_path / "incomplete_visits")
     assert incomplete["visit_id"].to_pylist() == [pending]
     errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]

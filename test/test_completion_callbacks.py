@@ -12,14 +12,16 @@ from unittest.mock import Mock
 import pytest
 from pyarrow import Table
 
+from openwpm.browser_manager import BrowserManagerHandle
 from openwpm.command_sequence import CommandSequence
+from openwpm.config import BrowserParamsInternal, ManagerParamsInternal
 from openwpm.storage import storage_controller
 from openwpm.storage.local_storage import LocalArrowProvider
 from openwpm.storage.sql_provider import SQLiteStorageProvider
 from openwpm.storage.storage_controller import DataSocket, StorageControllerHandle
 from openwpm.storage.storage_providers import StructuredStorageProvider, TableName
 from openwpm.task_manager import TaskManager
-from openwpm.types import VisitId
+from openwpm.types import BrowserId, VisitId
 from openwpm.utilities.multiprocess_utils import Process
 
 pytestmark = pytest.mark.pyonly
@@ -123,6 +125,28 @@ def test_storage_is_killed_after_timeout(
     crawl.close()
     assert not crawl.process.is_alive()
     assert crawl.calls == {v: [False] for v in VISIT_IDS[:3]}
+
+
+def test_visits_are_saved_if_a_browser_cannot_be_closed(tmp_path: Path) -> None:
+    crawl = Crawl(LocalArrowProvider(tmp_path))
+    broken = BrowserManagerHandle(
+        ManagerParamsInternal(),
+        BrowserParamsInternal(
+            browser_id=BrowserId(1), profile_archive_dir=tmp_path / "archive"
+        ),
+    )
+    # Lacks the files that dump_profile requires
+    broken.current_profile_path = tmp_path / "profile"
+    broken.current_profile_path.mkdir()
+    other = Mock(command_thread=None)
+    crawl.manager.browsers = [broken, other]
+    crawl.add_callbacks(VISIT_IDS[:3])
+    crawl.store_visits(VISIT_IDS[:3])
+    with pytest.raises(RuntimeError, match="Profile dump not successful"):
+        crawl.manager.close()
+    other.shutdown_browser.assert_called_once()
+    assert crawl.process.exitcode == 0
+    assert crawl.calls == {v: [True] for v in VISIT_IDS[:3]}
 
 
 def test_close_from_callback_is_refused(tmp_path: Path) -> None:
