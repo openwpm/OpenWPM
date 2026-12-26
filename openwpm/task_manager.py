@@ -358,6 +358,7 @@ class TaskManager:
             return
         self.closing = True
 
+        error: Optional[Exception] = None
         try:
             for browser in self.browsers:
                 if (
@@ -367,7 +368,14 @@ class TaskManager:
                 ):
                     # Waiting for the command_sequence to be finished
                     browser.command_thread.join()
-                browser.shutdown_browser(during_init, force=not relaxed)
+                try:
+                    browser.shutdown_browser(during_init, force=not relaxed)
+                except Exception as e:
+                    self.logger.error(
+                        "BROWSER %i: Failed to close", browser.browser_id, exc_info=True
+                    )
+                    # Raised only once the storage controller has saved its cache
+                    error = error or e
 
             self.sock.close()  # close socket to storage controller
             self.storage_controller_handle.shutdown()
@@ -377,6 +385,8 @@ class TaskManager:
         if hasattr(self, "callback_thread"):
             self.callback_thread.join()
         self.logging_server.close()
+        if error:
+            raise error
 
     def _check_failure_status(self) -> None:
         """Check the status of command failures. Raise exceptions as necessary

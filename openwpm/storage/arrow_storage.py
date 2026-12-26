@@ -94,7 +94,7 @@ class ArrowProvider(StructuredStorageProvider):
         # visit's next finalize.
         for table_name, data in self._records.pop(visit_id).items():
             try:
-                self._batches[table_name] += [
+                batches = [
                     pa.RecordBatch.from_pandas(
                         pd.DataFrame(part),
                         schema=PQ_SCHEMAS[table_name],
@@ -102,6 +102,9 @@ class ArrowProvider(StructuredStorageProvider):
                     )
                     for part in _split(data)
                 ]
+                # Not in one step: a failure would leave an empty entry, on
+                # which every flush fails.
+                self._batches[table_name] += batches
                 self.logger.debug(
                     "Successfully created batch for table %s and "
                     "visit_id %s" % (table_name, visit_id)
