@@ -204,7 +204,7 @@ def test_sync_rewrites_only_rev_lines_of_real_config(
     before = original.splitlines()
     after = (tmp_path / ".pre-commit-config.yaml").read_text().splitlines()
     assert len(before) == len(after)
-    changed = [(b, a) for b, a in zip(before, after) if b != a]
+    changed = [(b, a) for b, a in zip(before, after, strict=True) if b != a]
     assert len(changed) == len(update_module._LINTER_MAP)
     for b, a in changed:
         assert b.strip().startswith("rev:")

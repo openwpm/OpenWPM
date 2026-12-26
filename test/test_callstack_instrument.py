@@ -5,7 +5,7 @@ from openwpm.utilities import db_utils
 from .conftest import FullConfig, TaskManagerCreator
 from .utilities import ServerUrls
 
-RAWGIT_HTTP_STACKTRACE_TEST_URL = "https://gist.githack.com/gunesacar/b927d3fe69f3e7bf456da5192f74beea/raw/8d3e490b5988c633101ec45ef1443e61b1fd495e/inject_pixel.js"  # noqa
+RAWGIT_HTTP_STACKTRACE_TEST_URL = "https://gist.githack.com/gunesacar/b927d3fe69f3e7bf456da5192f74beea/raw/8d3e490b5988c633101ec45ef1443e61b1fd495e/inject_pixel.js"
 
 
 def _http_stacktraces(base_url: str) -> set[str]:

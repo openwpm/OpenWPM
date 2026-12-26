@@ -513,7 +513,7 @@ def test_recursive_dump_page_source_valid(
 
     observed_parents = dict()
 
-    def verify_frame(frame, parent_frames=[]):
+    def verify_frame(frame, parent_frames):
         # Verify structure
         observed_parents[frame["doc_url"]] = list(parent_frames)  # copy
 
@@ -531,9 +531,9 @@ def test_recursive_dump_page_source_valid(
 
         # Verify children
         parent_frames.append(frame["doc_url"])
-        for key, child_frame in frame["iframes"].items():
+        for child_frame in frame["iframes"].values():
             verify_frame(child_frame, parent_frames)
         parent_frames.pop()
 
-    verify_frame(visit_source)
+    verify_frame(visit_source, [])
     assert _expected_parents(server.base) == observed_parents

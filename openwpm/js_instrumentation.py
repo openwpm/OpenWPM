@@ -72,7 +72,7 @@ def _check_collisions(settings: List[Dict[str, Any]]) -> None:
                 Setting with collision: {setting}.")
 
 
-def _merge_settings(python_list):
+def _merge_settings(python_list):  # noqa: C901
     """
     Try to merge settings for the same object. Note that
     this isn't that smart and you could still
@@ -103,9 +103,10 @@ def _merge_settings(python_list):
                         v.extend(new_logSettings[k])
                 else:
                     if v != new_logSettings[k]:
-                        print(v)
-                        print(new_logSettings[k])
-                        raise RuntimeError(f"Mismatching logSettings for object {obj}")
+                        raise RuntimeError(
+                            f"Mismatching logSettings for object {obj}: "
+                            f"{k} is both {v} and {new_logSettings[k]}"
+                        )
 
     merged_list = list(merged_map.values())
     # Make sure list logSettings are unique

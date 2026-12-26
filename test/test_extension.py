@@ -385,11 +385,14 @@ class TestExtension(OpenWPMTest):
         # Check that timestamp is recorded correctly for the javascript table
         MAX_TIMEDELTA = 60  # max time diff in seconds
         db = self.visit("/js_call_stack.html")
-        utc_now = datetime.utcnow()  # OpenWPM stores timestamp in UTC time
+        # OpenWPM stores timestamp in UTC time
+        utc_now = datetime.utcnow()  # noqa: DTZ003
         rows = db_utils.get_javascript_entries(db, all_columns=True)
         assert len(rows)  # make sure we have some JS events captured
         for row in rows:
-            js_time = datetime.strptime(row["time_stamp"], "%Y-%m-%dT%H:%M:%S.%fZ")
+            js_time = datetime.strptime(  # noqa: DTZ007
+                row["time_stamp"], "%Y-%m-%dT%H:%M:%S.%fZ"
+            )
             # compare UTC now and the timestamp recorded at the visit
             assert (utc_now - js_time).seconds < MAX_TIMEDELTA
         assert not db_utils.any_command_failed(db)

@@ -61,7 +61,7 @@ class CrashingAssertionCommand(BaseCommand):
         manager_params,
         extension_socket,
     ):
-        assert False, "From inside the command"
+        raise AssertionError("From inside the command")
 
     def __repr__(self) -> str:
         return "CrashingAssertionCommand"

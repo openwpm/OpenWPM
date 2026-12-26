@@ -20,36 +20,46 @@ def convert_size(size_bytes: int) -> str:
     return "%s %s" % (s, size_name[i])
 
 
+def _file_size(path: str) -> int:
+    """Size of a file that a running browser may delete at any time"""
+    try:
+        return os.path.getsize(path)
+    except FileNotFoundError:
+        return 0
+
+
 def total_folder_size(startup: bool = False, root_dir: str = "/tmp") -> str:
     """Generates a human-readable message about the current size of the directory
 
     Args:
         startup (bool, optional): Runs the function on the total supplied folder.
+            Otherwise only files that belong to OpenWPM or Firefox are counted.
         root_dir (str, optional): The root directory that will be recursively checked.
     """
 
     running_total: int = 0
     if not startup:
-        for dirpath, dirnames, filenames in os.walk(root_dir):
+        for dirpath, _, filenames in os.walk(root_dir):
             for file in filenames:
-                if (
-                    "firefox" in file
-                    or ".xpi" in file
-                    or "owpm" in file
-                    or "Temp" in file
+                path = os.path.join(dirpath, file)
+                # root_dir may be a shared /tmp. Profile files have generic
+                # names, only their directory says that they are ours.
+                relative_path = os.path.relpath(path, root_dir)
+                if any(
+                    marker in relative_path
+                    for marker in ("firefox", ".xpi", "owpm", "openwpm", "Temp")
                 ):
-                    path = os.path.join(dirpath, file)
                     # skip if it is symbolic link
                     if not os.path.islink(path):
-                        running_total += os.path.getsize(path)
+                        running_total += _file_size(path)
         return f"Currently using: {convert_size(running_total)} of storage on disk..."
 
-    for dirpath, dirnames, filenames in os.walk(root_dir):
+    for dirpath, _, filenames in os.walk(root_dir):
         for file in filenames:
             path = os.path.join(dirpath, file)
             # skip if it is symbolic link
             if not os.path.islink(path):
-                running_total += os.path.getsize(path)
+                running_total += _file_size(path)
     return f"Readable files in {root_dir} folder take up {convert_size(running_total)} of storage on disk at start time..."
 
 
@@ -70,13 +80,11 @@ class StorageLogger(Thread):
             return
 
         logger.info("Starting the StorageLogger...")
-        logger.info(total_folder_size(startup=True))
-        try:
-            while True:
-                time.sleep(300)  # Give storage updates every 5 minutes
-                logger.info(total_folder_size())
-        except:
-            print("Error")
+        root_dir = str(self.dir_to_watch)
+        logger.info(total_folder_size(startup=True, root_dir=root_dir))
+        while True:
+            time.sleep(300)  # Give storage updates every 5 minutes
+            logger.info(total_folder_size(root_dir=root_dir))
 
 
 def profile_size_exceeds_max_size(
@@ -93,12 +101,12 @@ def profile_size_exceeds_max_size(
     readable_max_dir_size = convert_size(max_dir_size)
 
     dir_size = 0
-    for dirpath, dirnames, filenames in os.walk(profile_path):
+    for dirpath, _, filenames in os.walk(profile_path):
         for file in filenames:
             path = os.path.join(dirpath, file)
             # skip if it is symbolic link
             if not os.path.islink(path):
-                dir_size += os.path.getsize(path)
+                dir_size += _file_size(path)
 
     readable_dir_size = convert_size(dir_size)
 
@@ -112,8 +120,3 @@ def profile_size_exceeds_max_size(
             f"{profile_path}: Folder scheduled to be deleted and recover {readable_dir_size} of storage."
         )
         return True
-
-
-if __name__ == "__main__":
-    print("---Testing the StorageWatchdog folder size function---")
-    print(total_folder_size(startup=True))

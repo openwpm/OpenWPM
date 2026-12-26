@@ -37,18 +37,14 @@ def dump_profile(
         tar_path.unlink()
 
     # backup and tar profile
-    if compress:
-        tar = tarfile.open(tar_path, "w:gz", errorlevel=1)
-    else:
-        tar = tarfile.open(tar_path, "w", errorlevel=1)
     logger.debug(
         "BROWSER %i: Backing up full profile from %s to %s"
         % (browser_params.browser_id, browser_profile_path, tar_path)
     )
 
-    tar.add(browser_profile_path, arcname="")
-    archived_items = tar.getnames()
-    tar.close()
+    with tarfile.open(tar_path, "w:gz" if compress else "w", errorlevel=1) as tar:
+        tar.add(browser_profile_path, arcname="")
+        archived_items = tar.getnames()
 
     required_items = [
         "cookies.sqlite",  # cookies
@@ -116,12 +112,9 @@ def load_profile(
     try:
         assert tar_path.is_file()
         # Untar the loaded profile
-        if tar_path.name.endswith("tar.gz"):
-            f = tarfile.open(tar_path, "r:gz", errorlevel=1)
-        else:
-            f = tarfile.open(tar_path, "r", errorlevel=1)
-        f.extractall(browser_profile_path)
-        f.close()
+        gzipped = tar_path.name.endswith("tar.gz")
+        with tarfile.open(tar_path, "r:gz" if gzipped else "r", errorlevel=1) as f:
+            f.extractall(browser_profile_path)
         logger.debug("BROWSER %i: Tarfile extracted" % browser_params.browser_id)
 
     except Exception as ex:
@@ -129,4 +122,4 @@ def load_profile(
             "BROWSER %i: Error: %s while attempting to load profile"
             % (browser_params.browser_id, str(ex))
         )
-        raise ProfileLoadError("Profile Load not successful")
+        raise ProfileLoadError("Profile Load not successful") from ex

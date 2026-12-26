@@ -15,6 +15,58 @@ known_first_party = ["openwpm", "openwpmtest", "test"]
 default_section = "THIRDPARTY"
 skip = ["venv", "Extension", "firefox-bin"]
 
+[tool.ruff]
+target-version = "py314"
+extend-exclude = ["openwpm/utilities/cookie.py"] # vendored
+
+[tool.ruff.lint]
+select = [
+    "ARG001",
+    "ASYNC",
+    "B",
+    "BLE",
+    "C901",
+    "DTZ",
+    "E722",
+    "E9",
+    "F",
+    "PGH004",
+    "PLE",
+    "PLW",
+    "RUF006",
+    "RUF100",
+    "S110",
+    "S112",
+    "S307",
+    "S602",
+    "SIM115",
+    "T20",
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.per-file-ignores]
+"demo.py" = ["T20"]
+"scripts/*" = ["T20"]
+"test/*" = ["ARG001", "T20"] # unused arguments are fixtures
+
+# Existing debt. Fix and remove entries; do not add any.
+"crawler.py" = ["F401", "PLW0120", "PLW0603"]
+"openwpm/browser_manager.py" = ["C901", "PLW0108"]
+"openwpm/commands/browser_commands.py" = ["B006", "BLE001"]
+"openwpm/commands/utils/XPathUtil.py" = ["T20"]
+"openwpm/config.py" = ["B904", "BLE001", "C901"]
+"openwpm/deploy_browsers/deploy_firefox.py" = ["B904", "S602", "SIM115"]
+"openwpm/mp_logger.py" = ["BLE001", "S110"]
+"openwpm/socket_interface.py" = ["T20"]
+"openwpm/storage/storage_controller.py" = ["ASYNC110", "B904", "F541"]
+"openwpm/task_manager.py" = ["B006", "C901", "T20"]
+"openwpm/utilities/build_cookie_table.py" = ["C901", "S307", "T20"]
+"test/manual_test.py" = ["S602"]
+"test/storage/test_storage_controller.py" = ["B905"]
+"test/test_js_instrument.py" = ["PGH004", "RUF100"]
+
 [tool.mypy]
 follow_imports = "silent"
 python_version = "3.14"

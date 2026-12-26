@@ -28,8 +28,10 @@ def parse_http_stack_trace_str(trace_str):
                     "async_cause": async_cause,
                 }
             )
-        except Exception as exc:
-            print("Exception parsing the stack frame %s %s" % (frame, exc))
+        except Exception as exc:  # noqa: BLE001
+            print(  # noqa: T201
+                "Exception parsing the stack frame %s %s" % (frame, exc)
+            )
     return stack_trace
 
 
