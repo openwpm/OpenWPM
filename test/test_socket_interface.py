@@ -214,3 +214,16 @@ def test_malformed_message_does_not_end_the_connection(frame: bytes) -> None:
     finally:
         client.close()
         server.close()
+
+
+def test_drain_serves_many_waiting_clients() -> None:
+    server = ServerSocket()
+    for i in range(100):
+        client = ClientSocket()
+        client.sock.settimeout(5)
+        client.connect(*server.get_address())
+        client.send([i])
+        client.close()
+    server.start_accepting()
+    assert server.drain(20)
+    assert sorted(server.messages()) == [[i] for i in range(100)]
