@@ -2,6 +2,7 @@ import gzip
 import shutil
 import time
 import zipfile
+from contextlib import nullcontext
 from hashlib import sha256
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -669,3 +670,19 @@ def test_outdated_extension_is_rejected(
     provider = SQLiteStorageProvider(tmp_path / "crawl-data.sqlite")
     with pytest.raises(ConfigError, match="build-extension.sh"):
         TaskManager(*params, provider, None)
+
+
+@pytest.mark.pyonly
+@pytest.mark.parametrize("callstack_instrument", [True, False])
+def test_extension_without_working_callstacks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, callstack_instrument: bool
+) -> None:
+    xpi_path = tmp_path / "openwpm.xpi"
+    with zipfile.ZipFile(xpi_path, "w") as archive:
+        archive.writestr(
+            "manifest.json", '{"experiment_apis": {"storageInstrument": {}}}'
+        )
+        archive.writestr("privileged/stackDump/OpenWPMStackDumpChild.jsm", "")
+    monkeypatch.setattr(deploy_firefox, "EXTENSION_PATH", xpi_path)
+    with pytest.raises(ConfigError) if callstack_instrument else nullcontext():
+        deploy_firefox.check_extension(callstack_instrument)

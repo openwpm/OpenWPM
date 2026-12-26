@@ -33,11 +33,6 @@
       "count": 1
     }
   },
-  "src/callstack-instrument.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
   "src/content/javascript-instrument-content-scope.ts": {
     "@typescript-eslint/no-floating-promises": {
       "count": 2

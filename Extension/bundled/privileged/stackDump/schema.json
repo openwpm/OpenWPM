@@ -1,6 +1,14 @@
 [
   {
     "namespace": "stackDump",
+    "functions": [
+      {
+        "name": "enable",
+        "type": "function",
+        "async": true,
+        "parameters": []
+      }
+    ],
     "events": [
       {
         "name": "onStackAvailable",

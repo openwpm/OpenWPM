@@ -104,10 +104,11 @@ def test_environment_variables(crawl: Crawl) -> None:
     assert browser["prefs"] == {"a.b": 1}
 
 
-def test_callstack_instrument_is_rejected(crawl: Crawl) -> None:
+def test_callstack_instrument(crawl: Crawl) -> None:
     result = crawl(CALLSTACK_INSTRUMENT="1")
-    assert result.returncode == 1
-    assert "ConfigError" in result.stderr
+    assert result.returncode == 0, result.stderr
+    (init,) = result.named("init")
+    assert init["browser"]["callstack_instrument"] is True
 
 
 @pytest.mark.parametrize(

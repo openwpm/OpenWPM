@@ -49,10 +49,11 @@ COOKIES = {
 }
 
 
-class MyTCPServer(socketserver.TCPServer):
+class MyTCPServer(socketserver.ThreadingTCPServer):
     """Subclass TCPServer to be able to reuse the same port (Errno 98)."""
 
     allow_reuse_address = True
+    daemon_threads = True
 
 
 class MyHandler(SimpleHTTPRequestHandler):
@@ -99,6 +100,8 @@ class MyHandler(SimpleHTTPRequestHandler):
         if parsed_path.path.startswith("/MAGIC_CSP/"):
             for policy in parse_qs(parsed_path.query).get("csp", []):
                 self.send_header("Content-Security-Policy", policy.replace("\n", ""))
+        if parsed_path.query.endswith("no_store"):
+            self.send_header("Cache-Control", "no-store")
         super().end_headers()
 
     def translate_path(self, path):

@@ -1,0 +1,25 @@
+<!doctype html>
+<html>
+<head>
+<title>sendBeacon on load and from pagehide</title>
+<script>
+  function send(when) {
+    navigator.sendBeacon(`/stacktrace_beacon?${when}`);
+  }
+  function on_pagehide() {
+    send("pagehide");
+  }
+  addEventListener("pagehide", on_pagehide);
+  function on_load() {
+    send("load");
+    const other = new URLSearchParams(location.search).get("frame");
+    if (other) {
+      const frame = document.createElement("iframe");
+      frame.src = `http://${other}${location.pathname}`;
+      frame.onload = () => setTimeout(() => frame.remove(), 1000);
+      document.body.append(frame);
+    }
+  }
+</script>
+</head>
+<body onload="on_load()"></body></html>

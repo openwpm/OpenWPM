@@ -101,7 +101,9 @@ class TaskManager:
             raise ConfigError(
                 "BrowserParams.save_content requires an unstructured storage provider."
             )
-        check_extension()
+        check_extension(
+            any(params.callstack_instrument for params in browser_params_temp)
+        )
         self.tracing = Tracing() if manager_params.tracing else None
 
         self.manager_params: ManagerParamsInternal = manager_params
