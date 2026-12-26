@@ -40,9 +40,9 @@ def _http_requests(server: ServerUrls) -> set[tuple[Union[str, None, int], ...]]
         (
             f"{server.base}/http_test_page.html",
             f"{server.base}/http_test_page.html",
-            "undefined",
-            "undefined",
-            "undefined",
+            None,
+            None,
+            None,
             0,
             None,
             None,
@@ -299,9 +299,9 @@ def _http_cached_requests(server: ServerUrls) -> set[tuple[Union[str, None, int]
         (
             f"{server.base}/http_test_page.html",
             f"{server.base}/http_test_page.html",
-            "undefined",
-            "undefined",
-            "undefined",
+            None,
+            None,
+            None,
             0,
             None,
             None,
@@ -524,9 +524,9 @@ def _http_worker_script_requests(
         (
             f"{server.base}/http_worker_page.html",
             f"{server.base}/http_worker_page.html",
-            "undefined",
-            "undefined",
-            "undefined",
+            None,
+            None,
+            None,
             0,
             None,
             None,
@@ -576,6 +576,18 @@ def _http_worker_script_requests(
             None,
             "xmlhttprequest",
         ),
+        # From a sandboxed iframe, for which Firefox names no document
+        (
+            f"{server.base}/shared/test_image_2.png",
+            f"{server.base}/http_worker_page.html",
+            None,
+            None,
+            None,
+            0,
+            None,
+            None,
+            "image",
+        ),
     }
 
 
@@ -591,9 +603,9 @@ def _http_service_worker_requests(
         (
             page,
             page,
-            "undefined",
-            "undefined",
-            "undefined",
+            None,
+            None,
+            None,
             0,
             None,
             None,
@@ -705,6 +717,27 @@ class TestHTTPInstrument(OpenWPMTest):
             request_id_to_url[row["request_id"]] = row["url"]
 
         assert _http_service_worker_requests(self.server) == observed_records
+
+        ancestors = db_utils.query_db(
+            db,
+            "SELECT resource_type, loading_href, frame_ancestors FROM http_requests",
+            as_tuple=True,
+        )
+        assert ("main_frame", None, "[]") in ancestors
+        service_worker = self.server.base + "/shared/service_worker.js"
+        assert ("xmlhttprequest", service_worker, None) in ancestors
+
+    def test_sandboxed_page_requests(self):
+        """Firefox names no document for subresources of a sandboxed page"""
+        page = "/MAGIC_CSP/test_pages/http_test_page_2.html?csp=sandbox"
+        db = self.visit(self.server.base_nopath + page)
+        rows = db_utils.query_db(
+            db,
+            "SELECT DISTINCT top_level_url FROM http_requests "
+            "WHERE url LIKE '%/shared/test_image.png'",
+            as_tuple=True,
+        )
+        assert rows == [(None,)]
 
 
 class TestPOSTInstrument(OpenWPMTest):

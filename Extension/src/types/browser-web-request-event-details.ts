@@ -9,8 +9,8 @@ export interface FrameAncestor {
 
 export interface WebRequestOnBeforeSendHeadersEventDetails
   extends browser.webRequest._OnBeforeSendHeadersDetails {
-  /** Contains information for each document in the frame hierarchy up to the top-level document. The first element in the array contains information about the immediate parent of the document being requested, and the last element contains information about the top-level document. If the load is actually for the top-level document, then this array is empty. */
-  frameAncestors: FrameAncestor[];
+  /** Contains information for each document in the frame hierarchy up to the top-level document. The first element in the array contains information about the immediate parent of the document being requested, and the last element contains information about the top-level document. If the load is actually for the top-level document, then this array is empty. Firefox omits it for requests without a frame, e.g. by service workers. */
+  frameAncestors?: FrameAncestor[];
 }
 
 export interface WebRequestOnHeadersReceivedDetails
