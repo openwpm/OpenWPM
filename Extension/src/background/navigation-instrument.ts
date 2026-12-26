@@ -77,7 +77,6 @@ export class NavigationInstrument {
           crawlID,
           details,
         );
-      navigation.parent_frame_id = details.parentFrameId;
       navigation.before_navigate_event_ordinal = incrementedEventOrdinal();
       navigation.before_navigate_time_stamp = new Date(
         details.timeStamp,
@@ -102,6 +101,9 @@ export class NavigationInstrument {
         details.tabId,
         details.frameId,
       );
+      // Before the first await, after which it may be the next navigation's.
+      const pendingNavigation = this.getPendingNavigation(navigationId);
+      delete this.pendingNavigations[navigationId];
       const navigation: Navigation =
         await transformWebNavigationBaseEventDetailsToOpenWPMSchema(
           crawlID,
@@ -111,21 +113,19 @@ export class NavigationInstrument {
         JSON.stringify(details.transitionQualifiers),
       );
       navigation.transition_type = escapeString(details.transitionType);
+      navigation.parent_frame_id = details.parentFrameId;
       navigation.committed_event_ordinal = incrementedEventOrdinal();
       navigation.committed_time_stamp = new Date(
         details.timeStamp,
       ).toISOString();
 
       // include attributes from the corresponding onBeforeNavigation event
-      const pendingNavigation = this.getPendingNavigation(navigationId);
       if (pendingNavigation) {
         pendingNavigation.resolveOnCommittedEventNavigation(navigation);
         const resolved = await pendingNavigation.resolvedWithinTimeout(1000);
         if (resolved) {
           const onBeforeNavigateEventNavigation =
             await pendingNavigation.onBeforeNavigateEventNavigation;
-          navigation.parent_frame_id =
-            onBeforeNavigateEventNavigation.parent_frame_id;
           navigation.before_navigate_event_ordinal =
             onBeforeNavigateEventNavigation.before_navigate_event_ordinal;
           navigation.before_navigate_time_stamp =

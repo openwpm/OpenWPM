@@ -32,6 +32,8 @@ export interface WebNavigationOnBeforeNavigateEventDetails extends WebNavigation
 }
 
 export interface WebNavigationOnCommittedEventDetails extends WebNavigationBaseEventDetails {
+  /** Missing from the upstream @types. */
+  parentFrameId?: number;
   /**
    * Cause of the navigation.
    *
