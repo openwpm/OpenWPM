@@ -26,7 +26,7 @@ real_sleep = time.sleep
 
 
 def event(name: str, **data: Any) -> None:
-    print("EVENT", json.dumps({"name": name, **data}), flush=True)
+    print("EVENT", json.dumps({"name": name, **data}, default=repr), flush=True)
 
 
 def sigterm_during(moment: str) -> None:
@@ -76,7 +76,12 @@ class FakeManager:
     idle = threading.Event()
 
     def __init__(
-        self, manager_params: Any, browser_params: Any, *args: Any, **kwargs: Any
+        self,
+        manager_params: Any,
+        browser_params: Any,
+        structured: Any,
+        unstructured: Any,
+        **kwargs: Any,
     ) -> None:
         validate_crawl_configs(manager_params, browser_params)
         event(
@@ -84,6 +89,10 @@ class FakeManager:
             data_directory=str(manager_params.data_directory),
             log_path=str(manager_params.log_path),
             browser=browser_params[0].to_dict(),
+            storage=[
+                (type(provider).__name__, vars(provider))
+                for provider in (structured, unstructured)
+            ],
         )
         self.logger = logging.getLogger("openwpm")
         self.closing = False
