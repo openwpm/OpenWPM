@@ -1,7 +1,7 @@
 import { Navigation } from "../schema";
 
 /**
- * Ties together the two separate navigation events that together holds information about both parent frame id and transition-related attributes
+ * Ties together the two navigation events, for the start and the commit
  */
 export class PendingNavigation {
   public readonly onBeforeNavigateEventNavigation: Promise<Navigation>;

@@ -134,3 +134,61 @@ def test_rows_survive_closed_tab(
         for row in rows:
             assert row["tab_id"] > 0
             assert (row["window_id"], row["incognito"]) == (None, None)
+
+
+def test_navigation_is_not_paired_with_the_next_one(
+    default_params: FullConfig,
+    task_manager_creator: TaskManagerCreator,
+    server: ServerUrls,
+) -> None:
+    """The first navigation's tab lookup lasts until the second one starts."""
+    params = _config(
+        default_params,
+        """
+        const get = browser.tabs.get;
+        let committed = false;
+        let resume;
+        browser.webNavigation.onCommitted.addListener(({ url }) => {
+          committed = url.includes("record_then_navigate");
+        });
+        browser.tabs.get = async (tabId) => {
+          resume?.();
+          if (committed) {
+            committed = false;
+            await new Promise((resolve) => (resume = resolve));
+          }
+          return get(tabId);
+        };
+        """,
+    )
+    # They would look up the tab as well.
+    params[1][0].http_instrument = False
+    params[1][0].dns_instrument = False
+    manager, db = task_manager_creator(params)
+    manager.get(f"{server.base}/js_instrument/record_then_navigate.html", sleep=3)
+    manager.close()
+
+    for page in ("record_then_navigate", "simple_c"):
+        [row] = _rows(db, "navigations", page)
+        assert row["before_navigate_time_stamp"] <= row["committed_time_stamp"]
+
+
+def test_popup_navigations_have_a_parent_frame_id(
+    default_params: FullConfig,
+    task_manager_creator: TaskManagerCreator,
+    server: ServerUrls,
+) -> None:
+    """A popup commits its first about:blank before any onBeforeNavigate."""
+    params = _config(default_params, "")
+    params[1][0].prefs["dom.disable_open_during_load"] = False
+    manager, db = task_manager_creator(params)
+    manager.get(f"{server.base}/open_popup.html", sleep=3)
+    manager.close()
+
+    [popup] = _rows(db, "navigations", "simple_a")
+    rows = [
+        (row["url"], row["parent_frame_id"], row["before_navigate_time_stamp"] is None)
+        for row in _rows(db, "navigations", "")
+        if row["tab_id"] == popup["tab_id"]
+    ]
+    assert rows == [("about:blank", -1, True), (popup["url"], -1, False)]
