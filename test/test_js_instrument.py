@@ -4,6 +4,8 @@ from unittest.mock import MagicMock
 from urllib.parse import urlencode
 
 import pytest
+from selenium.webdriver.support.expected_conditions import title_is
+from selenium.webdriver.support.ui import WebDriverWait
 
 from openwpm.command_sequence import CommandSequence
 from openwpm.commands import browser_commands
@@ -625,6 +627,18 @@ class RecordSessionCommand(BaseCommand):
             f.write(f"{webdriver.session_id}\n")
 
 
+class CheckStatusAfterReturnCommand(BaseCommand):
+    """Checks the instrument once leave_and_return.html is back"""
+
+    def execute(self, webdriver, browser_params, manager_params, extension_socket):
+        WebDriverWait(webdriver, 60).until(title_is("Returned"))
+        blocked = browser_commands._check_js_instrumentation_status(
+            self, browser_params, extension_socket
+        )
+        if blocked:
+            raise blocked
+
+
 class TestJSInstrumentBlockedByCSP(OpenWPMJSTest):
     STEALTH_UNSUPPORTED_REASON = (
         "The stealth instrument does not inject a page script, so a CSP cannot "
@@ -788,20 +802,18 @@ class TestJSInstrumentBlockedByCSP(OpenWPMJSTest):
     def test_blocked_page_is_reported_after_going_back_to_it(self):
         url = self.csp_url("script-src 'self'", "js_instrument/leave_and_return.html")
         sequence = CommandSequence(url, blocking=True)
-        sequence.append_command(GetCommand(url, 8), timeout=60)
+        sequence.append_command(GetCommand(url, 0), timeout=60)
+        # GetCommand itself would report whichever page is current by then.
+        sequence.append_command(CheckStatusAfterReturnCommand(), timeout=90)
         db = self.crawl(sequence)
         rows = db_utils.query_db(
             db,
-            "SELECT error FROM crawl_history WHERE command = 'GetCommand'",
+            "SELECT error FROM crawl_history "
+            "WHERE command = 'CheckStatusAfterReturnCommand'",
             as_tuple=True,
         )
         assert len(rows) == 1
         assert "JS instrumentation failed for" in (rows[0][0] or "")
-        visited = db_utils.query_db(
-            db,
-            "SELECT url FROM http_requests WHERE url LIKE '%/go_back.html'",
-        )
-        assert len(visited) == 1
 
 
 class TestJSInstrumentSVGDocument(OpenWPMJSTest):
