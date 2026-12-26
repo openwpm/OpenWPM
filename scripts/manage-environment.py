@@ -3,7 +3,8 @@
 
 Subcommands
 -----------
-check   Validate every pinned package has a corresponding unpinned entry.
+check   Validate every pinned package has a corresponding unpinned entry
+        and that both name the same URLs.
         Exits 0 on success, 1 on failure.  Used by pre-commit.
 
 prune   Filter environment.yaml to only keep deps present in unpinned files
@@ -92,6 +93,9 @@ def parse_deps(
 
 def cmd_check(pinned: dict, unpinned: dict, unpinned_dev: dict) -> int:
     """Validate every pinned package has a corresponding unpinned entry."""
+    if _direct_refs(pinned) != _direct_refs(unpinned, unpinned_dev):
+        print("ERROR: environment.yaml and the unpinned files name different URLs.")
+        return 1
     pinned_conda, pinned_pip = parse_deps(pinned["dependencies"])
     unpinned_conda, unpinned_pip = parse_deps(unpinned["dependencies"])
     dev_conda, dev_pip = parse_deps(unpinned_dev["dependencies"])
@@ -130,6 +134,21 @@ def cmd_check(pinned: dict, unpinned: dict, unpinned_dev: dict) -> int:
 # ---------------------------------------------------------------------------
 
 
+def _direct_refs(*envs: dict) -> dict[str, str]:
+    """Pip entries that name a URL, by package name.
+
+    ``conda env export`` writes only their version, which PyPI may not have.
+    """
+    pip = [
+        p
+        for env in envs
+        for d in env["dependencies"]
+        if isinstance(d, dict)
+        for p in d["pip"]
+    ]
+    return {extract_name(p): p for p in pip if "@" in p}
+
+
 def _filter_deps(
     pinned_deps: list[str],
     unpinned_names: set[str],
@@ -160,6 +179,8 @@ def cmd_prune(pinned: dict, unpinned: dict, unpinned_dev: dict) -> int:
             pinned_conda_strings.append(dep)
 
     kept_conda = _filter_deps(pinned_conda_strings, all_unpinned_conda)
+    refs = _direct_refs(unpinned, unpinned_dev)
+    pinned_pip_strings = [refs.get(extract_name(p), p) for p in pinned_pip_strings]
     kept_pip = _filter_deps(pinned_pip_strings, all_unpinned_pip)
 
     pruned_dependencies: list = [*kept_conda]
