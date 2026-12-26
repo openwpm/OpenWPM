@@ -1,0 +1,19 @@
+<!doctype html>
+<body>
+  <script>
+    // Leaves its site with an endless pagehide handler, then returns to it.
+    const go = (host, step) => {
+      location.href = `http://${host}.localhost:${location.port}${location.pathname}?${step}`;
+    };
+    if (location.search === "?back") {
+      document.title = "returned";
+    } else if (location.search === "?away") {
+      go("pagehide", "back");
+    } else {
+      addEventListener("pagehide", () => {
+        while (true);
+      });
+      go("elsewhere", "away");
+    }
+  </script>
+</body>

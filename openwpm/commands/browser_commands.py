@@ -100,6 +100,26 @@ def tab_restart_browser(webdriver):
     close_other_windows(webdriver)
 
 
+def set_unused_process_grace(
+    webdriver: Firefox, browser_params: BrowserParamsInternal, ms: int
+) -> None:
+    """Set how long Firefox keeps a content process that has lost its last page
+
+    Firefox ends page scripts at their next interrupt check once their process
+    is to shut down. An instrumented call reaches one where a native does not,
+    so a pagehide handler would lose the call's record and all that follows.
+    """
+    if browser_params.js_instrument or browser_params.stealth_js_instrument:
+        with webdriver.context(webdriver.CONTEXT_CHROME):
+            # The default branch is not saved in the profile, which outlives a
+            # crash, and a value from browser_params.prefs overrides it.
+            webdriver.execute_script(
+                "Services.prefs.getDefaultBranch('').setIntPref("
+                "'dom.ipc.processReuse.unusedGraceMs', arguments[0]);",
+                ms,
+            )
+
+
 class GetCommand(BaseCommand):
     """goes to <url> using the given <webdriver> instance"""
 
@@ -535,10 +555,14 @@ class FinalizeCommand(BaseCommand):
         extension_socket,
     ):
         """Informs the extension that a visit is done"""
+        # Not during the visit: a page that returns to its site would wait for
+        # the pagehide handler it left there, for ever if that is endless.
+        set_unused_process_grace(webdriver, browser_params, 1000)
         tab_restart_browser(webdriver)
         # This doesn't immediately stop data saving from the current
         # visit so we sleep briefly before unsetting the visit_id.
         time.sleep(self.sleep)
+        set_unused_process_grace(webdriver, browser_params, 0)
         msg = {"action": "Finalize", "visit_id": self.visit_id}
         extension_socket.send(msg)
 
