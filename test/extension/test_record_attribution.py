@@ -71,6 +71,41 @@ def test_late_record_keeps_its_visit(
     assert not db_utils.query_db(db, "SELECT * FROM incomplete_visits")
 
 
+def test_rows_keep_details_of_closed_tab(
+    default_params: FullConfig,
+    task_manager_creator: TaskManagerCreator,
+    server: ServerUrls,
+) -> None:
+    """The tab counts as closed after its first lookup."""
+    params = _config(
+        default_params,
+        """
+        const get = browser.tabs.get;
+        const seen = new Set();
+        browser.tabs.get = async (tabId) => {
+          if (seen.has(tabId)) {
+            throw new Error("closed");
+          }
+          const tab = await get(tabId);
+          seen.add(tabId);
+          return tab;
+        };
+        """,
+    )
+    manager, db = task_manager_creator(params)
+    manager.get(
+        f"{server.base_nopath}/MAGIC_REDIRECT/simple_a?dst=/test_pages/simple_a.html"
+    )
+    manager.close()
+
+    for table in URL_COLUMNS.keys() - {"dns_responses"}:
+        rows = _rows(db, table, "simple_a")
+        assert rows, table
+        for row in rows:
+            assert row["window_id"] > 0
+            assert row["incognito"] == 0
+
+
 def test_rows_survive_closed_tab(
     default_params: FullConfig,
     task_manager_creator: TaskManagerCreator,
