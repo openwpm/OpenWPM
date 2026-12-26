@@ -19,6 +19,7 @@ interface JsInstrumentationMessage {
   namespace?: string;
   type?: string;
   data: JSLogMessageContent & { timeStamp: string };
+  firstSender?: FirstSender;
 }
 
 /** Sent by the content script once per document, and again to retract a failure. */
@@ -38,7 +39,28 @@ interface JsInstrumentationStatus {
  * browsing context (see `privileged/stealthInstrument/api.js`, `resolveSender`).
  * Only these fields were ever read.
  */
-type RecordSender = Pick<MessageSender, "tab" | "frameId" | "url">;
+type RecordSender = Pick<MessageSender, "frameId" | "url"> & {
+  tab?: Pick<browser.tabs.Tab, "id" | "windowId" | "url" | "incognito">;
+};
+
+/** The sender when its document was new; its tab may close or navigate since. */
+type FirstSender = Pick<RecordSender, "tab" | "frameId">;
+
+const firstSenderOf = ({
+  tab,
+  frameId,
+}: MessageSender): FirstSender | undefined =>
+  tab && {
+    tab: {
+      id: tab.id,
+      windowId: tab.windowId,
+      url: tab.url,
+      incognito: tab.incognito,
+    },
+    frameId,
+  };
+
+const urlOrigin = (url: string | undefined) => URL.parse(url ?? "")?.origin;
 
 /** One record as delivered by the privileged stealth actor. */
 interface StealthRecord {
@@ -54,19 +76,22 @@ export class JavascriptInstrument {
    *
    * @param data
    * @param sender
+   * @param firstSender
    */
   private static processCallsAndValues(
     data: JSLogMessageContent & { timeStamp: string },
     sender: RecordSender,
+    firstSender?: FirstSender,
   ) {
-    const tab = sender.tab;
+    const tab = sender.tab ?? firstSender?.tab;
+    const frameId = sender.frameId ?? firstSender?.frameId;
     const update = {} as JavascriptOperation;
     update.extension_session_uuid = extensionSessionUuid;
     update.event_ordinal = incrementedEventOrdinal();
     update.page_scoped_event_ordinal = data.ordinal;
     update.window_id = tab?.windowId;
     update.tab_id = tab?.id;
-    update.frame_id = sender.frameId;
+    update.frame_id = frameId;
     update.script_url = escapeUrl(data.scriptUrl);
     update.script_line = escapeString(data.scriptLine);
     update.script_col = escapeString(data.scriptCol);
@@ -86,8 +111,16 @@ export class JavascriptInstrument {
     // document_url is the current frame's document href
     // top_level_url is the top-level frame's document href
     update.document_url = escapeUrl(sender.url);
-    if (tab?.url !== undefined) {
-      update.top_level_url = escapeUrl(tab.url);
+    if (tab) {
+      // The tab's URL follows history.pushState, but also a navigation that has
+      // begun since.
+      const initialUrl = frameId === 0 ? sender.url : firstSender?.tab?.url;
+      const hasLeft =
+        initialUrl && urlOrigin(tab.url) !== urlOrigin(initialUrl);
+      const topLevelUrl = hasLeft ? initialUrl : tab.url;
+      if (topLevelUrl !== undefined) {
+        update.top_level_url = escapeUrl(topLevelUrl);
+      }
     }
 
     if (data.operation === "call" && data.args && data.args.length > 0) {
@@ -100,7 +133,7 @@ export class JavascriptInstrument {
   private onMessageListener?: (
     message: JsInstrumentationMessage | JsInstrumentationStatus,
     sender: MessageSender,
-  ) => void;
+  ) => Promise<FirstSender | undefined> | undefined;
   private configured: boolean = false;
   private legacy: boolean = true;
   private pendingRecords: JavascriptOperation[] = [];
@@ -124,6 +157,7 @@ export class JavascriptInstrument {
     ) => {
       if (message.type === "status") {
         this.handleStatus(message as JsInstrumentationStatus, sender);
+        return Promise.resolve(firstSenderOf(sender));
       } else if (
         message.namespace &&
         message.namespace === "javascript-instrumentation"
@@ -133,6 +167,7 @@ export class JavascriptInstrument {
           sender,
         );
       }
+      return undefined;
     };
     browser.runtime.onMessage.addListener(this.onMessageListener);
   }
@@ -187,6 +222,7 @@ export class JavascriptInstrument {
         const update = JavascriptInstrument.processCallsAndValues(
           message.data,
           sender,
+          message.firstSender,
         );
         if (this.configured) {
           update.browser_id = this.crawlID;

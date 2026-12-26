@@ -6,7 +6,7 @@ export const escapeString = function (str: unknown): string {
   // Convert to string if necessary
   const asString = typeof str === "string" ? str : String(str);
 
-  return encode_utf8(asString);
+  return encode_utf8(escapeLoneSurrogates(asString));
 };
 
 /** Writes lone surrogates, which UTF-8 cannot encode, out as `\\uXXXX`. */

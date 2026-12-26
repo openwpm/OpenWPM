@@ -30,11 +30,7 @@ const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
 const toInline = ({ data }: Text) =>
   optional(data, (text) =>
-    escapeString(
-      typeof text === "string"
-        ? escapeLoneSurrogates(text)
-        : decoder.decode(text),
-    ),
+    escapeString(typeof text === "string" ? text : decoder.decode(text)),
   );
 
 const toBytes = (data: string | Uint8Array<ArrayBuffer>) =>
