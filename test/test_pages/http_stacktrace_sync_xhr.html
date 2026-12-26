@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+<head>
+<title>a synchronous XHR while a worker sends another</title>
+<script>
+  function start() {
+    var worker = new Worker("shared/stacktrace_xhr_worker.js");
+    worker.onmessage = function block() {
+      document.title = "blocked";
+      // Its XHR reaches this thread once the synchronous one waits.
+      worker.postMessage("send");
+      var xhr = new XMLHttpRequest();
+      xhr.open("GET", "/CHUNKED/?" + "part=a&".repeat(16), false);
+      xhr.send();
+    };
+  }
+</script>
+</head>
+<body></body></html>

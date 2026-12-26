@@ -1,0 +1,39 @@
+<!doctype html>
+<html>
+<head>
+<title>requests that a style flush opens on top of a script</title>
+<style>
+  @font-face { font-family: zz; src: url("shared/font?flush"); }
+  p { font-family: zz; background: url("shared/test_image.png?background"); }
+  p::after { content: url("shared/test_image.png?content"); }
+  li { list-style-image: url("shared/test_image.png?list"); }
+  div { mask: url("shared/mask.svg#a"); }
+</style>
+</head>
+<body>
+<p>text</p><ul><li>item</li></ul><div>masked</div>
+<svg><use href="shared/use.svg#a"/></svg>
+<video poster="shared/test_image.png?poster&no_store"></video>
+<script>
+  (function set_images() {
+    document.body.setAttribute("background", "shared/test_image.png?body");
+  })();
+</script>
+<script>
+  (function measure() { document.body.offsetWidth; })();
+  (function make_images() {
+    document.body.insertAdjacentHTML("beforeend",
+      '<input type="image" src="shared/test_image.png?input">' +
+      '<svg><image href="shared/test_image.png?svg"/></svg>');
+    document.body.offsetWidth;
+  })();
+</script>
+<script>
+  // Cached by now, the frame's poster opens in the flush.
+  addEventListener("load", function add_frame() {
+    const frame = document.createElement("iframe");
+    frame.src = "shared/stacktrace_flush_frame.html";
+    document.body.appendChild(frame);
+  });
+</script>
+</body></html>

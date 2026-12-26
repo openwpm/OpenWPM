@@ -1,0 +1,17 @@
+<!doctype html>
+<html>
+<head>
+<title>requests of a frame</title>
+<link rel="stylesheet" href="test_style.css?frame">
+<script src="test_script.js?frame"></script>
+<script>
+  function frame_script() {
+    fetch("test_script_2.js?frame_fetch");
+    var script = document.createElement("script");
+    script.src = "test_script_2.js?frame_script";
+    document.head.appendChild(script);
+  }
+  frame_script();
+</script>
+</head>
+<body><img src="test_image.png?frame"></body></html>

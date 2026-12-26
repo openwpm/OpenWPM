@@ -345,12 +345,11 @@ of a visit does OpenWPM delay the teardown, by 1 to 2 seconds, so that handlers
 of the pages and popups still open can finish. Instead of wrapping it,
 enable ``http_instrument`` to record the beacon request including its body
 (resource type ``beacon``), and ``callstack_instrument`` for its JavaScript
-origin, captured at the network level without a wrapper, once `#1178
-<https://github.com/openwpm/OpenWPM/pull/1178>`_ restores it (enabling it raises
-``ConfigError`` until then). To wrap it anyway, list ``sendBeacon`` in a custom
-surface and accept the loss. Validation warns when a custom surface wraps it,
-and the settings migrator reports it as untranslated, both with the reason in
-``STEALTH_UNWRAPPED_MEMBERS`` (``openwpm/js_instrumentation.py``).
+origin, captured at the network level without a wrapper. To wrap it anyway, list
+``sendBeacon`` in a custom surface and accept the loss. Validation warns when a
+custom surface wraps it, and the settings migrator reports it as untranslated,
+both with the reason in ``STEALTH_UNWRAPPED_MEMBERS``
+(``openwpm/js_instrumentation.py``).
 
 .. _stealth-object-naming:
 

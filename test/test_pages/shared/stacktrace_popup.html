@@ -1,0 +1,13 @@
+<!doctype html>
+<html>
+<head>
+<title>runs while its opener is blocked</title>
+<script>
+  setInterval(function tick() {
+    var script = document.createElement("script");
+    script.src = "test_script_2.js?popup";
+    document.head.appendChild(script);
+  }, 300);
+</script>
+</head>
+<body onload="opener.postMessage('loaded')"></body></html>

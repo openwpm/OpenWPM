@@ -71,6 +71,14 @@ declare namespace browser.pageWindows {
   };
 }
 
+/** Reports the JS call stack that initiated a request. */
+declare namespace browser.stackDump {
+  export function enable(): Promise<void>;
+  export const onStackAvailable: {
+    addListener(receiver: (requestId: string, stack: string) => void): void;
+  };
+}
+
 /** Reports every localStorage and sessionStorage change made by a page. */
 declare namespace browser.storageInstrument {
   export interface Text {

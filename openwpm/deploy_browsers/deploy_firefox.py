@@ -27,17 +27,27 @@ logger = logging.getLogger("openwpm")
 EXTENSION_PATH = Path(__file__).parents[2] / "Extension" / "openwpm.xpi"
 
 
-def check_extension() -> None:
-    """Raises if the extension predates ``storage_instrument``.
+def check_extension(callstack_instrument: bool) -> None:
+    """Raises if the extension predates ``storage_instrument``, or the working
+    ``callstack_instrument`` if that is used.
 
-    It would not recognise the option and record no cookies, without an error.
+    It would record no cookies or call stacks, without an error.
     """
     with zipfile.ZipFile(EXTENSION_PATH) as xpi:
         manifest = json.loads(xpi.read("manifest.json"))
+        files = xpi.namelist()
+    missing = None
     if "storageInstrument" not in manifest.get("experiment_apis", {}):
+        missing = "cookies"
+    elif (
+        callstack_instrument
+        and "privileged/stackDump/OpenWPMStackDumpChild.jsm" in files
+    ):
+        missing = "call stacks"
+    if missing:
         raise ConfigError(
             f"{EXTENSION_PATH} was built from an older version of OpenWPM and would "
-            "record no cookies. Rebuild it with scripts/build-extension.sh."
+            f"record no {missing}. Rebuild it with scripts/build-extension.sh."
         )
 
 

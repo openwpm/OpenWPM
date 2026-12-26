@@ -303,10 +303,22 @@ To activate a given instrument set `browser_params[i].instrument_name = True`
 
 ### `callstack_instrument`
 
-- **Currently broken.** The callstack instrument requires intricate machinery that broke in a previous Firefox version. Enabling it will raise a `ConfigError`.
-- When functional, it recorded JavaScript call stacks for HTTP requests.
-- Data is saved to the `callstacks` table.
-- See [#557](https://github.com/openwpm/OpenWPM/issues/557) for status.
+- Records JavaScript call stacks for HTTP requests.
+- Data is saved to the `callstacks` table. Its rows only have a `request_id`, so `http_instrument` is needed to join them to a URL.
+- A missing row does not mean that no script caused the request. There is no stack for:
+  - images loaded by a script
+  - CSS images (also `background` attributes) and fonts, and SVG `<use>`, masks, filters and clip paths from other files, and `<video>` posters. Firefox opens them on top of whatever script reads the layout
+  - `<video>`, `<audio>` and `<track>` made by a script, `FontFace.load()`, `audioWorklet.addModule()`, `<link rel=icon>` made by a script, `a.click()` and `location.reload()`
+  - requests from shared and service workers, and for their scripts
+  - `import()` in a module worker
+  - `form.submit()`
+  - CORS preflights
+  - a request that opens at the very position where its script then blocks in a synchronous XHR, a dialog, e.g. `alert()`, or `window.open()`
+  - some requests of a page that opens more than about a thousand in one task
+- Callers across `await` and timers are missing from a stack.
+- With `js_instrument`, a request made through a wrapped function, e.g. `navigator.sendBeacon`, has the wrapper's frame on top of its stack, under the page's URL.
+- A page can notice the instrument by timing: navigation timing's `fetchStart` is 1-2 ms instead of 0, and requests made from about 60 frames deep take measurably longer.
+- If a script blocks while another one of the same process is already blocked, the stacks of its requests can end with frames of the other script.
 
 ### `dns_instrument`
 

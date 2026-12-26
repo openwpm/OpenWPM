@@ -139,8 +139,11 @@ async function main() {
 
   if (config.callstack_instrument) {
     loggingDB.logDebug("Callstack Instrumentation enabled");
-    const callstackInstrument = new CallstackInstrument(loggingDB);
-    callstackInstrument.run(config.browser_id);
+    const callstackInstrument = new CallstackInstrument(
+      loggingDB,
+      openRequests,
+    );
+    await callstackInstrument.run(config.browser_id);
   }
 
   if (config.dns_instrument) {

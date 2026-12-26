@@ -1,0 +1,21 @@
+<!doctype html>
+<html>
+<head>
+<title>requests that open while a script is blocked</title>
+<script src="shared/stacktrace_block.js"></script>
+<script>
+  function add(tag, attributes) {
+    document.head.appendChild(Object.assign(document.createElement(tag), attributes));
+  }
+  onmessage = function run_all() {
+    add("link", { rel: "stylesheet", href: "shared/stacktrace_import.css" });
+    add("script", { type: "module", src: "shared/stacktrace_module.js" });
+    document.body.appendChild(
+      Object.assign(document.createElement("iframe"), { src: "shared/stacktrace_blocked_frame.html" })
+    );
+    fetch("shared/test_script.js?before");
+    block(location.search.slice(1));
+  };
+</script>
+</head>
+<body onload="open('shared/stacktrace_popup.html')"></body></html>

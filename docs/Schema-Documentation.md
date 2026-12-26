@@ -334,7 +334,7 @@ Older Parquet files have `time_stamp` instead of `committed_time_stamp`: when re
 | visit_id    | int64  | False    | |
 | request_id  | int64  | False    | |
 | browser_id  | uint32 | False    | |
-| call_stack  | string |          | |
+| call_stack  | string |          | JavaScript stack that initiated the request, one frame per line, innermost first: `name@file:line:column;asyncCause`. In name and file, backslashes, control characters, U+2028, U+2029 and lone surrogates are written as `\uXXXX`, in name also `@`. The content of `data:` URLs is stripped. A stack can be cut without a mark: it has at most 64 frames, none is added once it exceeds 131072 characters, and names and files are cut at 4096. |
 
 <!-- end callstacks -->
 

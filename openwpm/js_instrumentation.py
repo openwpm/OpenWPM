@@ -15,8 +15,8 @@ STEALTH_UNWRAPPED_MEMBERS = {
         "wrapping it drops beacons a page sends from pagehide while its process "
         "shuts down (a closed tab or popup, a removed or cross-process-navigated "
         "frame), which the site can notice. http_instrument records the beacon "
-        "request including its body, and callstack_instrument, once #1178 "
-        "restores it, its JavaScript origin"
+        "request including its body, and callstack_instrument its JavaScript "
+        "origin"
     ),
 }
 # The global holding an instance of an interface, one prototype below it.
