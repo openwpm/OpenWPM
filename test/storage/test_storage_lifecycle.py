@@ -91,7 +91,8 @@ def test_browser_launch_failure_is_raised() -> None:
 
 
 @pytest.fixture
-def running(tmp_path: Path) -> StorageControllerHandle:
+def running(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> StorageControllerHandle:
+    monkeypatch.delenv("PYTHONASYNCIODEBUG", raising=False)
     provider = NoDebugProvider(tmp_path / "crawl.sqlite")
     handle = StorageControllerHandle(provider, None)
     handle.launch()
