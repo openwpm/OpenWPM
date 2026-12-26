@@ -183,9 +183,11 @@ as it does not depend on knowing in advance what a page might look at.
    * - Beacons lost from ``pagehide`` during process teardown
      - ``TestStealthRecordIntegrity::test_send_beacon_not_instrumented``
        (``sendBeacon`` is not wrapped by default);
-       ``test_wrapping_send_beacon_warns``
-     - Any wrapped native called from ``pagehide`` while its process shuts
-       down is skipped; measured with an out-of-tree probe, not automated
+       ``test_wrapping_send_beacon_warns``; ``test_pagehide.py`` (end of a
+       visit)
+     - During a visit, any wrapped native called from ``pagehide`` while its
+       process shuts down is skipped; measured with an out-of-tree probe, not
+       automated
    * - Slower pages
      -
      - Per-window and per-call overhead, growing with the instrumented

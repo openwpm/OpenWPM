@@ -346,7 +346,9 @@ Not wrapped by the default: wrapping it drops beacons a page sends from
 cross-process-navigated frame), which the site can notice. Firefox stops such a
 script at its next interrupt check, and through any JavaScript wrapper that
 check comes before the native, so wrapping any native that runs in
-``pagehide`` during process teardown loses the call the same way. Instead,
+``pagehide`` during process teardown loses the call the same way. Only at the end
+of a visit does OpenWPM delay the teardown, by 1 to 2 seconds, so that handlers
+of the pages and popups still open can finish. Instead of wrapping it,
 enable ``http_instrument`` to record the beacon request including its body
 (resource type ``beacon``), and ``callstack_instrument`` for its JavaScript
 origin, captured at the network level without a wrapper, once `#1178

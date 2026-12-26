@@ -198,5 +198,6 @@ class CommandSequence:
         """
         commands = list(self._commands_with_timeout)
         commands.insert(0, (InitializeCommand(), 10))
-        commands.append((FinalizeCommand(sleep=5), 10))
+        # Each window can take 2 s to close, see set_unused_process_grace.
+        commands.append((FinalizeCommand(sleep=5), 30))
         return commands

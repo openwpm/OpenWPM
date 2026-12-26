@@ -1,0 +1,10 @@
+<!doctype html>
+<body>
+  <script>
+    addEventListener("pagehide", () => {
+      document.cookie;
+      navigator.sendBeacon(`/pagehide_beacon${location.search}`);
+      while (location.search.includes("endless"));
+    });
+  </script>
+</body>
