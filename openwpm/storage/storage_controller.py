@@ -49,7 +49,7 @@ SQLite tables, may have no visit_id column."""
 FINALIZED_VISIT_MEMORY = 10_000
 
 # Unpaired surrogates (JSON allows "\ud800"; Python keeps them) cannot be
-# encoded as UTF-8, and a provider failing on one ends the producer's connection.
+# encoded as UTF-8, so a provider would lose the record.
 LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 
 
@@ -101,6 +101,12 @@ class StorageController:
         self._late_flush_tasks: Dict[Task[None], VisitId] = {}
         self._orphan_tables: Set[TableName] = set()
         """Tables for which a record outside any visit was already logged"""
+        self._lost_files: Set[str] = set()
+        """Hashes of files that could not be stored. The extension may not send
+        a file again, so any later record can refer to one."""
+        self._incomplete_visits: Set[VisitId] = {INVALID_VISIT_ID}
+        """Visits already marked as incomplete. INVALID_VISIT_ID is in it so that it
+        never gets marked."""
         self.structured_storage = structured_storage
         self.unstructured_storage = unstructured_storage
         self._last_record_received: Optional[float] = None
@@ -127,6 +133,18 @@ class StorageController:
         """Created for every new connection to the Server"""
         client_name = await get_message_from_reader(reader)
         self.logger.info(f"Initializing new handler for {client_name}")
+        while reader.exception() is None:
+            try:
+                await self._handle_messages(reader, client_name)
+                return
+            except Exception:
+                # Clients do not reconnect, so ending the handler would lose
+                # everything they still send.
+                self.logger.error("Lost a message from %s", client_name, exc_info=True)
+
+    async def _handle_messages(
+        self, reader: asyncio.StreamReader, client_name: str
+    ) -> None:
         while True:
             try:
                 record: Tuple[str, Any] = await get_message_from_reader(reader)
@@ -155,10 +173,15 @@ class StorageController:
                         provided any unstructured storage provider.""")
                     continue
                 content, content_hash = data
-                content = base64.b64decode(content)
-                await self.unstructured_storage.store_blob(
-                    filename=content_hash, blob=content
-                )
+                try:
+                    content = base64.b64decode(content)
+                    await self.unstructured_storage.store_blob(
+                        filename=content_hash, blob=content
+                    )
+                except Exception:
+                    self._lost_files.add(content_hash)
+                    raise
+                self._lost_files.discard(content_hash)
                 continue
 
             if "visit_id" not in data:
@@ -198,9 +221,7 @@ class StorageController:
         # Turning these into task to be able to have them complete without blocking the socket
         self.store_record_tasks[visit_id].append(
             asyncio.create_task(
-                self.structured_storage.store_record(
-                    table=table_name, visit_id=visit_id, record=data
-                )
+                self._store_record(table=table_name, visit_id=visit_id, record=data)
             )
         )
         # Covers INVALID_VISIT_ID too, which save_configuration finalizes.
@@ -212,6 +233,22 @@ class StorageController:
             self._late_flushes.add(visit_id)
             self._late_flush_tasks[task] = visit_id
             task.add_done_callback(self._late_flush_tasks.pop)
+
+    async def _store_record(
+        self, table: TableName, visit_id: VisitId, record: Dict[str, Any]
+    ) -> None:
+        try:
+            await self.structured_storage.store_record(table, visit_id, record)
+        except Exception as e:
+            e.add_note(f"Lost 1 record for table {table}")
+            raise
+        for key, value in record.items():
+            if (
+                key.endswith("_hash")
+                and isinstance(value, str)
+                and value in self._lost_files
+            ):
+                raise RuntimeError(f"{key} refers to the lost file {value}")
 
     async def _flush_late_records(self, visit_id: VisitId) -> None:
         # Records arriving from here on belong to the next flush.
@@ -295,6 +332,7 @@ class StorageController:
             except Exception:
                 # Raising would lose the visit's other records and, during
                 # shutdown, everything still cached.
+                success = False
                 self.logger.error(
                     "Lost a record for visit_id %d", visit_id, exc_info=True
                 )
@@ -303,10 +341,21 @@ class StorageController:
             "Awaited all tasks for visit_id %d while finalizing", visit_id
         )
 
-        completion_token = await self.structured_storage.finalize_visit_id(
-            visit_id, interrupted=not success
-        )
-        return completion_token
+        # A failed attempt still keeps what it could convert. The second returns
+        # the token for that.
+        for _ in range(2):
+            interrupted = not success and visit_id not in self._incomplete_visits
+            if interrupted:
+                self._incomplete_visits.add(visit_id)
+            try:
+                completion_token = await self.structured_storage.finalize_visit_id(
+                    visit_id, interrupted=interrupted
+                )
+                return completion_token
+            except Exception:
+                success = False
+                self.logger.error("Lost data of visit_id %d", visit_id, exc_info=True)
+        return None
 
     async def update_status_queue(self) -> NoReturn:
         """Send manager process a status update.
@@ -334,6 +383,7 @@ class StorageController:
 
     async def shutdown(self, completion_queue_task: Task[None]) -> None:
         self.logger.info("Entering self.shutdown")
+        self._shutdown_flag = True
         completion_tokens = {}
         await asyncio.gather(*self._late_flush_tasks)
         visit_ids = list(self.store_record_tasks.keys())
@@ -364,7 +414,6 @@ class StorageController:
         while self.shutdown_queue.empty():
             await asyncio.sleep(STATUS_UPDATE_INTERVAL)
         self.shutdown_queue.get()
-        self._shutdown_flag = True
         self.logger.info("Received shutdown signal!")
 
     async def save_batch_if_past_timeout(self) -> NoReturn:
@@ -417,7 +466,8 @@ class StorageController:
                 if visit_id not in late_visits and (
                     not token or token.done()
                 ):  # Either way all data for the visit_id was saved out
-                    self.completion_queue.put((visit_id, success))
+                    saved = visit_id not in self._incomplete_visits
+                    self.completion_queue.put((visit_id, success and saved))
                 else:
                     new_finalize_tasks.append((visit_id, token, success))
             self.finalize_tasks = new_finalize_tasks

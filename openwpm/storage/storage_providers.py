@@ -79,6 +79,9 @@ class StructuredStorageProvider(StorageProvider):
         If the data is immediately written out nothing will be returned.
         Otherwise an awaitable will returned that resolve onces the records have been
         saved out to persistent storage
+
+        If this raises, it is called once more, with `interrupted=False` if the first
+        call had `interrupted=True`.
         """
         pass
 

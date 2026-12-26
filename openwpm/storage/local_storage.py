@@ -44,8 +44,11 @@ class LocalGzipProvider(UnstructuredStorageProvider):
             )
             return
         compressed = self._compress(blob)
-        with path.open(mode="wb") as f:
+        # A truncated file under the final name would pass for the content
+        partial = self.storage_path / (filename + ".partial")
+        with partial.open(mode="wb") as f:
             f.write(compressed.read())
+        partial.replace(path)
 
     async def flush_cache(self) -> None:
         pass
