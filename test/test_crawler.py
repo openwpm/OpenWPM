@@ -129,7 +129,15 @@ def test_sigterm_aborts_crawl(crawl: Crawl, moment: str) -> None:
     assert result.named("complete") == []
 
 
-def test_sigterm_does_not_interrupt_close(crawl: Crawl) -> None:
-    result = crawl(JOB, scenario="sigterm_during_close")
+@pytest.mark.parametrize("moment", ["close_start", "close"])
+def test_sigterm_does_not_interrupt_close(crawl: Crawl, moment: str) -> None:
+    result = crawl(JOB, scenario=f"sigterm_during_{moment}")
     assert result.returncode == 0, result.stderr
     assert [e["relaxed"] for e in result.named("closed")] == [True]
+
+
+def test_sigterm_does_not_interrupt_close_after_error(crawl: Crawl) -> None:
+    result = crawl("not a job", scenario="sigterm_during_close_start")
+    assert result.returncode == 1
+    assert "ValueError" in result.stderr
+    assert [e["relaxed"] for e in result.named("closed")] == [False]
