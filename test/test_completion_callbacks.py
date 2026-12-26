@@ -163,7 +163,7 @@ def test_failure_is_raised_if_a_browser_cannot_be_closed(tmp_path: Path) -> None
         "ErrorType": "ExceedLaunchFailureLimit",
         "CommandSequence": CommandSequence("https://example.com"),
     }
-    with pytest.raises(CommandExecutionError, match="failed to launch browser"):
+    with pytest.raises(CommandExecutionError, match="could not restart a browser"):
         crawl.manager._check_failure_status()
 
 

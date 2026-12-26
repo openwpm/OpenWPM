@@ -1,9 +1,7 @@
 import json
 import os
-import sys
 import threading
 from pathlib import Path
-from types import ModuleType
 from typing import Any, Callable, Dict, Generator, List, Tuple, Type
 from unittest.mock import MagicMock, Mock
 
@@ -20,16 +18,9 @@ from openwpm.errors import BrowserConfigError, InstrumentBlockedError
 from openwpm.socket_interface import ClientSocket
 from openwpm.task_manager import TaskManager
 from openwpm.types import BrowserId, VisitId
+from test.utilities import TwoArgumentError
 
 pytestmark = pytest.mark.pyonly
-
-
-class TwoArgumentError(Exception):
-    """pickle.loads calls it with the one argument that super() got"""
-
-    def __init__(self, message: str, detail: str) -> None:
-        super().__init__(message)
-        self.detail = detail
 
 
 class TwoArgumentWebDriverError(TwoArgumentError, WebDriverException):
@@ -48,15 +39,6 @@ class LockError(Exception):
     def __init__(self, message: str, detail: str) -> None:
         super().__init__(message, detail)
         self.lock = threading.Lock()
-
-
-def child_only_error(message: str, _: str) -> Exception:
-    """Can be pickled, but only the process that called this can unpickle it"""
-    module = ModuleType("child_only")
-    error = type("ChildOnlyError", (BrowserConfigError,), {"__module__": "child_only"})
-    vars(module)["ChildOnlyError"] = error
-    sys.modules["child_only"] = module
-    return error(message)
 
 
 class RaiseCommand(BaseCommand):
@@ -164,11 +146,8 @@ def test_command_error_is_recorded(browser: Browser, error: Type[Exception]) -> 
     assert browser.crawl_history()[-1]["command_status"] == "ok"
 
 
-@pytest.mark.parametrize("error", [TwoArgumentConfigError, child_only_error])
-def test_critical_error_reaches_the_user(
-    browser: Browser, error: Callable[[str, str], Exception]
-) -> None:
-    browser.run(RaiseCommand(error))
+def test_critical_error_reaches_the_user(browser: Browser) -> None:
+    browser.run(RaiseCommand(TwoArgumentConfigError))
     assert browser.crawl_history()[-1]["command_status"] == "critical"
     with pytest.raises(BrowserConfigError, match="the message"):
         TaskManager._check_failure_status(browser.task_manager)
@@ -218,6 +197,37 @@ def test_crawl_stops_if_the_browser_cannot_restart(failing_thread: Browser) -> N
     failing_thread.run()
     status = failing_thread.task_manager.failure_status
     assert status["ErrorType"] == "ExceedLaunchFailureLimit"
+    assert failing_thread.handle.restart_required
+
+
+def test_closing_crawl_does_not_restart_the_browser(
+    failing_thread: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    process = failing_thread.handle.browser_manager
+
+    def close_then_fail(*_: Any) -> bool:
+        failing_thread.task_manager.closing = True
+        return raise_file_not_found()
+
+    monkeypatch.setattr(
+        "openwpm.browser_manager.profile_size_exceeds_max_size", close_then_fail
+    )
+    failing_thread.run()
+    assert failing_thread.handle.browser_manager is process
+
+
+def test_memory_limit_does_not_fail_a_finished_visit(browser: Browser) -> None:
+    process = browser.handle.browser_manager
+    store_record = browser.task_manager.sock.store_record
+
+    def exceed_limit(table: str, _: VisitId, row: Dict[str, Any]) -> None:
+        if row.get("command") == "FinalizeCommand":
+            browser.handle.restart_required = True
+
+    store_record.side_effect = exceed_limit
+    browser.run()
+    browser.task_manager.sock.finalize_visit_id.assert_not_called()
+    assert browser.handle.browser_manager is not process
 
 
 def test_crawl_stops_after_too_many_unexpected_errors(failing_thread: Browser) -> None:

@@ -72,15 +72,6 @@ def describe_exception(exc: BaseException) -> Tuple[str, str]:
     return message, json.dumps(Traceback(exc.__traceback__).to_dict())
 
 
-def select_critical(original: bytes, stand_in: bytes) -> bytes:
-    """Returns the pickled exception if this process can unpickle it"""
-    try:
-        pickle.loads(original)
-        return original
-    except Exception:  # noqa: BLE001 - runs code of the exception's class
-        return stand_in
-
-
 class BrowserManagerHandle:
     """The BrowserManagerHandle class is responsible for holding all the
     configuration and status information on BrowserManager process
@@ -183,7 +174,7 @@ class BrowserManagerHandle:
                 launch_status[result[1]] = True
                 return result[2]
             elif result[0] == "CRITICAL":
-                _, exc, tb = pickle.loads(select_critical(*result[2]))
+                exc, tb = pickle.loads(result[2])
                 raise exc.with_traceback(tb)
             elif result[0] == "FAILED":
                 raise BrowserCrashError("Browser spawn returned failure status")
@@ -455,7 +446,7 @@ class BrowserManagerHandle:
                 task_manager.failure_status = {
                     "ErrorType": "CriticalChildException",
                     "CommandSequence": command_sequence,
-                    "Exception": select_critical(*status[2]),
+                    "Exception": status[2],
                 }
                 error_text, tb = status[1]
             elif status[0] == "FAILED":
@@ -521,9 +512,10 @@ class BrowserManagerHandle:
                 succeeded = True
 
             if self.restart_required:
-                task_manager.sock.finalize_visit_id(
-                    success=False, visit_id=self.curr_visit_id
-                )
+                if not succeeded:  # The extension reports the success
+                    task_manager.sock.finalize_visit_id(
+                        success=False, visit_id=self.curr_visit_id
+                    )
                 break
 
         self.logger.info(
@@ -824,16 +816,11 @@ class BrowserManager(Process):
         success_filename.unlink()
         return extension_socket
 
-    def _pickle_critical(self, exc: BaseException) -> Tuple[bytes, bytes]:
-        """Returns the exception and a stand-in of the documented class, because
-        the parent may be unable to unpickle the exception's own class"""
+    def _pickle_critical(self, exc: BaseException) -> bytes:
+        """Returns an instance of the documented class, because the parent may be
+        unable to unpickle a subclass"""
         base = next(c for c in self.critical_exceptions if isinstance(exc, c))
-        message = traceback.format_exception(exc)[-1].strip()
-        stand_in = pickle.dumps((base, base(message), exc.__traceback__))
-        try:
-            return pickle.dumps((type(exc), exc, exc.__traceback__)), stand_in
-        except Exception:  # noqa: BLE001 - runs code of the exception's class
-            return b"", stand_in
+        return pickle.dumps((base(str(exc)), exc.__traceback__))
 
     def run_impl(self) -> None:
         assert self.browser_params.browser_id is not None
