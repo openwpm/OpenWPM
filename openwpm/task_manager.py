@@ -413,12 +413,11 @@ class TaskManager:
             )
         elif self.failure_status["ErrorType"] == "ExceedLaunchFailureLimit":
             raise CommandExecutionError(
-                "TaskManager failed to launch browser within allowable "
-                "failure limit.",
+                "TaskManager could not restart a browser. The log has the cause.",
                 self.failure_status["CommandSequence"],
             )
         if self.failure_status["ErrorType"] == "CriticalChildException":
-            _, exc, tb = pickle.loads(self.failure_status["Exception"])
+            exc, tb = pickle.loads(self.failure_status["Exception"])
             raise exc.with_traceback(tb)
 
     # CRAWLER COMMAND CODE

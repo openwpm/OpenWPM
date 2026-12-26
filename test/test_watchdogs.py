@@ -11,14 +11,18 @@ pytestmark = pytest.mark.pyonly
 
 
 class FakeProcess:
-    def __init__(self, pid: int, name: str, error: Optional[Exception] = None) -> None:
+    def __init__(
+        self,
+        pid: int,
+        name: str,
+        error: Optional[Exception] = None,
+        created: float = 0.0,
+    ) -> None:
         self.pid = pid
+        self.create_time = lambda: created
         self._name = name
         self.error = error
         self.killed = False
-
-    def create_time(self) -> float:
-        return 0.0
 
     def name(self) -> str:
         if isinstance(self.error, psutil.NoSuchProcess):
@@ -60,9 +64,11 @@ def test_process_watchdog_survives_other_processes(
     orphan = FakeProcess(3, "geckodriver")
     orphan_display = FakeProcess(4, "Xvfb")
     unrelated = FakeProcess(5, "bash")
-    processes = [unavailable, controlled, orphan, orphan_display, unrelated]
+    launching = FakeProcess(6, "geckodriver", created=900)
+    processes = [unavailable, controlled, orphan, orphan_display, unrelated, launching]
 
     monkeypatch.setattr(psutil, "process_iter", lambda *_: iter(processes))
+    monkeypatch.setattr("openwpm.task_manager.time.time", lambda: 1000.0)
     manager.manager_params = Mock(memory_watchdog=False, process_watchdog=True)
     manager.browsers = [Mock(geckodriver_pid=2, display_pid=None)]
     manager._manager_watchdog()

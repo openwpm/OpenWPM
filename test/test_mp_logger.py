@@ -12,6 +12,7 @@ import pytest
 from openwpm import mp_logger
 from openwpm.socket_interface import ClientSocket
 from openwpm.utilities.multiprocess_utils import Process
+from test.utilities import TwoArgumentError
 
 CHILD_INFO_STR_1 = "Child %d - INFO1"
 CHILD_INFO_STR_2 = "Child %d - INFO2"
@@ -181,14 +182,6 @@ def test_child_process_logging(tmpdir):
     openwpm_logger.close()
     log_content = get_logfile_contents(log_file)
     assert "I'm logging an exception" in log_content
-
-
-class TwoArgumentError(Exception):
-    """pickle.loads calls it with the one argument that super() got"""
-
-    def __init__(self, message: str, detail: str) -> None:
-        super().__init__(message)
-        self.detail = detail
 
 
 def close_with_timeout(openwpm_logger: mp_logger.MPLogger) -> None:

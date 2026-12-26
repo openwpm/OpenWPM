@@ -10,6 +10,14 @@ from urllib.parse import parse_qs, urlparse
 BASE_TEST_URL_DOMAIN = "localhost"
 
 
+class TwoArgumentError(Exception):
+    """pickle.loads calls it with the one argument that super() got"""
+
+    def __init__(self, message: str, detail: str) -> None:
+        super().__init__(message)
+        self.detail = detail
+
+
 @dataclass(frozen=True)
 class ServerUrls:
     """URLs for the test HTTP server, computed from the dynamic port."""

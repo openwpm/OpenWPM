@@ -96,9 +96,8 @@ class StorageController:
         """
         self._finalized_visits: Dict[VisitId, None] = {}
         """Recently finalized visit_ids, oldest first"""
-        self._late_flushes: Set[VisitId] = set()
-        """Scheduled flushes of records that arrived after their visit's finalize"""
         self._late_flush_tasks: Dict[Task[None], VisitId] = {}
+        """Flushes of records that arrived after their visit's finalize"""
         self._orphan_tables: Set[TableName] = set()
         """Tables for which a record outside any visit was already logged"""
         self._lost_files: Set[str] = set()
@@ -218,19 +217,23 @@ class StorageController:
         for key, value in data.items():
             if isinstance(value, str) and not value.isascii():
                 data[key] = LONE_SURROGATE.sub("\ufffd", value)
+        # An entry of a finalized visit already has a flush scheduled.
+        # Covers INVALID_VISIT_ID too, which save_configuration finalizes.
+        needs_flush = (
+            visit_id in self._finalized_visits
+            and visit_id not in self.store_record_tasks
+        )
         # Turning these into task to be able to have them complete without blocking the socket
         self.store_record_tasks[visit_id].append(
             asyncio.create_task(
                 self._store_record(table=table_name, visit_id=visit_id, record=data)
             )
         )
-        # Covers INVALID_VISIT_ID too, which save_configuration finalizes.
-        if visit_id in self._finalized_visits and visit_id not in self._late_flushes:
+        if needs_flush:
             # Flush soon rather than at shutdown, which would mark the visit
             # interrupted. The task runs once the handler yields, so a burst
             # of late records is flushed together.
             task = asyncio.create_task(self._flush_late_records(visit_id))
-            self._late_flushes.add(visit_id)
             self._late_flush_tasks[task] = visit_id
             task.add_done_callback(self._late_flush_tasks.pop)
 
@@ -251,8 +254,6 @@ class StorageController:
                 raise RuntimeError(f"{key} refers to the lost file {value}")
 
     async def _flush_late_records(self, visit_id: VisitId) -> None:
-        # Records arriving from here on belong to the next flush.
-        self._late_flushes.remove(visit_id)
         token = await self.finalize_visit_id(visit_id, success=True)
         if token is None:
             return

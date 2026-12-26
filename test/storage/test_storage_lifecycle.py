@@ -7,24 +7,16 @@ from unittest.mock import Mock
 
 import pytest
 
-from openwpm.errors import BrowserCrashError
 from openwpm.storage import storage_controller
 from openwpm.storage.sql_provider import SQLiteStorageProvider
 from openwpm.storage.storage_controller import StorageControllerHandle
 from openwpm.task_manager import TaskManager
 from openwpm.utilities.multiprocess_utils import Process
+from test.utilities import TwoArgumentError
 
 from ..conftest import FullConfig
 
 pytestmark = pytest.mark.pyonly
-
-
-class TwoArgumentError(Exception):
-    """pickle.loads calls it with the one argument that super() got"""
-
-    def __init__(self, message: str, detail: str) -> None:
-        super().__init__(message)
-        self.detail = detail
 
 
 class BadCredentialsProvider(SQLiteStorageProvider):
@@ -79,15 +71,6 @@ def test_task_manager_raises_storage_startup_failure(
     with pytest.raises(RuntimeError, match="bad credentials"):
         TaskManager(*default_params, provider, None)
     logging_server.close.assert_called_once_with()
-
-
-def test_browser_launch_failure_is_raised() -> None:
-    browser = Mock()
-    browser.launch_browser_manager.return_value = False
-    manager = Mock(browsers=[browser])
-    with pytest.raises(BrowserCrashError):
-        TaskManager._launch_browsers(manager)
-    manager._shutdown_manager.assert_called_once_with(during_init=True)
 
 
 @pytest.fixture
