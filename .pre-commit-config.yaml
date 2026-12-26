@@ -45,3 +45,9 @@ repos:
         language: system
         files: ^Extension/src/.*\.(ts|tsx|js|mjs)$
         pass_filenames: false
+      - id: deslop-please
+        name: Check code structure with deslop-please
+        entry: scripts/deslop-please.sh --allow .deslop-please.allow
+        language: script
+        files: (\.(py|[cm]?[jt]s|[jt]sx)$|^\.deslop-please\.allow$|^scripts/deslop-please\.sh$)
+        pass_filenames: false
