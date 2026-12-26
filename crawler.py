@@ -40,10 +40,10 @@ TIMEOUT = int(os.getenv("TIMEOUT", "60"))
 
 # Storage Provider Params
 CRAWL_DIRECTORY = os.getenv("CRAWL_DIRECTORY", "crawl-data")
-GCS_BUCKET = os.getenv("GCS_BUCKET", "openwpm-crawls")
+GCS_BUCKET = os.getenv("GCS_BUCKET") or "openwpm-crawls"
 GCP_PROJECT = os.getenv("GCP_PROJECT", "")
-AUTH_TOKEN = os.getenv("GCP_AUTH_TOKEN", "cloud")
-S3_BUCKET = os.getenv("S3_BUCKET", "openwpm-crawls")
+AUTH_TOKEN = os.getenv("GCP_AUTH_TOKEN") or "cloud"
+S3_BUCKET = os.getenv("S3_BUCKET") or "openwpm-crawls"
 # Only needed for S3-compatible servers other than AWS
 S3_ENDPOINT = os.getenv("S3_ENDPOINT") or None
 
@@ -52,8 +52,8 @@ USE_S3 = any(map(os.getenv, ["S3_BUCKET", "S3_ENDPOINT"]))
 if USE_GCS == USE_S3:
     sys.exit(
         f"{'Both GCS and S3 are' if USE_S3 else 'Neither GCS nor S3 is'} configured. "
-        "Set either GCS_BUCKET and GCP_PROJECT, or S3_BUCKET and, unless on AWS, "
-        "S3_ENDPOINT."
+        "Any of GCS_BUCKET, GCP_PROJECT and GCP_AUTH_TOKEN selects GCS, "
+        "S3_BUCKET or S3_ENDPOINT selects S3."
     )
 BUCKET = S3_BUCKET if USE_S3 else GCS_BUCKET
 
