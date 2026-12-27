@@ -21,6 +21,7 @@ from multiprocess import Queue
 from openwpm.utilities.multiprocess_utils import Process
 
 from ..config import BrowserParamsInternal, ManagerParamsInternal
+from ..errors import StorageConnectionError
 from ..socket_interface import ClientSocket, get_message_from_reader
 from ..types import VisitId
 from .parquet_schema import PQ_SCHEMAS
@@ -583,7 +584,10 @@ class DataSocket:
     def _send(self, msg: Any) -> None:
         # Threads share this socket, and send() may write a message in parts
         with self._send_lock:
-            self.socket.send(msg)
+            try:
+                self.socket.send(msg)
+            except OSError as e:
+                raise StorageConnectionError("The storage controller is gone") from e
 
     def store_record(
         self, table_name: TableName, visit_id: VisitId, data: Dict[str, Any]

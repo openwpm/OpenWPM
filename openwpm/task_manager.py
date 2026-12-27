@@ -20,7 +20,12 @@ from openwpm.config import (
 from .browser_manager import BrowserManagerHandle, is_dns_error
 from .command_sequence import CommandSequence
 from .deploy_browsers.deploy_firefox import check_extension
-from .errors import BrowserCrashError, CommandExecutionError, ConfigError
+from .errors import (
+    BrowserCrashError,
+    CommandExecutionError,
+    ConfigError,
+    StorageConnectionError,
+)
 from .mp_logger import MPLogger
 from .storage.storage_controller import StorageControllerHandle
 from .storage.storage_providers import (
@@ -383,6 +388,11 @@ class TaskManager:
                 "TaskManager could not restart a browser. The log has the cause.",
                 self.failure_status["CommandSequence"],
             )
+        elif self.failure_status["ErrorType"] == "StorageControllerGone":
+            raise CommandExecutionError(
+                "The storage controller is gone. The log has the cause.",
+                self.failure_status["CommandSequence"],
+            )
         if self.failure_status["ErrorType"] == "CriticalChildException":
             exc, tb = pickle.loads(self.failure_status["Exception"])
             raise exc.with_traceback(tb)
@@ -455,6 +465,8 @@ class TaskManager:
             if outcome.completed and outcome.failed_status is None:
                 with self.threadlock:
                     self.failure_count = 0
+        except StorageConnectionError:
+            self._report_lost_storage(command_sequence)
         except BaseException:  # sys.exit() would end only this thread
             self.logger.error(
                 "BROWSER %i: Command thread failed, restarting the browser",
@@ -477,6 +489,9 @@ class TaskManager:
             restarted = browser.restart_browser_manager(
                 clear_profile=command_sequence.reset
             )
+        except StorageConnectionError:
+            self._report_lost_storage(command_sequence)
+            return
         except BaseException:
             self.logger.critical(
                 "BROWSER %i: Cannot recover. Setting failure_status.",
@@ -489,6 +504,19 @@ class TaskManager:
                 "ErrorType": "ExceedLaunchFailureLimit",
                 "CommandSequence": command_sequence,
             }
+
+    def _report_lost_storage(self, command_sequence: CommandSequence) -> None:
+        """Every browser notices it, but it is one error"""
+        with self.threadlock:
+            if self.closing or self.failure_status:
+                return
+            self.failure_status = {
+                "ErrorType": "StorageControllerGone",
+                "CommandSequence": command_sequence,
+            }
+        self.logger.critical(
+            "The storage controller is gone. Setting failure_status.", exc_info=True
+        )
 
     def _count_failure(
         self, browser: BrowserManagerHandle, command_sequence: CommandSequence
