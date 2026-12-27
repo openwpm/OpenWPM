@@ -3,7 +3,6 @@
   "author": "OpenWPM Contributors",
   "description": "OpenWPM NodeJS Utilities",
   "scripts": {
-    "preinstall": "npx npm-force-resolutions",
     "jsonschema2md": "jsonschema2md || true",
     "render_schema_docs": "jsonschema2md --input=schemas --out=docs/schemas --schema-out=-",
     "validate_markdown_links": "find . -name \\*.md  -not -path '*/node_modules/*' -exec markdown-link-check -q {} \\;",
@@ -29,9 +28,5 @@
     "commitlint": "^21.3.0",
     "markdown-link-check": "^3.15.0",
     "markdownlint-cli": "^0.50.1"
-  },
-  "resolutions": {
-    "glob-parent": "^6.0.2",
-    "trim-newlines": "^3.0.1"
   }
 }
