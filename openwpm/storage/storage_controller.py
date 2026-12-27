@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import contextlib
 import logging
 import queue
 import random
@@ -39,6 +40,7 @@ STATUS_TIMEOUT = 120  # seconds
 SHUTDOWN_SIGNAL = "SHUTDOWN"
 BATCH_COMMIT_TIMEOUT = 30  # commit a batch if no new records for N seconds
 SHUTDOWN_TIMEOUT = 300  # seconds until an unresponsive storage process is killed
+ACCEPT_TIMEOUT = 60  # seconds to accept the clients still waiting at shutdown
 
 
 STATUS_UPDATE_INTERVAL = 5  # seconds
@@ -126,7 +128,8 @@ class StorageController:
                 "An exception occurred while processing records", exc_info=e
             )
         writer.close()
-        await writer.wait_closed()
+        with contextlib.suppress(ConnectionError):  # Reported by handler()
+            await writer.wait_closed()
 
     async def handler(
         self, reader: asyncio.StreamReader, _: asyncio.StreamWriter
@@ -136,23 +139,28 @@ class StorageController:
         self.logger.info(f"Initializing new handler for {client_name}")
         while reader.exception() is None:
             try:
-                await self._handle_messages(reader, client_name)
-                return
+                await self._handle_messages(reader)
+                break
             except Exception:
                 # Clients do not reconnect, so ending the handler would lose
                 # everything they still send.
                 self.logger.error("Lost a message from %s", client_name, exc_info=True)
+        if reader.exception() is None:
+            self.logger.info(
+                "Terminating handler for %s, because the underlying socket closed",
+                client_name,
+            )
+        else:
+            # asyncio discards what it has received but not handed over yet
+            self.logger.warning(
+                "The socket of %s was reset. Its last messages may be lost", client_name
+            )
 
-    async def _handle_messages(
-        self, reader: asyncio.StreamReader, client_name: str
-    ) -> None:
+    async def _handle_messages(self, reader: asyncio.StreamReader) -> None:
         while True:
             try:
                 record: Tuple[str, Any] = await get_message_from_reader(reader)
-            except IncompleteReadError:
-                self.logger.info(
-                    f"Terminating handler for {client_name}, because the underlying socket closed"
-                )
+            except (IncompleteReadError, ConnectionError):
                 break
             if len(record) != 2:
                 self.logger.error("Query is not the correct length %s", repr(record))
@@ -435,14 +443,18 @@ class StorageController:
         """Closing the server drops clients that it has not accepted yet. They are
         accepted in order, so once it has served this one, none are left."""
         try:
-            reader, writer = await asyncio.open_connection(*address)
-            name = b"StorageController"
-            writer.write(struct.pack(">Lc", len(name), b"u") + name)
-            writer.write_eof()
-            await reader.read()
-            writer.close()
-        except OSError:
-            self.logger.error("Clients may have been dropped", exc_info=True)
+            # Never served if it takes the last free file descriptor
+            async with asyncio.timeout(ACCEPT_TIMEOUT):
+                reader, writer = await asyncio.open_connection(*address)
+                with contextlib.closing(writer):
+                    name = b"StorageController"
+                    writer.write(struct.pack(">Lc", len(name), b"u") + name)
+                    writer.write_eof()
+                    await reader.read()
+        except OSError:  # Includes TimeoutError
+            self.logger.error(
+                "Clients may have been dropped, and their visits lost", exc_info=True
+            )
 
     async def save_batch_if_past_timeout(self) -> NoReturn:
         """Save the current batch of records if no new data has been received.
