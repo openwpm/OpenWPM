@@ -1,4 +1,5 @@
 import gzip
+import itertools
 import json
 import logging
 import os
@@ -8,7 +9,7 @@ import time
 import traceback
 from glob import glob
 from hashlib import md5
-from typing import Callable, Optional
+from typing import Callable, List, Optional
 
 from PIL import Image
 from selenium.common.exceptions import (
@@ -25,6 +26,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 from ..config import BrowserParamsInternal, ManagerParams
 from ..errors import CommandExecutionError, InstrumentBlockedError
 from ..socket_interface import ClientSocket
+from ..types import VisitId
 from .types import BaseCommand
 from .utils.webdriver_utils import (
     execute_in_all_frames,
@@ -40,6 +42,7 @@ NUM_MOUSE_MOVES = 10  # Times to randomly move the mouse
 RANDOM_SLEEP_LOW = 1  # low (in sec) for random sleep between page loads
 RANDOM_SLEEP_HIGH = 7  # high (in sec) for random sleep between page loads
 JS_INSTRUMENT_STATUS_TIMEOUT = 10  # seconds
+SETTLE_ANSWER_TIMEOUT = 10  # seconds after the limit given to the extension
 logger = logging.getLogger("openwpm")
 
 # Returns the origins of the service workers that still run. terminateWorker()
@@ -169,6 +172,36 @@ def set_unused_process_grace(
                 "'dom.ipc.processReuse.unusedGraceMs', arguments[0]);",
                 ms,
             )
+
+
+_settle_requests = itertools.count(1)
+
+
+def wait_until_settled(
+    extension_socket: ClientSocket, visit_id: VisitId, limit: float
+) -> List[str]:
+    """Wait until the extension has all records of the visit's closed pages
+
+    Returns what is still open after `limit` seconds. A TimeoutError means that
+    the extension does not answer, whatever the pages do.
+    """
+    request = next(_settle_requests)
+    extension_socket.send(
+        {
+            "action": "Settle",
+            "request": request,
+            "visit_id": visit_id,
+            "timeout": int(limit * 1000),
+        }
+    )
+    deadline = time.monotonic() + limit + SETTLE_ANSWER_TIMEOUT
+    while (remaining := deadline - time.monotonic()) > 0:
+        answer = extension_socket.receive(remaining)
+        # An earlier request may have given up before its answer came.
+        if answer["request"] == request:
+            still_open: List[str] = answer["open"]
+            return still_open
+    raise TimeoutError("The extension did not answer")
 
 
 class GetCommand(BaseCommand):

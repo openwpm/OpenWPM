@@ -91,6 +91,11 @@
           {
             "type": "boolean",
             "name": "json"
+          },
+          {
+            "type": "number",
+            "name": "connection",
+            "description": "A sending socket to whoever sent the data"
           }
         ]
       }

@@ -186,6 +186,7 @@ class ClientSocket:
             raise ValueError("Unsupported serialization type: %s" % serialization)
         self.serialization = serialization
         self.verbose = verbose
+        self._received = b""  # The start of a message that receive() gave up on
 
     def connect(self, host, port):
         if self.verbose:
@@ -237,22 +238,26 @@ class ClientSocket:
             totalsent = totalsent + sent
 
     def receive(self, timeout: float) -> Any:
-        """Returns the next message from the server, which has to arrive whole"""
+        """Returns the next message from the server
+
+        After a TimeoutError, the next call reads on where this one stopped.
+        """
         self.sock.settimeout(max(0.001, timeout))
         try:
-            length, serialization = struct.unpack(">Lc", self._read(5))
-            return _parse(serialization, self._read(length))
+            self._receive_up_to(5)
+            length, serialization = struct.unpack(">Lc", self._received[:5])
+            self._receive_up_to(5 + length)
         finally:
             self.sock.settimeout(None)
+        message, self._received = self._received[5:], b""
+        return _parse(serialization, message)
 
-    def _read(self, length: int) -> bytes:
-        data = b""
-        while len(data) < length:
-            chunk = self.sock.recv(length - len(data))
+    def _receive_up_to(self, length: int) -> None:
+        while len(self._received) < length:
+            chunk = self.sock.recv(length - len(self._received))
             if not chunk:
                 raise ConnectionError("The server closed the connection")
-            data += chunk
-        return data
+            self._received += chunk
 
     def close_after_answers(self, timeout: float) -> None:
         """Closing with a message unread would discard what the server has not read"""
