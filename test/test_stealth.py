@@ -1200,6 +1200,7 @@ class TestStealthDeadRealm:
         "blank_removed": "about:blank",
         "blank_removed_now": "about:blank",
         "loaded_removed": "/stealth_frame_ownership_child.html?dead_loaded",
+        "unread": "/shared/test_image.png?dead_unread_pushed",
         "navigated": "/stealth_frame_ownership_child.html?dead_nav_a",
         "navigated_xsite": "/stealth_frame_ownership_child.html?dead_xnav_a",
         "popup_closed": "/stealth_frame_ownership_child.html?dead_popup",
