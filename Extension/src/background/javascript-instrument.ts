@@ -20,6 +20,7 @@ interface JsInstrumentationMessage {
   type?: string;
   data: JSLogMessageContent & { timeStamp: string };
   firstSender?: FirstSender;
+  topLevelUrl?: string;
 }
 
 /** Sent by the content script once per document, and again to retract a failure. */
@@ -77,11 +78,13 @@ export class JavascriptInstrument {
    * @param data
    * @param sender
    * @param firstSender
+   * @param topLevelUrl
    */
   private static processCallsAndValues(
     data: JSLogMessageContent & { timeStamp: string },
     sender: RecordSender,
     firstSender?: FirstSender,
+    topLevelUrl?: string,
   ) {
     const tab = sender.tab ?? firstSender?.tab;
     const frameId = sender.frameId ?? firstSender?.frameId;
@@ -111,16 +114,16 @@ export class JavascriptInstrument {
     // document_url is the current frame's document href
     // top_level_url is the top-level frame's document href
     update.document_url = escapeUrl(sender.url);
-    if (tab) {
+    if (topLevelUrl === undefined && tab) {
       // The tab's URL follows history.pushState, but also a navigation that has
       // begun since.
       const initialUrl = frameId === 0 ? sender.url : firstSender?.tab?.url;
       const hasLeft =
         initialUrl && urlOrigin(tab.url) !== urlOrigin(initialUrl);
-      const topLevelUrl = hasLeft ? initialUrl : tab.url;
-      if (topLevelUrl !== undefined) {
-        update.top_level_url = escapeUrl(topLevelUrl);
-      }
+      topLevelUrl = hasLeft ? initialUrl : tab.url;
+    }
+    if (topLevelUrl !== undefined) {
+      update.top_level_url = escapeUrl(topLevelUrl);
     }
 
     if (data.operation === "call" && data.args && data.args.length > 0) {
@@ -210,6 +213,7 @@ export class JavascriptInstrument {
           message.data,
           sender,
           message.firstSender,
+          message.topLevelUrl,
         );
         update.browser_id = this.crawlID;
         this.dataReceiver.saveRecord("javascript", update);

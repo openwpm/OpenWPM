@@ -125,6 +125,15 @@ window.addEventListener("pageshow", (e) => {
   }
 });
 
+/** Undefined if the top-level document is of another origin. */
+function topLevelUrl(): string | undefined {
+  try {
+    return window.top?.document.URL;
+  } catch {
+    return undefined;
+  }
+}
+
 function emitMsg(type: string, msg: { timeStamp?: string }) {
   msg.timeStamp = new Date().toISOString();
   browser.runtime.sendMessage({
@@ -132,6 +141,7 @@ function emitMsg(type: string, msg: { timeStamp?: string }) {
     type,
     data: msg,
     firstSender,
+    topLevelUrl: topLevelUrl(),
   });
 }
 

@@ -226,6 +226,52 @@ def test_rows_keep_details_of_closed_tab(
             assert row["incognito"] == 0
 
 
+def test_late_js_record_keeps_its_top_level_url(
+    default_params: FullConfig,
+    task_manager_creator: TaskManagerCreator,
+    server: ServerUrls,
+) -> None:
+    """The records arrive when the tab shows another page of the same origin."""
+    params = _config(
+        default_params,
+        """
+        const navigated = new Promise((resolve) => {
+          browser.webNavigation.onCompleted.addListener(resolve, {
+            url: [{ pathSuffix: "simple_a.html" }],
+          });
+        });
+        const { onMessage } = browser.runtime;
+        const addListener = onMessage.addListener.bind(onMessage);
+        onMessage.addListener = (listener) =>
+          addListener((message, sender) => {
+            if (message.type === "status") {
+              return listener(message, sender);
+            }
+            navigated.then(async () => {
+              const tab = await browser.tabs.get(sender.tab.id);
+              listener(message, { ...sender, tab });
+            });
+          });
+        """,
+    )
+    params[1][0].js_instrument = True
+    params[1][0].js_instrument_settings = [
+        {"window.navigator": ["userAgent", "platform"]}
+    ]
+    manager, db = task_manager_creator(params)
+    url = f"{server.base}/js_instrument/record_while_leaving.html"
+    manager.get(url + "?next", sleep=3)
+    manager.close()
+
+    rows = db_utils.query_db(
+        db,
+        "SELECT DISTINCT frame_id != 0, top_level_url FROM javascript "
+        "WHERE document_url LIKE '%/record_while_leaving.html%'",
+        as_tuple=True,
+    )
+    assert set(rows) == {(0, url + "?pushed"), (1, url + "?pushed")}
+
+
 def test_rows_survive_closed_tab(
     default_params: FullConfig,
     task_manager_creator: TaskManagerCreator,

@@ -143,7 +143,7 @@ An aborted response has no row, e.g. one still open when its tab closes. A keepa
 | func_name                 | string |          |             |
 | script_loc_eval           | string |          |             |
 | document_url              | string |          |             |
-| top_level_url             | string |          |             |
+| top_level_url             | string |          | Legacy: in a frame of another origin than the top-level page, a record made while leaving can have the next page's URL. |
 | call_stack                | string |          |             |
 | symbol                    | string |          |             |
 | receiver                  | string |          | Stealth only: interface of the object the member was called, read or set on (`GainNode` for `AudioNode.connect`). `openwpm.utilities.db_utils.legacy_symbol` maps `symbol` and `receiver` to legacy's `symbol`. |
