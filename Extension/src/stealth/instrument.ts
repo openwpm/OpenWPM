@@ -177,7 +177,7 @@ function newSerializationState(): SerializationState {
  * ``name``, of a host object. The Xray's prototype holds the natives, whatever
  * the page redefined.
  */
-function readNative(object: any, name: string, ...args: unknown[]): any {
+function readNative(object: object, name: string, ...args: unknown[]): unknown {
   const { get, value } = Object.getOwnPropertyDescriptor(
     Object.getPrototypeOf(object),
     name,
@@ -186,28 +186,29 @@ function readNative(object: any, name: string, ...args: unknown[]): any {
 }
 
 // Plain copies, which toPlainData then serializes like any other value.
-const HOST_SNAPSHOTS: { [brand: string]: ((object: any) => any) | undefined } =
-  {
-    "[object RTCSessionDescription]": (description) => ({
-      type: readNative(description, "type"),
-      sdp: readNative(description, "sdp"),
+const HOST_SNAPSHOTS: {
+  [brand: string]: ((object: object) => object) | undefined;
+} = {
+  "[object RTCSessionDescription]": (description) => ({
+    type: readNative(description, "type"),
+    sdp: readNative(description, "sdp"),
+  }),
+  "[object PluginArray]": (plugins) =>
+    Array.from({ length: readNative(plugins, "length") as number }, (_, i) => {
+      const plugin = readNative(plugins, "item", i) as object;
+      return {
+        name: readNative(plugin, "name"),
+        filename: readNative(plugin, "filename"),
+      };
     }),
-    "[object PluginArray]": (plugins) =>
-      Array.from({ length: readNative(plugins, "length") }, (_, i) => {
-        const plugin = readNative(plugins, "item", i);
-        return {
-          name: readNative(plugin, "name"),
-          filename: readNative(plugin, "filename"),
-        };
-      }),
-  };
+};
 
 function toPlainData(
-  value: any,
+  value: unknown,
   stringifyFunctions: boolean,
   state: SerializationState,
   depth = 0,
-): any {
+): unknown {
   if (state.budget <= 0 || depth > MAX_SERIALIZED_DEPTH) {
     state.budget = 0;
     return TRUNCATED;
@@ -261,15 +262,15 @@ function toPlainData(
     return typeof value;
   }
   state.seen.add(value);
-  const copy: any = isArray ? [] : {};
+  const copy = (isArray ? [] : {}) as Record<string, unknown>;
   // Indices are not listed: Object.keys would cost the length.
   const keys =
     isArray || isTypedArray
       ? Array.from(
-          { length: Math.min(value.length, state.budget + 1) },
+          { length: Math.min((value as unknown[]).length, state.budget + 1) },
           (_, i) => String(i),
         )
-      : Object.keys(value);
+      : Object.keys(value as object);
   for (const key of keys) {
     if (state.budget <= 0) {
       copy[key] = TRUNCATED;
@@ -291,7 +292,7 @@ function toPlainData(
 // Top-level arguments that are not objects cost no budget, so a large argument
 // does not blank the ones after it.
 function serializeObject(
-  object: any,
+  object: unknown,
   stringifyFunctions: boolean,
   state: SerializationState = newSerializationState(),
 ) {
@@ -320,7 +321,7 @@ function serializeObject(
 // Module-local, not on any Object: the page could observe them there
 // (``no_instrument_helpers_leaked``).
 function getPropertyDescriptor(
-  subject: any,
+  subject: object | undefined,
   name: string,
 ): PropertyDescriptor | undefined {
   if (subject === undefined) {
@@ -345,8 +346,20 @@ function updateCounterAndCheckIfOver(scriptUrl: string, symbol: string) {
   return false;
 }
 
+/** A node on the way up from an element; not all of them are elements. */
+interface PathNode {
+  nodeType: number;
+  ownerDocument: Document | null;
+  parentNode: PathNode | null;
+  childNodes: Iterable<PathNode>;
+  tagName?: string;
+  id?: string;
+  className?: unknown;
+  href?: unknown;
+}
+
 // Recursively generates a path for an element
-function getPathToDomElement(element: any): string | undefined {
+function getPathToDomElement(element: PathNode): string | undefined {
   if (element === element.ownerDocument?.body) {
     return element.tagName;
   }
@@ -467,11 +480,24 @@ function getOriginatingScriptContext(getCallStack: boolean) {
   }
 }
 
+type CallContext = ReturnType<typeof getOriginatingScriptContext>;
+
+/** One record. `send` adds the last two. */
+interface LogRecord extends CallContext {
+  operation: string;
+  symbol: string;
+  receiver: string | null;
+  value: unknown;
+  args?: unknown[];
+  ordinal?: number;
+  timeStamp?: string;
+}
+
 function deliver(
   type: string,
   scriptUrl: string,
   symbol: string,
-  build: () => any,
+  build: () => LogRecord,
 ) {
   resetCountersOnNewDocument();
   if (!updateCounterAndCheckIfOver(scriptUrl, symbol)) {
@@ -479,7 +505,7 @@ function deliver(
   }
 }
 
-function send(type: string, msg: any) {
+function send(type: string, msg: LogRecord) {
   msg.ordinal = ordinal++;
   notify(type, msg);
 }
@@ -487,9 +513,9 @@ function send(type: string, msg: any) {
 // For gets, sets, etc. on a single value
 function logValue(
   instrumentedVariableName: string,
-  value: any,
+  value: unknown,
   operation: string, // from JSOperation object please
-  callContext: any,
+  callContext: CallContext,
   logSettings: LogSettings,
   receiverName: ReceiverName,
 ) {
@@ -507,12 +533,15 @@ function logValue(
   }));
 }
 
+/** What a member is used on. The page chooses it. */
+type Receiver = { constructor?: { name?: unknown } } | null | undefined;
+
 /**
  * The interface name of a member's receiver, or null. Read through the Xray,
  * which shows the native ``constructor`` whatever the page redefined, and runs
  * no page getter.
  */
-function getReceiverInterfaceName(receiver: any): string | null {
+function getReceiverInterfaceName(receiver: Receiver): string | null {
   if (receiver === null || receiver === undefined) {
     return null;
   }
@@ -548,7 +577,7 @@ type ReceiverName = () => string | null;
  */
 function selectReceiver(
   receiverInterfaces: string[] | undefined,
-  receiver: any,
+  receiver: Receiver,
 ): ReceiverName | null {
   if (receiverInterfaces === undefined) {
     return () => getReceiverInterfaceName(receiver);
@@ -559,9 +588,9 @@ function selectReceiver(
 
 // For functions
 function logCall(
-  instrumentedFunctionName: any,
-  args: any,
-  callContext: any,
+  instrumentedFunctionName: string,
+  args: Iterable<unknown>,
+  callContext: CallContext,
   logFunctionsAsStrings: boolean,
   receiverName: ReceiverName,
 ) {
@@ -788,8 +817,8 @@ function exportAccessor(
 function instrumentGetObjectProperty(
   identifier: string,
   original: Invoker,
-  newValue: any,
-  object: any,
+  newValue: unknown,
+  object: Receiver,
   logSettings: LogSettings,
 ) {
   const originalValue = original(object, []);
@@ -807,7 +836,7 @@ function instrumentGetObjectProperty(
 
 function logGet(
   identifier: string,
-  returnValue: any,
+  returnValue: unknown,
   logSettings: LogSettings,
   receiverName: ReceiverName,
 ) {
@@ -850,8 +879,8 @@ function logGet(
 function instrumentSetObjectProperty(
   identifier: string,
   original: Invoker,
-  newValue: any,
-  object: any,
+  newValue: unknown,
+  object: Receiver,
   logSettings: LogSettings,
 ) {
   try {
