@@ -1,6 +1,9 @@
 from pathlib import Path
 from sqlite3 import Row
 
+from openwpm.storage.leveldb import LevelDbProvider
+from openwpm.storage.sql_provider import SQLiteStorageProvider
+from openwpm.task_manager import TaskManager
 from openwpm.utilities import db_utils
 
 from ..conftest import FullConfig, TaskManagerCreator
@@ -31,6 +34,53 @@ def _rows(db: Path, table: str, url_part: str) -> list[Row]:
         f"SELECT * FROM {table} WHERE {URL_COLUMNS[table]} LIKE ?",
         (f"%{url_part}%",),
     )
+
+
+def test_late_response_is_in_the_visit_of_its_request(
+    default_params: FullConfig, xpi: None, server: ServerUrls
+) -> None:
+    """The first visit's redirect and response arrive during the second one."""
+    manager_params, browser_params = _config(
+        default_params,
+        """
+        const secondVisit = new Promise((resolve) => {
+          browser.webRequest.onBeforeRequest.addListener(resolve, {
+            urls: ["*://*/*simple_b.html"],
+          });
+        });
+        for (const name of ["onBeforeRedirect", "onCompleted"]) {
+          const event = browser.webRequest[name];
+          const addListener = event.addListener.bind(event);
+          event.addListener = (listener, ...rest) =>
+            addListener((details) => {
+              secondVisit.then(() => listener(details));
+            }, ...rest);
+        }
+        """,
+    )
+    browser_params[0].save_content = True
+    data_dir = manager_params.data_directory
+    db = data_dir / "crawl-data.sqlite"
+    manager = TaskManager(
+        manager_params,
+        browser_params,
+        SQLiteStorageProvider(db),
+        LevelDbProvider(data_dir / "content.ldb"),
+    )
+    url = f"{server.base_nopath}/MAGIC_REDIRECT/simple_a?dst=/test_pages/simple_a.html"
+    manager.get(url)
+    manager.get(f"{server.base}/simple_b.html", sleep=5)
+    manager.close()
+
+    [visit] = db_utils.query_db(
+        db, "SELECT visit_id FROM site_visits WHERE site_url = ?", (url,)
+    )
+    for table in ("http_requests", "http_redirects", "http_responses"):
+        visit_ids = {row["visit_id"] for row in _rows(db, table, "simple_a")}
+        assert visit_ids == {visit["visit_id"]}, table
+    [response] = _rows(db, "http_responses", "simple_a")
+    assert response["content_hash"] != "<error>"
+    assert not db_utils.query_db(db, "SELECT * FROM incomplete_visits")
 
 
 def test_late_record_keeps_its_visit(

@@ -77,7 +77,7 @@ update the description of the field here.
 
 ## http_responses
 
-An aborted response has no row, e.g. one still open when its tab closes. A keepalive response that completes later is in the visit running then.
+An aborted response has no row, e.g. one still open when its tab closes. A keepalive response that completes later is in the visit of its request.
 
 | Column Name            | Type   | nullable | Description |
 | ---------------------- | ------ | -------- | ----------- |
