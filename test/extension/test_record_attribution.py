@@ -1,6 +1,11 @@
 from pathlib import Path
 from sqlite3 import Row
+from typing import Any
 
+import pytest
+
+from openwpm.command_sequence import CommandSequence
+from openwpm.commands.types import BaseCommand
 from openwpm.storage.leveldb import LevelDbProvider
 from openwpm.storage.sql_provider import SQLiteStorageProvider
 from openwpm.task_manager import TaskManager
@@ -36,19 +41,14 @@ def _rows(db: Path, table: str, url_part: str) -> list[Row]:
     )
 
 
-def test_late_response_is_in_the_visit_of_its_request(
-    default_params: FullConfig, xpi: None, server: ServerUrls
-) -> None:
-    """The first visit's redirect and response arrive during the second one."""
-    manager_params, browser_params = _config(
-        default_params,
-        """
+def _late(*events: str) -> str:
+    return """
         const secondVisit = new Promise((resolve) => {
           browser.webRequest.onBeforeRequest.addListener(resolve, {
             urls: ["*://*/*simple_b.html"],
           });
         });
-        for (const name of ["onBeforeRedirect", "onCompleted"]) {
+        for (const name of %s) {
           const event = browser.webRequest[name];
           const addListener = event.addListener.bind(event);
           event.addListener = (listener, ...rest) =>
@@ -56,7 +56,16 @@ def test_late_response_is_in_the_visit_of_its_request(
               secondVisit.then(() => listener(details));
             }, ...rest);
         }
-        """,
+        """ % list(events)
+
+
+def test_late_response_is_in_the_visit_of_its_request(
+    default_params: FullConfig, xpi: None, server: ServerUrls
+) -> None:
+    """The first visit's redirect and response arrive during the second one."""
+    manager_params, browser_params = _config(
+        default_params,
+        _late("onBeforeRedirect", "onCompleted"),
     )
     browser_params[0].save_content = True
     data_dir = manager_params.data_directory
@@ -81,6 +90,67 @@ def test_late_response_is_in_the_visit_of_its_request(
     [response] = _rows(db, "http_responses", "simple_a")
     assert response["content_hash"] != "<error>"
     assert not db_utils.query_db(db, "SELECT * FROM incomplete_visits")
+
+
+class FetchUnknownHost(BaseCommand):
+    def execute(
+        self,
+        webdriver: Any,
+        browser_params: Any,
+        manager_params: Any,
+        extension_socket: Any,
+    ) -> None:
+        # Waits for the lookup, closing the tab would abort the request.
+        webdriver.execute_script(
+            "return fetch('http://example.invalid/').catch(() => null)"
+        )
+
+
+@pytest.mark.parametrize("http_instrument", [True, False])
+def test_late_dns_row_is_in_the_visit_of_its_request(
+    default_params: FullConfig,
+    task_manager_creator: TaskManagerCreator,
+    server: ServerUrls,
+    http_instrument: bool,
+) -> None:
+    """The first visit's responses and errors arrive during the second one."""
+    params = _config(
+        default_params, _late("onHeadersReceived", "onCompleted", "onErrorOccurred")
+    )
+    params[1][0].http_instrument = http_instrument
+    manager, db = task_manager_creator(params)
+    url = f"{server.base_nopath}/MAGIC_REDIRECT/simple_a?dst=/test_pages/simple_a.html"
+    sequence = CommandSequence(url)
+    sequence.get()
+    sequence.append_command(FetchUnknownHost())
+    manager.execute_command_sequence(sequence)
+    manager.get(f"{server.base}/simple_b.html", sleep=15)
+    manager.close()
+
+    [visit] = db_utils.query_db(
+        db, "SELECT visit_id FROM site_visits WHERE site_url = ?", (url,)
+    )
+    visit_ids = {
+        name: {row["visit_id"] for row in _rows(db, "dns_responses", name)}
+        for name in ("simple_a", "example.invalid")
+    }
+    assert visit_ids == dict.fromkeys(visit_ids, {visit["visit_id"]})
+
+
+def test_dns_row_of_a_finished_request_is_in_no_visit(
+    default_params: FullConfig,
+    task_manager_creator: TaskManagerCreator,
+    server: ServerUrls,
+) -> None:
+    manager, db = task_manager_creator(
+        _config(default_params, _late("onHeadersReceived"))
+    )
+    manager.get(f"{server.base}/simple_a.html")
+    manager.get(f"{server.base}/simple_b.html", sleep=15)
+    manager.close()
+
+    visit_ids = {row["visit_id"] for row in _rows(db, "dns_responses", "simple_a")}
+    assert visit_ids == {-1}
 
 
 def test_late_record_keeps_its_visit(

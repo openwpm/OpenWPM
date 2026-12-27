@@ -2,6 +2,7 @@ import { logRejection } from "../lib/data-receiver";
 import { incrementedEventOrdinal } from "../lib/extension-session-event-ordinal";
 import { extensionSessionUuid } from "../lib/extension-session-uuid";
 import { HttpPostParser, ParsedPostRequest } from "../lib/http-post-parser";
+import { OpenRequests } from "../lib/open-requests";
 import { PendingRequest } from "../lib/pending-request";
 import { ResponseBodyListener } from "../lib/response-body-listener";
 import { boolToInt, escapeString, escapeUrl } from "../lib/string-utils";
@@ -49,12 +50,12 @@ export { allTypes };
 
 export class HttpInstrument {
   private readonly dataReceiver: typeof import("../loggingdb");
-  private pendingRequests: {
-    [requestId: string]: PendingRequest;
-  } = {};
   private responseBodyListeners = new Map<string, ResponseBodyListener>();
 
-  constructor(dataReceiver: typeof import("../loggingdb")) {
+  constructor(
+    dataReceiver: typeof import("../loggingdb"),
+    private readonly openRequests: OpenRequests,
+  ) {
     this.dataReceiver = dataReceiver;
   }
 
@@ -82,7 +83,7 @@ export class HttpInstrument {
       if (requestStemsFromExtension(details)) {
         return blockingResponseThatDoesNothing;
       }
-      const pendingRequest = this.getPendingRequest(details.requestId);
+      const pendingRequest = this.openRequests.get(details.requestId);
       pendingRequest.resolveOnBeforeRequestEventDetails(details);
       if (this.shouldSaveContent(saveContentOption, details.type)) {
         this.responseBodyListeners.set(
@@ -110,7 +111,7 @@ export class HttpInstrument {
       if (requestStemsFromExtension(details)) {
         return;
       }
-      const pendingRequest = this.getPendingRequest(details.requestId);
+      const pendingRequest = this.openRequests.get(details.requestId);
       pendingRequest.resolveOnBeforeSendHeadersEventDetails(details);
       logRejection(
         this.dataReceiver,
@@ -141,7 +142,7 @@ export class HttpInstrument {
         "onBeforeRedirect",
         this.onBeforeRedirectHandler(
           details,
-          this.getPendingRequest(details.requestId).visitId,
+          this.openRequests.get(details.requestId).visitId,
           crawlID,
           incrementedEventOrdinal(),
         ),
@@ -159,8 +160,8 @@ export class HttpInstrument {
       const responseBodyListener = this.responseBodyListeners.get(
         details.requestId,
       );
-      const { visitId } = this.getPendingRequest(details.requestId);
-      this.forgetRequest(details.requestId);
+      const { visitId } = this.openRequests.get(details.requestId);
+      this.responseBodyListeners.delete(details.requestId);
       logRejection(
         this.dataReceiver,
         "onCompleted",
@@ -181,7 +182,7 @@ export class HttpInstrument {
     const onErrorOccurred = (
       details: browser.webRequest._OnErrorOccurredDetails,
     ) => {
-      this.forgetRequest(details.requestId);
+      this.responseBodyListeners.delete(details.requestId);
     };
     browser.webRequest.onErrorOccurred.addListener(onErrorOccurred, filter);
   }
@@ -210,24 +211,6 @@ export class HttpInstrument {
     return typeof saveContentOption === "boolean"
       ? saveContentOption
       : this.saveContentResourceTypes(saveContentOption).includes(resourceType);
-  }
-
-  private getPendingRequest(requestId: string): PendingRequest {
-    if (!this.pendingRequests[requestId]) {
-      this.pendingRequests[requestId] = new PendingRequest(
-        this.dataReceiver.getVisitId(),
-      );
-    }
-    return this.pendingRequests[requestId];
-  }
-
-  /**
-   * Not for redirects, whose next hop has the same request id. Handlers still
-   * running hold on to their own entry.
-   */
-  private forgetRequest(requestId: string) {
-    delete this.pendingRequests[requestId];
-    this.responseBodyListeners.delete(requestId);
   }
 
   /*

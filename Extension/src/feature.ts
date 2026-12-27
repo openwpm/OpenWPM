@@ -1,11 +1,12 @@
 /* eslint no-eval: "off" */
 import { CookieInstrument } from "./background/cookie-instrument";
 import { DnsInstrument } from "./background/dns-instrument";
-import { HttpInstrument } from "./background/http-instrument";
+import { allTypes, HttpInstrument } from "./background/http-instrument";
 import { JavascriptInstrument } from "./background/javascript-instrument";
 import { NavigationInstrument } from "./background/navigation-instrument";
 import { WebStorageInstrument } from "./background/web-storage-instrument";
 
+import { OpenRequests } from "./lib/open-requests";
 import * as loggingDB from "./loggingdb";
 import { CallstackInstrument } from "./callstack-instrument";
 import { runEchoMode } from "./echo";
@@ -122,9 +123,18 @@ async function main() {
     );
   }
 
+  const openRequests = new OpenRequests(loggingDB, {
+    urls: ["<all_urls>"],
+    types: allTypes,
+  });
+  const usesRequests = config.http_instrument || config.dns_instrument;
+  if (usesRequests) {
+    openRequests.trackStarted();
+  }
+
   if (config.http_instrument) {
     loggingDB.logDebug("HTTP Instrumentation enabled");
-    const httpInstrument = new HttpInstrument(loggingDB);
+    const httpInstrument = new HttpInstrument(loggingDB, openRequests);
     httpInstrument.run(config.browser_id, config.save_content);
   }
 
@@ -136,8 +146,12 @@ async function main() {
 
   if (config.dns_instrument) {
     loggingDB.logDebug("DNS instrumentation enabled");
-    const dnsInstrument = new DnsInstrument(loggingDB);
+    const dnsInstrument = new DnsInstrument(loggingDB, openRequests);
     dnsInstrument.run(config.browser_id);
+  }
+
+  if (usesRequests) {
+    openRequests.forgetFinished();
   }
 
   await browser.profileDirIO.writeFile("OPENWPM_STARTUP_SUCCESS.txt", "");
