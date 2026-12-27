@@ -4,8 +4,14 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
+from unittest.mock import MagicMock
 
 import pytest
+
+from openwpm.browser_manager import BrowserManagerHandle
+from openwpm.command_sequence import CommandSequence
+from openwpm.config import BrowserParamsInternal, ManagerParamsInternal
+from openwpm.types import BrowserId
 
 pytestmark = pytest.mark.pyonly
 
@@ -124,6 +130,59 @@ def test_closes_after_error(crawl: Crawl) -> None:
     assert result.returncode == 1
     assert "ValueError" in result.stderr
     assert len(result.named("closed")) == 1
+
+
+def longest_visit() -> int:
+    sequence = CommandSequence("http://example.com")
+    sequence.get(timeout=60)
+    commands = sum(timeout for _, timeout in sequence.get_commands_with_timeout())
+    browser = BrowserManagerHandle(
+        ManagerParamsInternal(),
+        BrowserParamsInternal(browser_id=BrowserId(1)),
+        MagicMock(),
+    )
+    close = 30 + 30
+    launch = 6 * browser._SPAWN_TIMEOUT + close
+    return commands + close + browser._UNSUCCESSFUL_SPAWN_LIMIT * launch
+
+
+def test_lease_is_renewed_during_the_longest_visit(crawl: Crawl) -> None:
+    result = crawl(JOB, "2,http://example.org", scenario=f"visit_of_{longest_visit()}")
+    assert result.returncode == 0, result.stderr
+    assert [e["renewed"] for e in result.named("visit_end")] == [True, True]
+    # Leaves time for an attempt that fails
+    pause = max(e["seconds"] for e in result.named("renewal_pause"))
+    assert pause <= min(e["seconds"] for e in result.named("lease")) / 2
+
+
+def test_hung_crawler_gives_up_its_leases(crawl: Crawl) -> None:
+    result = crawl(JOB, scenario=f"visit_of_{longest_visit() + 1900}")
+    assert [e["renewed"] for e in result.named("visit_end")] == [False]
+    assert result.stderr.count("Crawler hangs") == 1
+
+
+def test_lease_ends_if_the_visit_is_never_reported(crawl: Crawl) -> None:
+    result = crawl(JOB, scenario="callback_is_lost")
+    assert result.returncode == 0, result.stderr
+    assert [e["job"] for e in result.named("lease_expired")] == [JOB]
+    assert result.stderr.count("Crawler hangs") == 1
+
+
+def test_waiting_for_other_workers_is_no_hang(crawl: Crawl) -> None:
+    result = crawl(scenario="other_worker_is_busy")
+    assert result.returncode == 0, result.stderr
+    assert "Crawler hangs" not in result.stderr
+
+
+def test_renewal_goes_on_after_a_redis_error(crawl: Crawl) -> None:
+    result = crawl(JOB, "2,http://example.org", scenario="renewal_fails_once")
+    assert result.returncode == 0, result.stderr
+    assert [e["renewed"] for e in result.named("visit_end")] == [True, True]
+    assert result.stderr.count("Cannot renew the leases") == 1
+    # The next attempt still comes before the lease ends
+    pauses = [e["seconds"] for e in result.named("renewal_pause")]
+    lease = result.named("lease")[0]["seconds"]
+    assert 0 < min(pauses) < lease - max(pauses) - 60
 
 
 @pytest.mark.parametrize("moment", ["submission", "renewal"])

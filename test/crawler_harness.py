@@ -26,7 +26,15 @@ real_sleep = time.sleep
 
 
 def event(name: str, **data: Any) -> None:
-    print("EVENT", json.dumps({"name": name, **data}, default=repr), flush=True)
+    # One write, as threads print too
+    line = json.dumps({"name": name, **data}, default=repr)
+    print(f"EVENT {line}\n", end="", flush=True)
+
+
+def sleep(seconds: float) -> None:
+    if threading.current_thread().name == "Lease-Renewal":
+        event("renewal_pause", seconds=seconds)
+    real_sleep(0.05)
 
 
 def sigterm_during(moment: str) -> None:
@@ -35,31 +43,50 @@ def sigterm_during(moment: str) -> None:
 
 
 class FakeQueue:
+    renewed = threading.Event()
+    failed = False
+
     def __init__(self, **kwargs: Any) -> None:
         self.waiting = list(JOBS)
         self.processing: list[bytes] = []
+        self.checks_since_renewal = 0
+        self.polls = 0
 
     def sessionID(self) -> str:
         return "session"
 
     def empty(self) -> bool:
+        if SCENARIO == "other_worker_is_busy" and self.polls < 40:
+            return False
         return not self.waiting and not self.processing
 
     def check_expired_leases(self) -> None:
-        pass
+        self.checks_since_renewal += 1
+        if self.processing and self.checks_since_renewal > 40:
+            event("lease_expired", job=self.processing.pop().decode())
 
     def renew_lease(self, job: bytes, lease_secs: int) -> bool:
         # The crawler holds unsaved_jobs_lock here
         sigterm_during("renewal")
+        if SCENARIO == "renewal_fails_once" and not self.failed:
+            self.failed = True
+            FakeManager.monotonic += 60  # Like a Redis that never answers
+            raise redis.ConnectionError("Connection refused")
+        self.renewed.set()
+        self.checks_since_renewal = 0
         return True
 
     def lease(self, lease_secs: int, block: bool = True, timeout: Any = None) -> Any:
         if self.waiting:
+            event("lease", seconds=lease_secs)
             self.processing.append(self.waiting.pop(0))
             return self.processing[-1]
         if block:
             raise redis.exceptions.TimeoutError("Timeout reading from socket")
         FakeManager.idle.set()
+        self.polls += 1
+        if SCENARIO in ("callback_is_lost", "other_worker_is_busy"):
+            FakeManager.monotonic += 600
         return None
 
     def get_retry_number(self, job: bytes) -> int:
@@ -74,6 +101,7 @@ class FakeManager:
     """Like the real one, runs callbacks in a non-daemon thread that close() joins"""
 
     idle = threading.Event()
+    monotonic = 0.0
 
     def __init__(
         self,
@@ -103,7 +131,8 @@ class FakeManager:
 
     def run_callbacks(self) -> None:
         while not (self.closing and not self.pending):
-            if self.pending and (self.closing or self.idle.is_set()):
+            saved = self.idle.is_set() and SCENARIO != "callback_is_lost"
+            if self.pending and (self.closing or saved):
                 self.pending.pop(0).mark_done(not self.closing)
             real_sleep(0.01)
 
@@ -112,6 +141,11 @@ class FakeManager:
         with self.lock:
             self.pending.append(command_sequence)
             sigterm_during("submission")
+        if SCENARIO.startswith("visit_of_"):
+            FakeManager.monotonic = float(SCENARIO.removeprefix("visit_of_"))
+            real_sleep(0.5)  # A renewal may have begun before
+        FakeQueue.renewed.clear()
+        event("visit_end", renewed=FakeQueue.renewed.wait(2))
 
     def close(self, relaxed: bool = True) -> None:
         sigterm_during("close_start")
@@ -125,7 +159,8 @@ class FakeManager:
 with (
     mock.patch("openwpm.task_manager.TaskManager", FakeManager),
     mock.patch("openwpm.utilities.rediswq.RedisWQ", FakeQueue),
-    mock.patch("time.sleep", lambda _: real_sleep(0.05)),
+    mock.patch("time.sleep", sleep),
+    mock.patch("time.monotonic", lambda: FakeManager.monotonic),
 ):
     runpy.run_path(
         str(Path(__file__).parent.parent / "crawler.py"), run_name="__main__"

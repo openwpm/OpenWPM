@@ -6,10 +6,11 @@ import sys
 import time
 import typing
 from pathlib import Path
-from threading import Lock
+from threading import Lock, Thread
 from types import FrameType
 from typing import Callable, List, Literal, Optional
 
+import redis
 import sentry_sdk
 
 from openwpm import mp_logger
@@ -87,7 +88,11 @@ PREFS = os.getenv("PREFS", None)
 SENTRY_DSN = os.getenv("SENTRY_DSN", None)
 LOGGER_SETTINGS = mp_logger.parse_config_from_env()
 
-EXTENDED_LEASE_TIME = 2 * (TIMEOUT + DWELL_TIME + 30)
+# How long a job of a crashed worker stays with it. Renewed while the worker runs.
+LEASE_TIME = TIMEOUT + DWELL_TIME + 30
+# A worker that takes longer hangs. The limits of all commands, of closing the
+# browser, and of 4 attempts to start it in 6 steps, plus 30 minutes for the rest.
+MAX_VISIT_TIME = (10 + TIMEOUT + 30) + 60 + 4 * (6 * 120 + 60) + 1800
 
 # Loads the default manager params
 # We can't use more than one browser per instance because the job management
@@ -225,6 +230,35 @@ def get_job_completion_callback(
     return callback
 
 
+def renew_leases() -> None:
+    """Keeps other workers from repeating a visit until its data is saved"""
+    hangs = False
+    started = time.monotonic()
+    while True:
+        # A failed round can take a minute. The minimum leaves the lock to others.
+        elapsed = time.monotonic() - started
+        time.sleep(max(LEASE_TIME / 4 - elapsed, LEASE_TIME / 20))
+        started = time.monotonic()
+        reported = hangs
+        # Without unsaved jobs, it only waits for other workers
+        hangs = bool(unsaved_jobs) and (
+            time.monotonic() - last_progress > MAX_VISIT_TIME
+        )
+        if hangs:
+            if not reported:
+                manager.logger.error("Crawler hangs, not renewing: %s", unsaved_jobs)
+            continue
+        with unsaved_jobs_lock:
+            manager.logger.debug("Currently unfinished jobs are: %s", unsaved_jobs)
+            try:
+                for unsaved_job in unsaved_jobs:
+                    if not job_queue.renew_lease(unsaved_job, LEASE_TIME):
+                        manager.logger.error("Unsaved job: %s timed out", unsaved_job)
+            except redis.RedisError:
+                # Not the next job at once: each can take a minute, with the lock held
+                manager.logger.error("Cannot renew the leases", exc_info=True)
+
+
 try:
     for sig in [signal.SIGTERM, signal.SIGINT]:
         signal.signal(sig, on_shutdown)
@@ -232,22 +266,20 @@ try:
     manager.logger.info("Worker with sessionID: %s" % job_queue.sessionID())
     manager.logger.info("Initial queue state: empty=%s" % job_queue.empty())
 
+    last_progress = time.monotonic()
+    Thread(target=renew_leases, name="Lease-Renewal", daemon=True).start()
+
     # Crawl sites specified in job queue until empty
     while not job_queue.empty():
         job_queue.check_expired_leases()
-        with unsaved_jobs_lock:
-            manager.logger.debug("Currently unfinished jobs are: %s", unsaved_jobs)
-            for unsaved_job in unsaved_jobs:
-                if not job_queue.renew_lease(unsaved_job, EXTENDED_LEASE_TIME):
-                    manager.logger.error("Unsaved job: %s timed out", unsaved_job)
-
         # A blocking lease would run into redis-py's default socket timeout
-        job = job_queue.lease(lease_secs=TIMEOUT + DWELL_TIME + 30, block=False)
+        job = job_queue.lease(lease_secs=LEASE_TIME, block=False)
         if job is None:
             manager.logger.info("Waiting for work")
             time.sleep(5)
             continue
 
+        last_progress = time.monotonic()
         unsaved_jobs.append(job)
         retry_number = job_queue.get_retry_number(job)
         site_rank, site = job.decode("utf-8").split(",", 1)
