@@ -1,19 +1,23 @@
 import json
+from base64 import b64decode
 from pathlib import Path
 from time import sleep
 from typing import Any
+
+import pytest
 
 from openwpm.command_sequence import CommandSequence
 from openwpm.commands.types import BaseCommand
 from openwpm.storage.leveldb import LevelDbProvider
 from openwpm.storage.sql_provider import SQLiteStorageProvider
 from openwpm.task_manager import TaskManager
+from openwpm.utilities import db_utils
 
 from ..conftest import FullConfig
 from ..utilities import ServerUrls
 
-# Counts the event details of finished requests that are still reachable. The
-# instrument holds them in the same entries as the response bodies.
+# Counts the event details and body listeners of finished requests that are still
+# reachable.
 TRACK_REQUESTS = """
 const requests = [];
 const { onBeforeRequest } = browser.webRequest;
@@ -23,6 +27,13 @@ onBeforeRequest.addListener = (listener, ...rest) =>
     requests.push([details.url, new WeakRef(details)]);
     return listener(details);
   }, ...rest);
+const { set } = Map.prototype;
+Map.prototype.set = function (key, value) {
+  if (value?.getResponseBody) {
+    requests.push([`body listener ${key}`, new WeakRef(value)]);
+  }
+  return set.call(this, key, value);
+};
 setInterval(() => {
   const report = requests.map(([url, ref]) => [url, ref.deref() !== undefined]);
   browser.profileDirIO.writeFile("requests.json", JSON.stringify(report));
@@ -54,8 +65,19 @@ class AbortRequestAndDump(BaseCommand):
         self.path.write_text((profile / "requests.json").read_text())
 
 
+@pytest.mark.parametrize(
+    "page, paths",
+    [
+        ("http_test_page.html", ("MAGIC_REDIRECT", "CONNECTION_ABORT")),
+        ("service_worker_answers.html", ("from_worker", "from_network")),
+    ],
+)
 def test_finished_requests_are_released(
-    default_params: FullConfig, xpi: None, server: ServerUrls
+    default_params: FullConfig,
+    xpi: None,
+    server: ServerUrls,
+    page: str,
+    paths: tuple[str, ...],
 ) -> None:
     manager_params, browser_params = default_params
     manager_params.num_browsers = 1
@@ -63,20 +85,33 @@ def test_finished_requests_are_released(
     browser_params[0].save_content = True
     browser_params[0].custom_params["pre_instrumentation_code"] = TRACK_REQUESTS
     data_dir = manager_params.data_directory
+    db = data_dir / "crawl-data.sqlite"
     report = data_dir / "report.json"
     manager = TaskManager(
         manager_params,
         browser_params[:1],
-        SQLiteStorageProvider(data_dir / "crawl-data.sqlite"),
+        SQLiteStorageProvider(db),
         LevelDbProvider(data_dir / "content.ldb"),
     )
-    sequence = CommandSequence(f"{server.base}/http_test_page.html")
+    sequence = CommandSequence(f"{server.base}/{page}")
     sequence.get(sleep=2)
     sequence.append_command(AbortRequestAndDump(report), timeout=30)
     manager.execute_command_sequence(sequence)
     manager.close()
 
     requests = json.loads(report.read_text())
-    for path in ("MAGIC_REDIRECT", "CONNECTION_ABORT"):
+    for path in (*paths, "body listener"):
         assert any(path in url for url, _ in requests), path
     assert [url for url, reachable in requests if reachable] == []
+
+    if page == "service_worker_answers.html":
+        # Its second onBeforeRequest has the id of the first.
+        [row] = db_utils.query_db(
+            db,
+            "SELECT visit_id, post_body_raw FROM http_requests WHERE url LIKE ?",
+            ("%/from_network",),
+        )
+        [visit] = db_utils.query_db(db, "SELECT visit_id FROM site_visits")
+        assert row["visit_id"] == visit["visit_id"]
+        [[_, body]] = json.loads(row["post_body_raw"])
+        assert b64decode(body) == b"from_network"

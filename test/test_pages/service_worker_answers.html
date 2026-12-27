@@ -1,0 +1,11 @@
+<!doctype html>
+<body>
+  <script>
+    navigator.serviceWorker.oncontrollerchange = async () => {
+      for (const path of ["from_worker", "from_network"]) {
+        await fetch(path, { method: "POST", body: path }).catch(() => {});
+      }
+    };
+    navigator.serviceWorker.register("service_worker_answers.js");
+  </script>
+</body>

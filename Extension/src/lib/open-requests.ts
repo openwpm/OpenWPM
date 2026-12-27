@@ -2,6 +2,18 @@ import { DataReceiver } from "./data-receiver";
 import { PendingRequest } from "./pending-request";
 
 /**
+ * Whether a service worker takes the request over. If the worker answers it,
+ * this is the last event. Otherwise a new onBeforeRequest with the same id
+ * follows. A server's redirect to the same URL has a status.
+ */
+export const goesToServiceWorker = ({
+  statusCode,
+  redirectUrl,
+  url,
+}: browser.webRequest._OnBeforeRedirectDetails) =>
+  statusCode === 0 && redirectUrl === url;
+
+/**
  * The open requests, shared by the instruments. Listeners run in the order in
  * which they were added: call `trackStarted` before the instruments add theirs
  * and `forgetFinished` after.
@@ -32,6 +44,11 @@ export class OpenRequests {
     };
     browser.webRequest.onCompleted.addListener(forget, this.filter);
     browser.webRequest.onErrorOccurred.addListener(forget, this.filter);
+    browser.webRequest.onBeforeRedirect.addListener((details) => {
+      if (goesToServiceWorker(details)) {
+        forget(details);
+      }
+    }, this.filter);
   }
 
   /** A request that is not open gets no visit, the current one may be wrong. */

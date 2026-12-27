@@ -2,7 +2,7 @@ import { logRejection } from "../lib/data-receiver";
 import { incrementedEventOrdinal } from "../lib/extension-session-event-ordinal";
 import { extensionSessionUuid } from "../lib/extension-session-uuid";
 import { HttpPostParser, ParsedPostRequest } from "../lib/http-post-parser";
-import { OpenRequests } from "../lib/open-requests";
+import { goesToServiceWorker, OpenRequests } from "../lib/open-requests";
 import { PendingRequest } from "../lib/pending-request";
 import { ResponseBodyListener } from "../lib/response-body-listener";
 import { boolToInt, escapeString, escapeUrl } from "../lib/string-utils";
@@ -161,6 +161,9 @@ export class HttpInstrument {
       // Ignore requests made by extensions
       if (requestStemsFromExtension(details)) {
         return;
+      }
+      if (goesToServiceWorker(details)) {
+        this.responseBodyListeners.delete(details.requestId);
       }
       logRejection(
         this.dataReceiver,
