@@ -267,11 +267,14 @@ class BrowseCommand(BaseCommand):
         except InstrumentBlockedError as e:
             blocked = e
 
+        # Only once, or a link that leaves the site could change it
+        loaded_url = webdriver.current_url
+
         # Then visit a few subpages
         for _ in range(self.num_links):
             links = [
                 x
-                for x in get_intra_links(webdriver, self.url)
+                for x in get_intra_links(webdriver, loaded_url)
                 if is_displayed(x) is True
             ]
             if not links:
