@@ -79,10 +79,12 @@ def wait_until_loaded(webdriver, timeout, period=0.25, min_time=0):
 
 def _site(url: str) -> str | None:
     # A host that is itself a public suffix has no registrable domain
-    return du.get_ps_plus_1(url).lower() or urlparse.urlsplit(url).hostname
+    return du.get_ps_plus_1(url) or urlparse.urlsplit(url).hostname
 
 
 def get_intra_links(webdriver, url):
+    """Links to the site of url, which must come from the browser: it returns hosts
+    in lower case and ASCII"""
     site = _site(url)
     links = list()
     for elem in webdriver.find_elements(By.TAG_NAME, "a"):
@@ -93,8 +95,7 @@ def get_intra_links(webdriver, url):
         if href is None:
             continue
         try:
-            full_href = urlparse.urljoin(url, href)
-            if full_href.startswith("http") and _site(full_href) == site:
+            if href.startswith("http") and _site(href) == site:
                 links.append(elem)
         except ValueError:
             # The browser returns what it cannot parse as it is in the page

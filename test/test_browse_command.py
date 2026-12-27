@@ -1,4 +1,5 @@
 import logging
+from typing import Any
 from unittest.mock import Mock
 
 import domain_utils as du
@@ -56,17 +57,42 @@ def test_failed_link_visit_does_not_fail_the_command(
     assert record.exc_info and record.exc_info[1] is failure
 
 
+def test_links_are_compared_with_the_first_loaded_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    webdriver = Mock(current_url="https://start.com/")
+
+    def redirect(*_: Any) -> None:
+        webdriver.current_url = "https://target.com/"
+
+    def leave_site() -> None:
+        webdriver.current_url = "https://other.com/"
+
+    link = Mock(**{"click.side_effect": leave_site, "is_displayed.return_value": True})
+    get_intra_links = Mock(return_value=[link])
+    monkeypatch.setattr(browser_commands.GetCommand, "execute", redirect)
+    monkeypatch.setattr(browser_commands, "get_intra_links", get_intra_links)
+    monkeypatch.setattr(browser_commands, "wait_until_loaded", Mock())
+    monkeypatch.setattr("time.sleep", Mock())
+    command = BrowseCommand("https://start.com/", num_links=2, sleep=0)
+    command.set_visit_browser_id(VisitId(1), BrowserId(1))
+    params = Mock(browser_id=1, js_instrument=False, bot_mitigation=False)
+
+    command.execute(webdriver, params, Mock(), Mock())
+
+    pages = [args[1] for args, _ in get_intra_links.call_args_list]
+    assert pages == ["https://target.com/"] * 2
+
+
 @pytest.mark.parametrize(
     "url, href, is_internal",
     [
         ("https://github.io/", "https://blogspot.com/", False),
         ("https://github.io/", "https://user.github.io/", False),
-        ("https://github.io/", "/about", True),
+        ("https://github.io/", "https://github.io/about", True),
         ("https://example.com/", "https://www.example.com/", True),
         ("https://example.com/", "https://example.org/", False),
-        ("https://EXAMPLE.com/", "https://example.com/about", True),
-        ("https://GitHub.IO/", "https://github.io/about", True),
-        ("http://localhost:8000/", "/about", True),
+        ("http://localhost:8000/", "http://localhost:8000/about", True),
         ("http://127.0.0.1/", "http://127.0.0.2/", False),
     ],
 )
@@ -87,9 +113,12 @@ def test_internal_links(
     assert links == ([link] if is_internal else [])
 
 
-@pytest.mark.parametrize("malformed", ["http://[bad/", "//[bad/x", "mailto://[x"])
-def test_malformed_link_is_skipped(malformed: str) -> None:
-    hrefs = [malformed, "https://example.com/about"]
+@pytest.mark.parametrize(
+    "unusable",
+    ["http://[bad/", "//[bad/x", "mailto://[x", "[object SVGAnimatedString]", ""],
+)
+def test_unusable_link_is_skipped(unusable: str) -> None:
+    hrefs = [unusable, "https://example.com/about"]
     elements = [Mock(**{"get_attribute.return_value": href}) for href in hrefs]
     webdriver = Mock(**{"find_elements.return_value": elements})
     links = webdriver_utils.get_intra_links(webdriver, "https://example.com/")
