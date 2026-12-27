@@ -14,6 +14,7 @@ dependencies:
     - sphinxcontrib-mermaid
     - furo
     - recommonmark
+    - redis-server
     - ruamel.yaml
     - ruff
     - sphinx-markdown-tables

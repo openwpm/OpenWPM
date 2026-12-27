@@ -284,8 +284,7 @@ try:
     # Crawl sites specified in job queue until empty
     while not job_queue.empty():
         job_queue.check_expired_leases()
-        # A blocking lease would run into redis-py's default socket timeout
-        job = job_queue.lease(lease_secs=LEASE_TIME, block=False)
+        job = job_queue.lease(lease_secs=LEASE_TIME)
         if job is None:
             manager.logger.info("Waiting for work")
             time.sleep(5)

@@ -29,6 +29,7 @@ dependencies:
 - pyvirtualdisplay=3.0
 - recommonmark=0.7.1
 - redis-py=8.2.1
+- redis-server=8.12.2
 - ruamel.yaml=0.19.1
 - ruff=0.17.8
 - s3fs=2026.9.0
