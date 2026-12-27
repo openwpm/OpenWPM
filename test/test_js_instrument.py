@@ -628,6 +628,11 @@ class TestJSInstrumentAttribution(OpenWPMJSTest):
 
     PAGE = "/js_instrument/record_while_leaving.html"
 
+    def get_config(self, data_dir):
+        manager_params, browser_params = super().get_config(data_dir)
+        browser_params[0].prefs["dom.disable_open_during_load"] = False
+        return manager_params, browser_params
+
     def test_records_of_a_closing_tab(self):
         url = self.server.base + self.PAGE
         rows = self._js_rows(self.visit(self.PAGE, sleep_after=1))
@@ -640,6 +645,16 @@ class TestJSInstrumentAttribution(OpenWPMJSTest):
             assert row["tab_id"] == pushed["tab_id"]
             assert row["window_id"] == pushed["window_id"]
             assert row["top_level_url"] == url + "?pushed"
+
+    def test_records_of_popups_that_close_while_loading(self):
+        path = "/js_instrument/close_while_loading.html"
+        rows = self._js_rows(self.visit(path + "?open", sleep_after=2))
+        assert len(rows) == 5
+        assert len({row["tab_id"] for row in rows}) == 5
+        for row in rows:
+            assert row["tab_id"] and row["window_id"]
+            assert row["frame_id"] == 0
+            assert row["top_level_url"] == self.server.base + path
 
     def test_records_before_a_cross_site_navigation(self):
         url = self.server.base + self.PAGE

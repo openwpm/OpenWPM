@@ -1,0 +1,16 @@
+<!doctype html>
+<html>
+  <head>
+    <title>Closes itself while it loads or, given ?open, opens five such popups</title>
+    <script>
+      if (location.search === "?open") {
+        for (let i = 0; i < 5; i++) {
+          open("close_while_loading.html");
+        }
+      } else {
+        addEventListener("pagehide", () => navigator.platform);
+        close();
+      }
+    </script>
+  </head>
+</html>
