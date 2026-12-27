@@ -26,3 +26,5 @@ time-in-test test.test_storage_instrument.execute
 time-in-test test.test_storage_instrument.test_extension_restart
 time-in-test test.utilities.do_GET
 time-in-test test/test_pages/js_instrument/leave_and_return.js
+time-in-test test/test_pages/service_worker_beats.js
+time-in-test test/test_pages/service_worker_not_active.js

@@ -1,0 +1,157 @@
+"""Service workers that go on after their page has gone."""
+
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Generator, List, Optional, Set, Tuple
+
+import pytest
+
+from openwpm.command_sequence import CommandSequence
+from openwpm.commands.browser_commands import EndServiceWorkersCommand
+from openwpm.commands.types import BaseCommand
+from openwpm.utilities import db_utils
+
+from .conftest import FullConfig, TaskManagerCreator
+from .utilities import ServerUrls
+
+
+class NoWaitSequence(CommandSequence):
+    def get_commands_with_timeout(self) -> List[Tuple[BaseCommand, int]]:
+        return [
+            (
+                (EndServiceWorkersCommand(timeout=0), timeout)
+                if isinstance(command, EndServiceWorkersCommand)
+                else (command, timeout)
+            )
+            for command, timeout in super().get_commands_with_timeout()
+        ]
+
+
+class LateScriptHandler(BaseHTTPRequestHandler):
+    """Sends the worker's script only once /second is requested"""
+
+    second_visit: threading.Event
+
+    def do_GET(self) -> None:
+        body, content_type = b"", "text/html"
+        if self.path == "/first":
+            body = b"<script>navigator.serviceWorker.register('/worker.js')</script>"
+        elif self.path == "/second":
+            self.second_visit.set()
+        elif self.path == "/worker.js":
+            self.second_visit.wait(60)
+            body, content_type = (
+                b"setInterval(() => fetch('/?beat'), 100)",
+                "text/javascript",
+            )
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.end_headers()
+        self.wfile.write(body)
+
+
+@pytest.fixture
+def late_script_server() -> Generator[str, None, None]:
+    LateScriptHandler.second_visit = threading.Event()
+    with ThreadingHTTPServer(("localhost", 0), LateScriptHandler) as httpd:
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        yield f"http://localhost:{httpd.server_port}"
+        httpd.shutdown()
+
+
+@pytest.fixture(params=["js_instrument", "stealth_js_instrument"])
+def params(request: pytest.FixtureRequest, default_params: FullConfig) -> FullConfig:
+    manager_params, browser_params = default_params
+    manager_params.num_browsers = 1
+    setattr(browser_params[0], request.param, True)
+    browser_params[0].http_instrument = True
+    return manager_params, browser_params[:1]
+
+
+def _visits_with(db: Path, query_string: str) -> Set[Optional[int]]:
+    """Which visits have a request with this query string, counted from 0.
+
+    None is a request outside any visit.
+    """
+    starts = "SELECT visit_id FROM crawl_history WHERE command = 'InitializeCommand'"
+    visits = [visit for visit, in db_utils.query_db(db, starts, as_tuple=True)]
+    rows = db_utils.query_db(
+        db,
+        "SELECT DISTINCT visit_id FROM http_requests WHERE url LIKE ?",
+        (f"%?{query_string}",),
+        as_tuple=True,
+    )
+    return {visits.index(visit) if visit in visits else None for visit, in rows}
+
+
+def test_worker_ends_with_its_visit(
+    params: FullConfig, task_manager_creator: TaskManagerCreator, server: ServerUrls
+) -> None:
+    manager, db = task_manager_creator(params)
+    with manager:
+        for page in ("service_worker_beats.html", "simple_a.html") * 2:
+            manager.get(f"{server.base}/{page}")
+    assert _visits_with(db, "beat") == {0, 2}
+    # The registration stays.
+    assert _visits_with(db, "controlled=true") == {2}
+
+
+@pytest.mark.parametrize("state, registered", [("installing", set()), ("waiting", {2})])
+def test_worker_that_is_not_active_ends_with_its_visit(
+    params: FullConfig,
+    task_manager_creator: TaskManagerCreator,
+    server: ServerUrls,
+    state: str,
+    registered: Set[int],
+) -> None:
+    manager, db = task_manager_creator(params)
+    with manager:
+        url = f"{server.base}/service_worker_not_active.html?{state}"
+        for page in (url, f"{server.base}/simple_a.html", url):
+            manager.get(page, sleep=3)
+    assert _visits_with(db, f"reached={state}") == {0, 2}
+    assert _visits_with(db, "not-active") == {0, 2}
+    assert _visits_with(db, "registered=true") == registered
+    # Firefox itself would take over 20 s.
+    durations = (
+        "SELECT duration FROM crawl_history WHERE command = 'EndServiceWorkersCommand'"
+    )
+    assert max(ms for ms, in db_utils.query_db(db, durations, as_tuple=True)) < 10000
+
+
+def test_worker_with_late_script_ends_with_the_next_visit(
+    params: FullConfig,
+    task_manager_creator: TaskManagerCreator,
+    late_script_server: str,
+) -> None:
+    manager, db = task_manager_creator(params)
+    with manager:
+        for page in ("first", "second", "third"):
+            manager.get(f"{late_script_server}/{page}", sleep=3)
+    assert _visits_with(db, "beat") == {1}
+
+
+def test_visit_waits_for_unregistered_worker(
+    params: FullConfig, task_manager_creator: TaskManagerCreator, server: ServerUrls
+) -> None:
+    manager, db = task_manager_creator(params)
+    with manager:
+        for page in ("service_worker_beats.html?unregister", "simple_a.html"):
+            manager.get(f"{server.base}/{page}")
+    assert _visits_with(db, "beat") == {0}
+    assert "s for the service workers of" in params[0].log_path.read_text()
+
+
+def test_worker_outlasts_the_wait(
+    params: FullConfig, task_manager_creator: TaskManagerCreator, server: ServerUrls
+) -> None:
+    """The visit still counts."""
+    manager, db = task_manager_creator(params)
+    with manager:
+        url = f"{server.base}/service_worker_beats.html?unregister"
+        sequence = NoWaitSequence(url)
+        sequence.get()
+        manager.execute_command_sequence(sequence)
+    assert "still run" in params[0].log_path.read_text()
+    assert not db_utils.query_db(db, "SELECT * FROM incomplete_visits")

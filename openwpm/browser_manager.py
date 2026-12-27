@@ -21,7 +21,11 @@ from selenium.common.exceptions import WebDriverException
 from tblib import Traceback, pickling_support
 
 from .command_sequence import CommandSequence
-from .commands.browser_commands import FinalizeCommand
+from .commands.browser_commands import (
+    CloseWindowsCommand,
+    EndServiceWorkersCommand,
+    FinalizeCommand,
+)
 from .commands.profile_commands import dump_profile
 from .commands.types import BaseCommand, ShutdownSignal
 from .commands.utils.firefox_profile import is_checkpointed
@@ -506,6 +510,10 @@ class BrowserManagerHandle:
                 )
             elif isinstance(command, FinalizeCommand):
                 outcome = CommandSequenceOutcome(completed=True)
+            elif isinstance(command, (CloseWindowsCommand, EndServiceWorkersCommand)):
+                # The memory watchdog may ask for a restart meanwhile. It waits for
+                # FinalizeCommand, without which the finished visit would fail.
+                continue
 
             if self.restart_required:
                 break

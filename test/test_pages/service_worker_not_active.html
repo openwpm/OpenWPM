@@ -1,0 +1,21 @@
+<!doctype html>
+<body>
+  <script type="module">
+    const report = (query) => fetch(`shared/test_image.png?${query}`);
+    const { serviceWorker } = navigator;
+    const state = location.search.slice(1);
+    report(`registered=${Boolean(await serviceWorker.getRegistration())}`);
+    if (state === "waiting") {
+      // An active worker that is busy keeps the next one waiting.
+      await serviceWorker.register("service_worker_beats.js");
+      (await serviceWorker.ready).active.postMessage({});
+    }
+    const registration = await serviceWorker.register(
+      `service_worker_not_active.js?${state}`,
+    );
+    while (!registration[state]) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    report(`reached=${state}`);
+  </script>
+</body>

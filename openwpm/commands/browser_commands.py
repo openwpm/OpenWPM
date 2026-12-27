@@ -42,6 +42,26 @@ RANDOM_SLEEP_HIGH = 7  # high (in sec) for random sleep between page loads
 JS_INSTRUMENT_STATUS_TIMEOUT = 10  # seconds
 logger = logging.getLogger("openwpm")
 
+# Returns the origins of the service workers that still run. terminateWorker()
+# returns null, not the promise it documents, so their processes have to show it.
+# Unlike getAllDOMProcesses, requestProcInfo lists a process until it has exited.
+_END_SERVICE_WORKERS = """
+const registrations = Cc["@mozilla.org/serviceworkers/manager;1"]
+  .getService(Ci.nsIServiceWorkerManager)
+  .getAllRegistrations();
+for (let i = 0; i < registrations.length; i++) {
+  const registration = registrations.queryElementAt(
+    i, Ci.nsIServiceWorkerRegistrationInfo
+  );
+  for (const state of ["evaluating", "installing", "waiting", "active"]) {
+    registration[`${state}Worker`]?.terminateWorker();
+  }
+}
+return ChromeUtils.requestProcInfo().then(({ children }) =>
+  children.filter(p => p.type === "webServiceWorker").map(p => p.origin)
+);
+"""
+
 
 def bot_mitigation(webdriver):
     """Performs three optional commands for bot-detection mitigation when getting a site"""
@@ -568,18 +588,33 @@ class RecursiveDumpPageSourceCommand(BaseCommand):
             f.write(json.dumps(page_source).encode("utf-8"))
 
 
-class FinalizeCommand(BaseCommand):
-    """This command is automatically appended to the end of a CommandSequence
+def _step_logger(
+    command: BaseCommand, browser_params: BrowserParamsInternal
+) -> Callable[[str], None]:
+    start = time.monotonic()
 
-    It's apperance means there won't be any more commands for this
-    visit_id
-    """
+    def log_step(step: str) -> None:
+        # Before the step, so that the log of a timeout ends with its cause.
+        logger.debug(
+            "BROWSER %i: End of visit %i, %s after %.1f s: %s",
+            browser_params.browser_id,
+            command.visit_id,
+            type(command).__name__,
+            time.monotonic() - start,
+            step,
+        )
+
+    return log_step
+
+
+class CloseWindowsCommand(BaseCommand):
+    """Closes the pages of a visit, appended to every CommandSequence"""
 
     def __init__(self, sleep):
         self.sleep = sleep
 
     def __repr__(self):
-        return f"FinalizeCommand({self.sleep})"
+        return f"CloseWindowsCommand({self.sleep})"
 
     def execute(
         self,
@@ -588,19 +623,7 @@ class FinalizeCommand(BaseCommand):
         manager_params,
         extension_socket,
     ):
-        """Informs the extension that a visit is done"""
-        start = time.monotonic()
-
-        def log_step(step: str) -> None:
-            # Before the step, so that the log of a timeout ends with its cause.
-            logger.debug(
-                "BROWSER %i: End of visit %i after %.1f s: %s",
-                browser_params.browser_id,
-                self.visit_id,
-                time.monotonic() - start,
-                step,
-            )
-
+        log_step = _step_logger(self, browser_params)
         log_step("set process grace")
         # Not during the visit: a page that returns to its site would wait for
         # the pagehide handler it left there, for ever if that is endless.
@@ -625,7 +648,81 @@ class FinalizeCommand(BaseCommand):
                 )
         log_step("reset process grace")
         set_unused_process_grace(webdriver, browser_params, 0)
-        log_step("send Finalize")
+
+
+class EndServiceWorkersCommand(BaseCommand):
+    """Ends the service workers of a visit, appended to every CommandSequence
+
+    Registrations stay, except of a worker that is still installing. Firefox
+    offers no way to end a worker that was unregistered while it runs, but ends it
+    within 60 s of its last event from a window. Without Fission, workers run in
+    the processes of pages, and this neither sees nor waits for them.
+    """
+
+    def __init__(self, timeout: float) -> None:
+        self.timeout = timeout
+
+    def __repr__(self) -> str:
+        return f"EndServiceWorkersCommand({self.timeout})"
+
+    def execute(
+        self,
+        webdriver: Firefox,
+        browser_params: BrowserParamsInternal,
+        manager_params: ManagerParams,
+        extension_socket: ClientSocket,
+    ) -> None:
+        log_step = _step_logger(self, browser_params)
+        start = time.monotonic()
+        with webdriver.context(webdriver.CONTEXT_CHROME):
+            log_step("end service workers")
+            running = webdriver.execute_script(_END_SERVICE_WORKERS)
+            logged = None
+            while running and time.monotonic() - start < self.timeout:
+                if running != logged:
+                    log_step(f"wait for service workers of {running}")
+                    logged = running
+                time.sleep(0.05)
+                # Again, as a message on its way can restart a registered one.
+                running = webdriver.execute_script(_END_SERVICE_WORKERS)
+        waited = time.monotonic() - start
+        if running:
+            logger.warning(
+                "BROWSER %i: Service workers of %s still run %.0f s after visit %i",
+                browser_params.browser_id,
+                running,
+                waited,
+                self.visit_id,
+            )
+        elif logged and waited > 2:
+            logger.info(
+                "BROWSER %i: Visit %i waited %.0f s for the service workers of %s",
+                browser_params.browser_id,
+                self.visit_id,
+                waited,
+                logged,
+            )
+
+
+class FinalizeCommand(BaseCommand):
+    """This command is automatically appended to the end of a CommandSequence
+
+    It's apperance means there won't be any more commands for this
+    visit_id
+    """
+
+    def __repr__(self):
+        return "FinalizeCommand()"
+
+    def execute(
+        self,
+        webdriver,
+        browser_params,
+        manager_params,
+        extension_socket,
+    ):
+        """Informs the extension that a visit is done"""
+        _step_logger(self, browser_params)("send Finalize")
         msg = {"action": "Finalize", "visit_id": self.visit_id}
         extension_socket.send(msg)
 

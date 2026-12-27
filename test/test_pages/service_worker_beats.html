@@ -1,0 +1,11 @@
+<!doctype html>
+<body>
+  <script>
+    const controlled = Boolean(navigator.serviceWorker.controller);
+    fetch(`shared/test_image.png?controlled=${controlled}`);
+    navigator.serviceWorker.register("service_worker_beats.js");
+    navigator.serviceWorker.ready.then(({ active }) =>
+      active.postMessage({ unregister: location.search === "?unregister" }),
+    );
+  </script>
+</body>
