@@ -440,12 +440,11 @@ class TaskManager:
             raise RuntimeError("Attempted to execute command on a closed TaskManager")
         self._check_failure_status()
         visit_id = self.storage_controller_handle.get_next_visit_id()
-        browser.set_visit_id(visit_id)
         if command_sequence.callback:
             self.unsaved_command_sequences[visit_id] = command_sequence
 
         # Start command execution thread
-        args = (self, command_sequence)
+        args = (self, command_sequence, visit_id)
         thread = threading.Thread(target=browser.run_command_sequence, args=args)
         thread.name = f"BrowserManagerHandle-{browser.browser_id}"
         browser.command_thread = thread
@@ -513,7 +512,6 @@ class TaskManager:
             while True:
                 for browser in self.browsers:
                     if browser.ready():
-                        browser.current_timeout = command_sequence.total_timeout
                         thread = self._start_thread(browser, command_sequence)
                         command_executed = True
                         break
@@ -524,9 +522,6 @@ class TaskManager:
             # send the command to this specific browser
             while True:
                 if self.browsers[index].ready():
-                    self.browsers[index].current_timeout = (
-                        command_sequence.total_timeout
-                    )
                     thread = self._start_thread(self.browsers[index], command_sequence)
                     break
                 time.sleep(SLEEP_CONS)
