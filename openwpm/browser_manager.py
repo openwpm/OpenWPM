@@ -94,10 +94,8 @@ class BrowserManagerHandle:
 
         # manager parameters
         self.current_profile_path: Optional[Path] = None
-        self.db_socket_address = manager_params.storage_controller_address
         assert browser_params.browser_id is not None
         self.browser_id: BrowserId = browser_params.browser_id
-        self.curr_visit_id: Optional[VisitId] = None
         self.browser_params = browser_params
         self.manager_params = manager_params
 
@@ -121,8 +119,6 @@ class BrowserManagerHandle:
         self.restart_required: bool = False
         """indicates if the browser should be restarted"""
 
-        self.current_timeout: Optional[int] = None
-        """timeout of the current command"""
         self.browser_manager: Optional[Process] = None
         """process that controls browser"""
 
@@ -131,9 +127,6 @@ class BrowserManagerHandle:
     def ready(self):
         """return if the browser is ready to accept a command"""
         return self.command_thread is None or not self.command_thread.is_alive()
-
-    def set_visit_id(self, visit_id):
-        self.curr_visit_id = visit_id
 
     def launch_browser_manager(self) -> bool:
         """
@@ -297,31 +290,6 @@ class BrowserManagerHandle:
             if force:
                 return
 
-            # Join current command thread (if it exists)
-            in_command_thread = threading.current_thread() == self.command_thread
-            if not in_command_thread and self.command_thread is not None:
-                self.logger.debug(
-                    "BROWSER %i: Joining command thread" % self.browser_id
-                )
-                start_time = time.time()
-                if self.current_timeout is not None:
-                    self.command_thread.join(self.current_timeout + 10)
-                else:
-                    self.command_thread.join(60)
-
-                # If command thread is still alive, process is locked
-                if self.command_thread.is_alive():
-                    self.logger.debug(
-                        "BROWSER %i: command thread failed to join during close. "
-                        "Assuming the browser process is locked..." % self.browser_id
-                    )
-                    return
-
-                self.logger.debug(
-                    "BROWSER %i: %f seconds to join command thread"
-                    % (self.browser_id, time.time() - start_time)
-                )
-
             # If the command queue or status queue doesn't exist,
             # it is likely that the browser failed to launch properly.
             # Let's kill any child processes that we can find.
@@ -375,17 +343,16 @@ class BrowserManagerHandle:
         # Quoting to break cyclic import, see https://stackoverflow.com/a/39757388
         task_manager: "TaskManager",
         command_sequence: CommandSequence,
+        visit_id: VisitId,
     ) -> None:
         """
         Sends CommandSequence to the BrowserManager one command at a time
         """
-        assert self.browser_id is not None
-        assert self.curr_visit_id is not None
         task_manager.sock.store_record(
             TableName("site_visits"),
-            self.curr_visit_id,
+            visit_id,
             {
-                "visit_id": self.curr_visit_id,
+                "visit_id": visit_id,
                 "browser_id": self.browser_id,
                 "site_url": command_sequence.url,
                 "site_rank": command_sequence.site_rank,
@@ -397,7 +364,7 @@ class BrowserManagerHandle:
         self.logger.info(
             "Starting to work on CommandSequence with "
             "visit_id %d on browser with id %d",
-            self.curr_visit_id,
+            visit_id,
             self.browser_id,
         )
         assert self.command_queue is not None
@@ -406,9 +373,8 @@ class BrowserManagerHandle:
         succeeded = False
         for command_and_timeout in command_sequence.get_commands_with_timeout():
             command, timeout = command_and_timeout
-            command.set_visit_browser_id(self.curr_visit_id, self.browser_id)
+            command.set_visit_browser_id(visit_id, self.browser_id)
             command.set_start_time(time.time())
-            self.current_timeout = timeout
 
             # Adding timer to track performance of commands
             t1 = time.time_ns()
@@ -422,7 +388,7 @@ class BrowserManagerHandle:
             status = None
             blocked = False
             try:
-                status = self.status_queue.get(True, self.current_timeout)
+                status = self.status_queue.get(True, timeout)
             except EmptyQueue:
                 self.logger.info(
                     "BROWSER %i: Timeout while executing command, %s, killing "
@@ -477,10 +443,10 @@ class BrowserManagerHandle:
 
             task_manager.sock.store_record(
                 TableName("crawl_history"),
-                self.curr_visit_id,
+                visit_id,
                 {
                     "browser_id": self.browser_id,
-                    "visit_id": self.curr_visit_id,
+                    "visit_id": visit_id,
                     "command": type(command).__name__,
                     "arguments": json.dumps(
                         command.__dict__, default=lambda x: repr(x)
@@ -496,7 +462,7 @@ class BrowserManagerHandle:
             if command_status == "critical":
                 task_manager.sock.finalize_visit_id(
                     success=False,
-                    visit_id=self.curr_visit_id,
+                    visit_id=visit_id,
                 )
                 return
 
@@ -514,14 +480,14 @@ class BrowserManagerHandle:
             if self.restart_required:
                 if not succeeded:  # The extension reports the success
                     task_manager.sock.finalize_visit_id(
-                        success=False, visit_id=self.curr_visit_id
+                        success=False, visit_id=visit_id
                     )
                 break
 
         self.logger.info(
             "Finished working on CommandSequence with "
             "visit_id %d on browser with id %d",
-            self.curr_visit_id,
+            visit_id,
             self.browser_id,
         )
         # Sleep after executing CommandSequence to provide extra time for
@@ -561,28 +527,31 @@ class BrowserManagerHandle:
                 task_manager.failure_count = 0
 
     def run_command_sequence(
-        self, task_manager: "TaskManager", command_sequence: CommandSequence
+        self,
+        task_manager: "TaskManager",
+        command_sequence: CommandSequence,
+        visit_id: VisitId,
     ) -> None:
         """Target of the command thread, where nobody would see an exception"""
         try:
-            self.execute_command_sequence(task_manager, command_sequence)
+            self.execute_command_sequence(task_manager, command_sequence, visit_id)
         except Exception:
             self.logger.error(
                 "BROWSER %i: Command thread failed, restarting the browser",
                 self.browser_id,
                 exc_info=True,
             )
-            self._recover_from_error(task_manager, command_sequence)
+            self._recover_from_error(task_manager, command_sequence, visit_id)
 
     def _recover_from_error(
-        self, task_manager: "TaskManager", command_sequence: CommandSequence
+        self,
+        task_manager: "TaskManager",
+        command_sequence: CommandSequence,
+        visit_id: VisitId,
     ) -> None:
-        assert self.curr_visit_id is not None
         try:
             # Ignored if the visit is finalized already
-            task_manager.sock.finalize_visit_id(
-                success=False, visit_id=self.curr_visit_id
-            )
+            task_manager.sock.finalize_visit_id(success=False, visit_id=visit_id)
             if task_manager.closing or self._count_failure(
                 task_manager, command_sequence
             ):
