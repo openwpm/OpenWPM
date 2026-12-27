@@ -301,8 +301,8 @@ class MPLogger(object):
         threading.Thread(target=self._socket_handler.close, daemon=True).start()
         if not self._server.drain(CLOSE_TIMEOUT):
             sys.stderr.write(
-                "Some clients are still connected to the log after "
-                f"{CLOSE_TIMEOUT} seconds. What they log from now on is lost\n"
+                "The log may be incomplete: some clients were not served or are "
+                f"still connected after {CLOSE_TIMEOUT} seconds\n"
             )
         self._listener.join(CLOSE_TIMEOUT)
         if self._listener.is_alive():

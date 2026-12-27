@@ -31,6 +31,7 @@ class ServerSocket:
         self.queue = Queue()
         self._conn_threads = []
         self._last_client = None
+        self._accepted_all = False
         if self.verbose:
             print("Server bound to: " + str(self.sock.getsockname()))
 
@@ -57,6 +58,7 @@ class ServerSocket:
             try:
                 client, address = self.sock.accept()
                 if address == self._last_client:
+                    self._accepted_all = True
                     return
                 thread = threading.Thread(
                     target=self._handle_conn, args=(client, address)
@@ -140,9 +142,9 @@ class ServerSocket:
     def drain(self, timeout: float) -> bool:
         """Stop accepting clients and wait for the connected ones to disconnect.
 
-        Returns whether they did so within the timeout. If so, messages() ends after
-        the last message that was sent, unless more clients than listen() allows
-        were waiting to be accepted.
+        Returns whether all were accepted and did so within the timeout. If so,
+        messages() ends after the last message that was sent, unless more clients
+        than listen() allows were waiting to be accepted.
         """
         deadline = time.monotonic() + timeout
         try:
@@ -157,11 +159,13 @@ class ServerSocket:
         except OSError:  # Already closed, or the accept thread has died
             pass
         self.close()
-        threads = [self._accept_thread, *self._conn_threads]
+        # Read first: only if it is set, no more threads are added
+        accepted_all = self._accepted_all
+        threads = self._conn_threads
         for thread in threads:
             thread.join(max(0, deadline - time.monotonic()))
         self.queue.put(END)
-        return not any(thread.is_alive() for thread in threads)
+        return accepted_all and not any(thread.is_alive() for thread in threads)
 
     def close(self):
         self.sock.close()

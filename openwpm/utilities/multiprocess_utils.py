@@ -1,6 +1,8 @@
+import contextlib
 import logging
 import os
 import sys
+import time
 import traceback
 from typing import Any
 
@@ -40,6 +42,25 @@ class Process(mp.Process):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         mp.Process.__init__(self, *args, **kwargs)
         self.logger = logging.getLogger("openwpm")
+
+    def start(self) -> None:
+        while not self._try_start():
+            time.sleep(0.001)
+
+    def _try_start(self) -> bool:
+        # A console stream that another thread is writing to is locked. In the
+        # child it would stay locked forever, unlike the handlers' own locks.
+        handlers = [*self.logger.handlers, *logging.getLogger().handlers]
+        locks = [h.lock for h in handlers if isinstance(h, logging.StreamHandler)]
+        with contextlib.ExitStack() as held:
+            # Waiting for one of them while holding another could deadlock. The
+            # fork itself takes logging's module lock.
+            for lock in filter(None, [*locks, logging._lock]):  # type: ignore[attr-defined]
+                if not lock.acquire(False):
+                    return False
+                held.callback(lock.release)
+            super().start()
+            return True
 
     def run(self) -> None:
         # Enable coverage collection in child processes when COVERAGE_PROCESS_START is set

@@ -122,6 +122,12 @@ jobs:
                           f.write(f": {oneliner}")
                       f.write(f"</summary>\n\n```\n{trace}\n```\n</details>\n\n")
           PYEOF
+      - name: Upload test durations
+        uses: actions/upload-artifact@v4
+        with:
+          name: durations-${{ matrix.group }}
+          path: .test_durations
+          include-hidden-files: true
       - name: Upload coverage artifact
         uses: actions/upload-artifact@v4
         if: always()
