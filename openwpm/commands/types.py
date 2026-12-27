@@ -16,6 +16,11 @@ class BaseCommand(ABC):
     all commands that are already implemented
     """
 
+    restart_browser: bool = False
+    """Set by execute() to restart the browser after the visit, which still counts.
+    Session cookies are lost, the rest of the profile only with reset=True. Ignored
+    if execute() raises InstrumentBlockedError."""
+
     def set_visit_browser_id(self, visit_id: VisitId, browser_id: BrowserId) -> None:
         self.visit_id = visit_id
         self.browser_id = browser_id
@@ -32,6 +37,8 @@ class BaseCommand(ABC):
         extension_socket: ClientSocket,
     ) -> None:
         """This method gets called in the Browser process
+
+        It can set self.restart_browser to have the browser restarted after the visit.
 
         :parameter webdriver: WebDriver is a Selenium class used to control
             browser. You can simulate arbitrary interactions and extract almost

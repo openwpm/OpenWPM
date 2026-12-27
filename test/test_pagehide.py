@@ -260,10 +260,12 @@ def test_window_vanishes_while_others_are_closed(still_listed: bool) -> None:
 def test_windows_opened_without_end(
     params: FullConfig, task_manager_creator: TaskManagerCreator, server: ServerUrls
 ) -> None:
-    """The visit still counts, though the last window stays open."""
+    """The visit still counts, and the next one has a new browser."""
     manager, db = task_manager_creator(params)
     with manager:
         for page in ("pagehide_open.html?endless", "simple_a.html"):
             manager.get(f"{server.base}/{page}")
     assert _statuses(db) == {"ok"}
-    assert "Pages keep opening windows" in params[0].log_path.read_text()
+    log = params[0].log_path.read_text()
+    assert "Pages keep opening windows" in log
+    assert log.count("BrowserManager restart initiated") == 1

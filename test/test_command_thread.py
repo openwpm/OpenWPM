@@ -1,3 +1,4 @@
+import copy
 import itertools
 import json
 import logging
@@ -417,6 +418,46 @@ def test_failure_after_an_idle_restart_fails_the_visit(browser: Browser) -> None
     browser.run(RaiseCommand(ValueError))
     browser.sock.finalize_visit_id.assert_called_once_with(success=False, visit_id=7)
     assert browser.restarts.call_count == 2
+
+
+class RestartCommand(BaseCommand):
+    def execute(self, *_: Any) -> None:
+        self.restart_browser = True
+
+
+@pytest.mark.parametrize("reset", [True, False])
+def test_command_asks_for_a_restart_after_the_visit(
+    browser: Browser, reset: bool
+) -> None:
+    process = browser.handle.browser_manager
+    browser.task_manager.failure_count = 3
+    browser.run(RestartCommand(), reset=reset)
+    statuses = [row["command_status"] for row in browser.crawl_history()]
+    assert statuses == ["ok"] * 5
+    browser.sock.finalize_visit_id.assert_not_called()
+    browser.restarts.assert_called_once_with(clear_profile=reset)
+    assert browser.handle.browser_manager is not process
+    assert browser.task_manager.failure_count == 0
+
+    browser.run()
+    browser.restarts.assert_called_once()
+
+
+@pytest.mark.parametrize("left", [True, False])
+@pytest.mark.parametrize(
+    "command", [CloseWindowsCommand(sleep=0), EndServiceWorkersCommand(timeout=0)]
+)
+def test_what_is_left_of_a_visit_asks_for_a_restart(
+    command: BaseCommand, left: bool
+) -> None:
+    webdriver = MagicMock(
+        current_window_handle="own", window_handles=["own", "left"] if left else ["own"]
+    )
+    webdriver.execute_script.return_value = ["https://a.test"] if left else []
+    command = copy.copy(command)
+    command.set_visit_browser_id(VisitId(7), BrowserId(1))
+    command.execute(webdriver, MagicMock(browser_id=1), MagicMock(), MagicMock())
+    assert command.restart_browser is left
 
 
 class FakeDumpCommand(DumpProfileCommand):

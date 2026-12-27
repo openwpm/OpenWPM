@@ -646,6 +646,7 @@ class CloseWindowsCommand(BaseCommand):
                     browser_params.browser_id,
                     self.visit_id,
                 )
+                self.restart_browser = True
         log_step("reset process grace")
         set_unused_process_grace(webdriver, browser_params, 0)
 
@@ -694,6 +695,7 @@ class EndServiceWorkersCommand(BaseCommand):
                 waited,
                 self.visit_id,
             )
+            self.restart_browser = True
         elif logged and waited > 2:
             logger.info(
                 "BROWSER %i: Visit %i waited %.0f s for the service workers of %s",

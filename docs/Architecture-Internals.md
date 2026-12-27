@@ -34,7 +34,7 @@ The **TaskManager** is the user-facing entry point. It spawns:
 | Channel | Direction | Mechanism | Pattern |
 |---------|-----------|-----------|---------|
 | TaskManager → BrowserManager | `command_queue` (`mp.Queue`) | Request (one command at a time) |
-| BrowserManager → TaskManager | `status_queue` (`mp.Queue`) | Reply (`"OK"` / `"FAILED"` / `"CRITICAL"` / `"NETERROR"`) |
+| BrowserManager → TaskManager | `status_queue` (`mp.Queue`) | Reply (`"OK"` / `"RESTART"` / `"FAILED"` / `"BLOCKED"` / `"CRITICAL"` / `"NETERROR"`) |
 | Extension → StorageController | TCP socket (JSON) | Fire-and-forget |
 | TaskManager → StorageController | `DataSocket` (TCP, dill) | Fire-and-forget |
 | StorageController → TaskManager | `status_queue` (`mp.Queue`) | Periodic push (every 5s) |
