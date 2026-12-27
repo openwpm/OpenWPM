@@ -1,14 +1,26 @@
+import contextlib
+import errno
 import logging
+import subprocess
 import tarfile
 import time
 from pathlib import Path
 from threading import Thread
 from typing import Any
+from unittest.mock import MagicMock
 
+import psutil
 import pytest
+from selenium.webdriver.remote.command import Command
+from selenium.webdriver.support.expected_conditions import number_of_windows_to_be
+from selenium.webdriver.support.wait import WebDriverWait
 
 from openwpm.command_sequence import CommandSequence
-from openwpm.commands.profile_commands import load_profile
+from openwpm.commands.profile_commands import (
+    DumpProfileCommand,
+    dump_profile,
+    load_profile,
+)
 from openwpm.commands.types import BaseCommand
 from openwpm.config import BrowserParamsInternal
 from openwpm.errors import CommandExecutionError, ProfileLoadError
@@ -184,6 +196,194 @@ def test_dump_profile_command(default_params, task_manager_creator, server):
     manager.execute_command_sequence(cs)
     manager.close()
     assert tar_path.is_file()
+
+
+class WriteProfileCommand(BaseCommand):
+    """Leaves data in the profile that Firefox does not write to disk at once"""
+
+    def __init__(self, open_popups: bool) -> None:
+        self.open_popups = open_popups
+
+    def execute(self, webdriver, browser_params, manager_params, extension_socket):
+        with webdriver.context(webdriver.CONTEXT_CHROME):
+            webdriver.execute_script("""
+                Services.prefs.setStringPref("openwpm.test", "late");
+                Services.prefs.setBoolPref("dom.disable_open_during_load", false);
+                """)
+        if self.open_popups:
+            webdriver.execute_script("""
+                window.open("/simple_c.html", "", "width=300");
+                const popup = window.open("/simple_d.html", "", "width=300");
+                addEventListener("pagehide", () => popup.close());
+                """)
+            WebDriverWait(webdriver, 10).until(number_of_windows_to_be(3))
+        webdriver.execute_script("""
+            localStorage.setItem("late", "yes");
+            document.cookie = "late=yes; max-age=86400";
+            """)
+
+
+class AssertProfileCommand(BaseCommand):
+    def __init__(self, visited_url: str) -> None:
+        self.visited_url = visited_url
+
+    def execute(self, webdriver, browser_params, manager_params, extension_socket):
+        found = webdriver.execute_script("""return {
+            localStorage: localStorage.getItem("late"),
+            cookie: document.cookie.includes("late=yes"),
+        }""")
+        with webdriver.context(webdriver.CONTEXT_CHROME):
+            found["pref"] = webdriver.execute_script(
+                "return Services.prefs.getStringPref('openwpm.test', '')"
+            )
+            found["history"] = webdriver.execute_async_script(
+                """
+                const [url, done] = arguments;
+                const { PlacesUtils } = ChromeUtils.importESModule(
+                  "resource://gre/modules/PlacesUtils.sys.mjs"
+                );
+                PlacesUtils.history.hasVisits(url).then(done);
+                """,
+                self.visited_url,
+            )
+        expected = {
+            "localStorage": "yes",
+            "cookie": True,
+            "pref": "late",
+            "history": True,
+        }
+        assert found == expected, found
+
+
+@pytest.mark.parametrize("saved_by", ["command", "command_popups", "shutdown"])
+def test_saved_profile_is_complete(
+    default_params, task_manager_creator, server, saved_by
+):
+    """What a page stored right before the dump is there in the next browser"""
+    manager_params, browser_params = default_params
+    manager_params.num_browsers = 1
+    archive_dir = manager_params.data_directory / "browser_profile"
+    tar_path = archive_dir / "profile.tar.gz"
+    visited_url = f"{server.base}/simple_a.html"
+
+    cs = CommandSequence(visited_url)
+    cs.get()
+    cs.append_command(WriteProfileCommand(saved_by == "command_popups"))
+    if saved_by == "shutdown":
+        browser_params[0].seed_tar = Path("profile.tar.gz")
+        browser_params[0].profile_archive_dir = archive_dir
+    else:
+        cs.dump_profile(tar_path, True)
+    manager, _ = task_manager_creator((manager_params, browser_params[:1]))
+    manager.execute_command_sequence(cs)
+    manager.close()
+
+    with tarfile.open(tar_path) as tar:
+        sizes = {item.name: item.size for item in tar}
+    # Not empty while Firefox is running
+    assert sizes["places.sqlite-wal"] == 0
+
+    browser_params[0].profile_archive_dir = None
+    browser_params[0].seed_tar = tar_path
+    manager, db = task_manager_creator((manager_params, browser_params[:1]))
+    cs = CommandSequence(f"{server.base}/simple_b.html")
+    cs.get()
+    cs.append_command(AssertProfileCommand(visited_url))
+    manager.execute_command_sequence(cs)
+    manager.close()
+    rows = db_utils.query_db(
+        db,
+        "SELECT command_status, error FROM crawl_history"
+        " WHERE command = 'AssertProfileCommand'",
+    )
+    assert [tuple(row) for row in rows] == [("ok", None)]
+
+
+@pytest.mark.pyonly
+@pytest.mark.parametrize("wal,saved", [(b"", True), (b"unwritten", False)])
+def test_dump_requires_closed_databases(tmp_path, wal, saved):
+    """geckodriver kills a Firefox that takes too long to exit, and reports success"""
+    profile_path = tmp_path / "profile"
+    profile_path.mkdir()
+    for name in ("cookies", "places", "storage"):
+        (profile_path / f"{name}.sqlite").touch()
+    (profile_path / "places.sqlite-wal").write_bytes(wal)
+    tar_path = tmp_path / "profile.tar.gz"
+    browser_params = BrowserParamsInternal(browser_id=BrowserId(1))
+    browser_params.profile_path = profile_path
+
+    with subprocess.Popen(["sleep", "60"]) as firefox:
+
+        def kill(command):
+            assert command == Command.QUIT
+            firefox.kill()
+            firefox.wait()
+
+        webdriver = MagicMock()
+        webdriver.capabilities = {"moz:processID": firefox.pid}
+        webdriver.execute = kill
+        expectation = (
+            contextlib.nullcontext()
+            if saved
+            else pytest.raises(RuntimeError, match=f"not saved to {tar_path}")
+        )
+        with expectation:
+            DumpProfileCommand(tar_path, True).execute(
+                webdriver, browser_params, MagicMock(), MagicMock()
+            )
+    assert tar_path.exists() == saved
+
+
+@pytest.mark.pyonly
+@pytest.mark.parametrize("older", [None, b"older archive"])
+@pytest.mark.parametrize("failure", ["missing_file", "disk_full"])
+def test_failed_dump_leaves_no_archive(monkeypatch, tmp_path, failure, older):
+    """An incomplete archive must not be mistaken for a good one"""
+    profile_path = tmp_path / "profile"
+    profile_path.mkdir()
+    for name in ("cookies", "places"):
+        (profile_path / f"{name}.sqlite").touch()
+    if failure == "disk_full":
+        (profile_path / "storage.sqlite").touch()
+        add = tarfile.TarFile.add
+
+        def add_and_fail(self, name, *args, **kwargs):
+            add(self, name, *args, **kwargs)
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        monkeypatch.setattr(tarfile.TarFile, "add", add_and_fail)
+
+    archive_dir = tmp_path / "archive"
+    archive_dir.mkdir()
+    tar_path = archive_dir / "profile.tar.gz"
+    if older:
+        tar_path.write_bytes(older)
+    with pytest.raises((RuntimeError, OSError)):
+        dump_profile(
+            profile_path, tar_path, True, BrowserParamsInternal(browser_id=BrowserId(1))
+        )
+    assert list(archive_dir.iterdir()) == ([tar_path] if older else [])
+    if older:
+        assert tar_path.read_bytes() == older
+
+
+def test_archive_of_killed_firefox_is_reported(
+    default_params, task_manager_creator, server
+):
+    manager_params, browser_params = default_params
+    manager_params.num_browsers = 1
+    archive_dir = manager_params.data_directory / "browser_profile"
+    browser_params[0].profile_archive_dir = archive_dir
+    manager, _ = task_manager_creator((manager_params, browser_params[:1]))
+    manager.get(server.base)
+    manager.browsers[0].command_thread.join()
+    geckodriver = psutil.Process(manager.browsers[0].geckodriver_pid)
+    for process in geckodriver.children():
+        process.kill()
+    manager.close()
+    assert (archive_dir / "profile.tar.gz").is_file()
+    log = manager_params.log_path.read_text()
+    assert "Firefox did not shut down cleanly" in log
 
 
 def test_load_tar_file(tmp_path):

@@ -1,25 +1,26 @@
-# This is code adapted from KU Leuven crawler code written by
-# Gunes Acar and Marc Juarez
-
-import os
-import time
-from glob import glob
 from pathlib import Path
 
+import psutil
+from selenium.webdriver import Firefox
+from selenium.webdriver.remote.command import Command
 
-def tmp_sqlite_files_exist(path: Path) -> bool:
-    """Check if temporary sqlite files(wal, shm) exist in a given path."""
-    return bool(glob(os.path.join(path, "*-wal")) or glob(os.path.join(path, "*-shm")))
 
+def is_checkpointed(profile_path: Path) -> bool:
+    """Whether Firefox closed its databases, which it does not do when killed.
 
-def sleep_until_sqlite_checkpoint(profile_dir: Path, timeout: int = 60) -> None:
+    It keeps the -wal files of closed databases, but truncates them.
     """
-    We wait until all the shm and wal files are checkpointed to DB.
-    https://www.sqlite.org/wal.html#ckpt.
-    """
-    while timeout > 0 and tmp_sqlite_files_exist(profile_dir):
-        time.sleep(1)
-        timeout -= 1
-    print(  # noqa: T201
-        "Waited for %s seconds for sqlite checkpointing" % (60 - timeout)
-    )
+    wals = [profile_path / f"{name}.sqlite-wal" for name in ("cookies", "places")]
+    return not any(wal.exists() and wal.stat().st_size for wal in wals)
+
+
+def quit_firefox(webdriver: Firefox, profile_path: Path, timeout: int = 10) -> None:
+    """Raises unless Firefox exits and closes its databases."""
+    firefox = psutil.Process(webdriver.capabilities["moz:processID"])
+    # Blocks until Firefox has exited, or until geckodriver has lost patience
+    # and killed it. webdriver.quit() would also end geckodriver, without which
+    # the next command crashes the BrowserManager.
+    webdriver.execute(Command.QUIT)
+    firefox.wait(timeout)
+    if not is_checkpointed(profile_path):
+        raise RuntimeError("Firefox left its databases open")
