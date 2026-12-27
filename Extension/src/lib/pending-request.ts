@@ -13,7 +13,8 @@ export class PendingRequest {
   public resolveOnBeforeSendHeadersEventDetails!: (
     details: WebRequestOnBeforeSendHeadersEventDetails,
   ) => void;
-  constructor() {
+  /** `visitId` is that of the first hop, also for redirects and the response. */
+  constructor(public readonly visitId: number | null) {
     this.onBeforeRequestEventDetails = new Promise((resolve) => {
       this.resolveOnBeforeRequestEventDetails = resolve;
     });

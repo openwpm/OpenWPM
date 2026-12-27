@@ -141,6 +141,7 @@ export class HttpInstrument {
         "onBeforeRedirect",
         this.onBeforeRedirectHandler(
           details,
+          this.getPendingRequest(details.requestId).visitId,
           crawlID,
           incrementedEventOrdinal(),
         ),
@@ -158,6 +159,7 @@ export class HttpInstrument {
       const responseBodyListener = this.responseBodyListeners.get(
         details.requestId,
       );
+      const { visitId } = this.getPendingRequest(details.requestId);
       this.forgetRequest(details.requestId);
       logRejection(
         this.dataReceiver,
@@ -165,6 +167,7 @@ export class HttpInstrument {
         this.onCompletedHandler(
           details,
           responseBodyListener,
+          visitId,
           crawlID,
           incrementedEventOrdinal(),
           saveContentOption,
@@ -211,7 +214,9 @@ export class HttpInstrument {
 
   private getPendingRequest(requestId: string): PendingRequest {
     if (!this.pendingRequests[requestId]) {
-      this.pendingRequests[requestId] = new PendingRequest();
+      this.pendingRequests[requestId] = new PendingRequest(
+        this.dataReceiver.getVisitId(),
+      );
     }
     return this.pendingRequests[requestId];
   }
@@ -235,7 +240,7 @@ export class HttpInstrument {
     crawlID: number,
     eventOrdinal: number,
   ) {
-    const visitId = this.dataReceiver.getVisitId();
+    const { visitId } = pendingRequest;
     const tab = await getTab(details.tabId);
 
     const update = {} as HttpRequest;
@@ -379,11 +384,10 @@ export class HttpInstrument {
 
   private async onBeforeRedirectHandler(
     details: browser.webRequest._OnBeforeRedirectDetails,
+    visitId: number | null,
     crawlID: number,
     eventOrdinal: number,
   ) {
-    const visitId = this.dataReceiver.getVisitId();
-
     // Save HTTP redirect events
     // Events are saved to the `http_redirects` table
 
@@ -445,11 +449,11 @@ export class HttpInstrument {
   private async onCompletedHandler(
     details: browser.webRequest._OnCompletedDetails,
     responseBodyListener: ResponseBodyListener | undefined,
+    visitId: number | null,
     crawlID: number,
     eventOrdinal: number,
     saveContent: SaveContentOption,
   ) {
-    const visitId = this.dataReceiver.getVisitId();
     const tab = await getTab(details.tabId);
 
     const update = {} as HttpResponse;
