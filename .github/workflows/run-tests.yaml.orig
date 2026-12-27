@@ -1,0 +1,147 @@
+# This workflow will run all tests as well as pre-commit
+
+name: Tests and linting
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+  merge_group:
+  schedule:
+    - cron: "0 0 */2 * *"
+
+# on PRs only run the latest changes, everything else should run and also run
+# in parallel. no queuing
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name == 'pull_request'
+    && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # A merge puts the commit the queue has tested on master, a force push may not
+  already-tested:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      passed: ${{ steps.check.outputs.passed }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Judged by its jobs, as the queue may merge before its run has ended
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions"
+          runs=$(timeout 30 gh api \
+            "$api/workflows/run-tests.yaml/runs?event=merge_group&head_sha=$GITHUB_SHA" \
+            --jq '.workflow_runs[] | select(.head_sha == env.GITHUB_SHA) | .id') || runs=""
+          passed=false
+          for run in $runs; do
+            # demo and the 7 test groups
+            ok=$(timeout 30 gh api "$api/runs/$run/jobs?per_page=100" --jq '
+              [.jobs[] | select(.name | test("^(demo|tests\\b.*)$")) | .conclusion]
+              | length == 8 and all(. == "success")') || ok=false
+            if [ "$ok" = true ]; then passed=true; fi
+          done
+          echo "passed=$passed" | tee -a "$GITHUB_OUTPUT"
+
+  # Always runs: PRs share only the caches that runs on master write
+  pre-commit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - run: pre-commit run --all
+
+  demo:
+    needs: already-tested
+    if: ${{ !cancelled() && needs.already-tested.outputs.passed != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - run: python demo.py --headless
+  tests:
+    needs: already-tested
+    if: ${{ !cancelled() && needs.already-tested.outputs.passed != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        group: [1, 2, 3, 4, 5, 6, 7] # already-tested counts these
+      fail-fast: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - run: ./scripts/ci.sh
+        env:
+          DISPLAY: ":99.0"
+          GROUP: ${{ matrix.group }}
+          SPLITS: 7
+      - name: Test failure summary
+        if: always()
+        continue-on-error: true
+        run: |
+          python - <<'PYEOF'
+          import xml.etree.ElementTree as ET, os, sys
+          if not os.path.exists("junit-report.xml"):
+              sys.exit(0)
+          tree = ET.parse("junit-report.xml")
+          root = tree.getroot()
+          # Collect suite-level stats
+          suites = list(root.iter("testsuite"))
+          total = sum(int(s.get("tests", 0)) for s in suites)
+          fails = sum(int(s.get("failures", 0)) for s in suites)
+          errs = sum(int(s.get("errors", 0)) for s in suites)
+          bad = fails + errs
+          if bad == 0:
+              sys.exit(0)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write(f"### Group ${{ matrix.group }}: {bad}/{total} test(s) failed\n\n")
+              for tc in root.iter("testcase"):
+                  for tag in ("failure", "error"):
+                      elem = tc.find(tag)
+                      if elem is None:
+                          continue
+                      name = tc.get("name", "?")
+                      cls = tc.get("classname", "")
+                      short = cls.rsplit(".", 1)[-1] if cls else ""
+                      etype = elem.get("type", tag)
+                      msg = elem.get("message", "")
+                      trace = (elem.text or "").rstrip()
+                      # Summary line shows test + exception type
+                      f.write(f"<details>\n<summary>")
+                      f.write(f"<code>{short}::{name}</code> — {etype}")
+                      if msg:
+                          oneliner = msg.split("\n")[0][:120]
+                          f.write(f": {oneliner}")
+                      f.write(f"</summary>\n\n```\n{trace}\n```\n</details>\n\n")
+          PYEOF
+      - name: Upload coverage artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-${{ matrix.group }}
+          path: coverage.xml
+
+  upload-coverage:
+    runs-on: ubuntu-latest
+    needs: tests
+    if: ${{ always() && needs.tests.result != 'skipped' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download all coverage artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-*
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          directory: .
+          fail_ci_if_error: false
