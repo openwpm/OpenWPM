@@ -18,13 +18,47 @@ export interface DataReceiver {
   logError(msg: string): void;
 }
 
-/** An event handler's rejection loses its record and reaches no other log. */
-export const logRejection = (
+const running = new Map<Promise<void>, string>();
+
+/** The events whose handlers still run, once for each handler. */
+export const runningHandlers = () => [...running.values()];
+
+/**
+ * Waits until no handler runs, at most `timeout` ms. Those that still run then
+ * no longer count, or one that hangs would hold up every later visit.
+ *
+ * @returns their events
+ */
+export const handlersDone = async (timeout: number) => {
+  const limit = new Promise((resolve) => setTimeout(resolve, timeout));
+  const allDone = async () => {
+    while (running.size) {
+      await Promise.all(running.keys());
+    }
+  };
+  await Promise.race([allDone(), limit]);
+  const unfinished = runningHandlers();
+  running.clear();
+  return unfinished;
+};
+
+/**
+ * Counts an event handler as running, and logs its rejection, which loses its
+ * record and reaches no other log.
+ */
+export const trackHandler = (
   dataReceiver: DataReceiver,
   event: string,
   handler: Promise<void>,
 ) => {
-  handler.catch((error) => {
-    dataReceiver.logError(`${event} handler failed: ${error}\n${error?.stack}`);
-  });
+  const finish = async () => {
+    await handler.catch((error) => {
+      dataReceiver.logError(
+        `${event} handler failed: ${error}\n${error?.stack}`,
+      );
+    });
+    running.delete(done);
+  };
+  const done = finish();
+  running.set(done, event);
 };

@@ -1,4 +1,4 @@
-import { DataReceiver, logRejection } from "../lib/data-receiver";
+import { DataReceiver, trackHandler } from "../lib/data-receiver";
 import { isFromExtension } from "../lib/is-from-extension";
 import { OpenRequests } from "../lib/open-requests";
 import { DnsResolved } from "../schema";
@@ -38,7 +38,7 @@ export class DnsInstrument {
         return;
       }
 
-      logRejection(
+      trackHandler(
         this.dataReceiver,
         "onHeadersReceived",
         this.onHeadersReceivedDnsHandler(details, crawlID),

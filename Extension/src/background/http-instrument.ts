@@ -1,4 +1,4 @@
-import { logRejection } from "../lib/data-receiver";
+import { trackHandler } from "../lib/data-receiver";
 import { incrementedEventOrdinal } from "../lib/extension-session-event-ordinal";
 import { extensionSessionUuid } from "../lib/extension-session-uuid";
 import { HttpPostParser, ParsedPostRequest } from "../lib/http-post-parser";
@@ -130,7 +130,7 @@ export class HttpInstrument {
       }
       const pendingRequest = this.openRequests.get(details.requestId);
       pendingRequest.resolveOnBeforeSendHeadersEventDetails(details);
-      logRejection(
+      trackHandler(
         this.dataReceiver,
         "onBeforeSendHeaders",
         this.onBeforeSendHeadersHandler(
@@ -157,7 +157,7 @@ export class HttpInstrument {
       if (goesToServiceWorker(details)) {
         this.responseBodyListeners.delete(details.requestId);
       }
-      logRejection(
+      trackHandler(
         this.dataReceiver,
         "onBeforeRedirect",
         this.onBeforeRedirectHandler(
@@ -182,7 +182,7 @@ export class HttpInstrument {
       );
       const { visitId } = this.openRequests.get(details.requestId);
       this.responseBodyListeners.delete(details.requestId);
-      logRejection(
+      trackHandler(
         this.dataReceiver,
         "onCompleted",
         this.onCompletedHandler(
