@@ -49,6 +49,7 @@ class FakeQueue:
     def __init__(self, **kwargs: Any) -> None:
         self.waiting = list(JOBS)
         self.processing: list[bytes] = []
+        self.completion_errors = 0
         self.checks_since_renewal = 0
         self.polls = 0
 
@@ -66,6 +67,7 @@ class FakeQueue:
             event("lease_expired", job=self.processing.pop().decode())
 
     def renew_lease(self, job: bytes, lease_secs: int) -> bool:
+        event("renewal", job=job.decode())
         # The crawler holds unsaved_jobs_lock here
         sigterm_during("renewal")
         if SCENARIO == "renewal_fails_once" and not self.failed:
@@ -85,7 +87,11 @@ class FakeQueue:
             raise redis.exceptions.TimeoutError("Timeout reading from socket")
         FakeManager.idle.set()
         self.polls += 1
-        if SCENARIO in ("callback_is_lost", "other_worker_is_busy"):
+        if SCENARIO in (
+            "callback_is_lost",
+            "completion_fails_1000",
+            "other_worker_is_busy",
+        ):
             FakeManager.monotonic += 600
         return None
 
@@ -93,6 +99,11 @@ class FakeQueue:
         return 0
 
     def complete(self, job: bytes) -> None:
+        if SCENARIO.startswith("completion_fails_"):
+            if self.completion_errors < int(SCENARIO.rpartition("_")[2]):
+                self.completion_errors += 1
+                event("completion_error")
+                raise redis.ConnectionError("Connection refused")
         self.processing.remove(job)
         event("complete", job=job.decode())
 

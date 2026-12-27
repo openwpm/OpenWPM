@@ -198,6 +198,9 @@ job_queue = rediswq.RedisWQ(
 
 unsaved_jobs: List[bytes] = list()
 unsaved_jobs_lock = Lock()
+# Their data is saved, but Redis failed when they were to leave the queue. Still in
+# unsaved_jobs, so that their leases are renewed.
+uncompleted_jobs: List[bytes] = list()
 
 shutting_down = False
 
@@ -222,7 +225,12 @@ def get_job_completion_callback(
         with unsaved_jobs_lock:
             if success:
                 logger.info("Job %r is done", job)
-                job_queue.complete(job)
+                try:
+                    job_queue.complete(job)
+                except redis.RedisError:
+                    logger.error("Cannot complete %r yet", job, exc_info=True)
+                    uncompleted_jobs.append(job)
+                    return
             else:
                 logger.warning("Job %r got interrupted", job)
             unsaved_jobs.remove(job)
@@ -254,9 +262,13 @@ def renew_leases() -> None:
                 for unsaved_job in unsaved_jobs:
                     if not job_queue.renew_lease(unsaved_job, LEASE_TIME):
                         manager.logger.error("Unsaved job: %s timed out", unsaved_job)
+                # Last, as an error ends the round
+                while uncompleted_jobs:
+                    job_queue.complete(uncompleted_jobs[0])
+                    unsaved_jobs.remove(uncompleted_jobs.pop(0))
             except redis.RedisError:
                 # Not the next job at once: each can take a minute, with the lock held
-                manager.logger.error("Cannot renew the leases", exc_info=True)
+                manager.logger.error("Cannot update the queue", exc_info=True)
 
 
 try:
