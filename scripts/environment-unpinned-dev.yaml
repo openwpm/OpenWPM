@@ -15,6 +15,7 @@ dependencies:
     - furo
     - recommonmark
     - ruamel.yaml
+    - ruff
     - sphinx-markdown-tables
     - tomlkit
     - pip:

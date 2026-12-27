@@ -70,6 +70,10 @@ repos:
     hooks:
       - id: black
         language_version: python3
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.8
+    hooks:
+      - id: ruff-check
   - repo: local
     hooks:
       # A comment the rewrite must preserve.
@@ -106,6 +110,7 @@ def test_sync_updates_outdated_revs(update_module, tmp_path, monkeypatch, capsys
             "black": "26.1.0",
             "isort": "8.0.1",
             "mypy": "1.19.1",
+            "ruff": "0.17.8",
         },
     )
 
@@ -131,6 +136,7 @@ def test_sync_noop_when_versions_match(update_module, tmp_path, monkeypatch):
             "black": "26.1.0",
             "isort": "8.0.1",
             "mypy": "1.19.1",
+            "ruff": "0.17.8",
         },
     )
 
@@ -178,6 +184,7 @@ repos:
             "black": "26.1.0",
             "isort": "8.0.1",
             "mypy": "1.19.1",
+            "ruff": "0.17.8",
         },
     )
 
@@ -206,9 +213,12 @@ def test_sync_rewrites_only_rev_lines_of_real_config(
     assert len(before) == len(after)
     changed = [(b, a) for b, a in zip(before, after, strict=True) if b != a]
     assert len(changed) == len(update_module._LINTER_MAP)
-    for b, a in changed:
+    for b, _ in changed:
         assert b.strip().startswith("rev:")
-        assert a.strip() == "rev: 99.0.0"
+    prefixes = [prefix for _, prefix in update_module._LINTER_MAP.values()]
+    assert sorted(a.strip() for _, a in changed) == sorted(
+        f"rev: {prefix}99.0.0" for prefix in prefixes
+    )
 
 
 def test_sync_updates_every_entry_of_a_repeated_repo(
@@ -226,7 +236,11 @@ def test_sync_updates_every_entry_of_a_repeated_repo(
     monkeypatch.setattr(
         update_module,
         "_query_conda_versions",
-        lambda env_name="openwpm": {"black": "26.1.0", "isort": "8.0.1"},
+        lambda env_name="openwpm": {
+            "black": "26.1.0",
+            "isort": "8.0.1",
+            "ruff": "0.17.8",
+        },
     )
 
     update_module.sync_precommit_linter_versions()

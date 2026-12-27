@@ -38,6 +38,7 @@ _MAX_RESOLVE_ATTEMPTS = 10
 _LINTER_MAP: dict[str, tuple[str, str]] = {
     "black": ("https://github.com/psf/black", ""),
     "isort": ("https://github.com/timothycrosley/isort", ""),
+    "ruff": ("https://github.com/astral-sh/ruff-pre-commit", "v"),
 }
 
 

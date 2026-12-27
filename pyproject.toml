@@ -63,11 +63,10 @@ max-complexity = 10
 "openwpm/js_instrumentation.py" = ["C901", "T20"]
 "openwpm/mp_logger.py" = ["BLE001", "S110"]
 "openwpm/socket_interface.py" = ["T20"]
-"openwpm/storage/storage_controller.py" = ["ASYNC110", "B904"]
+"openwpm/storage/storage_controller.py" = ["B904"]
 "openwpm/task_manager.py" = ["B006", "C901", "T20"]
-"openwpm/utilities/storage_watchdog.py" = ["E722", "T20"]
+"openwpm/utilities/storage_watchdog.py" = ["T20"]
 "test/extension/test_record_attribution.py" = ["B905"]
-"test/manual_test.py" = ["S602"]
 "test/storage/test_storage_controller.py" = ["B905"]
 "test/test_completion_callbacks.py" = ["ASYNC251"]
 "test/test_crawler.py" = ["B006"]
@@ -133,7 +132,6 @@ module = [
     "openwpm.mp_logger",
     "openwpm.socket_interface",
     "openwpm.utilities.platform_utils",
-    "test.manual_test",
     "test.test_dataclass_validations",
 ]
 check_untyped_defs = false
@@ -149,11 +147,6 @@ warn_unreachable = false
 [[tool.mypy.overrides]]
 module = "openwpm.js_instrumentation"
 warn_return_any = false
-
-# Does not exist in the environment.
-[[tool.mypy.overrides]]
-module = "selenium.webdriver.firefox.firefox_binary"
-ignore_missing_imports = true
 
 [tool.coverage.run]
 concurrency = ["multiprocessing"]
