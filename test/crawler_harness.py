@@ -78,13 +78,11 @@ class FakeQueue:
         self.checks_since_renewal = 0
         return True
 
-    def lease(self, lease_secs: int, block: bool = True, timeout: Any = None) -> Any:
+    def lease(self, lease_secs: int) -> Any:
         if self.waiting:
             event("lease", seconds=lease_secs)
             self.processing.append(self.waiting.pop(0))
             return self.processing[-1]
-        if block:
-            raise redis.exceptions.TimeoutError("Timeout reading from socket")
         FakeManager.idle.set()
         self.polls += 1
         if SCENARIO in (

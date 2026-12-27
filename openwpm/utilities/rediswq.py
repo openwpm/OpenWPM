@@ -1,9 +1,25 @@
-import hashlib
 import logging
 import uuid
 from typing import Any
 
 import redis
+
+# Redis runs a script as one step. In two, another worker could find the job without
+# a lease and put it back into the queue.
+_LEASE = """
+local job = redis.call("RPOPLPUSH", KEYS[1], KEYS[2])
+if job then
+    redis.call("SETEX", ARGV[1] .. job, ARGV[2], ARGV[3])
+end
+return job
+"""
+
+_RENEW = """
+if redis.call("GET", KEYS[1]) ~= ARGV[2] then
+    return 0
+end
+return redis.call("EXPIRE", KEYS[1], ARGV[1])
+"""
 
 
 class RedisWQ(object):
@@ -15,8 +31,7 @@ class RedisWQ(object):
 
     The items in the work queue are assumed to have unique values.
 
-    Threads can share this object, but must not renew and complete the
-    same job at the same time: that can bring its lease back.
+    Threads can share this object.
 
     From:
     https://kubernetes.io/docs/tasks/job/fine-parallel-processing-work-queue
@@ -41,6 +56,8 @@ class RedisWQ(object):
             If you don't wish to retry jobs, set the limit to 0.
         """
         self._db = redis.Redis(**redis_kwargs)
+        self._lease = self._db.register_script(_LEASE)
+        self._renew = self._db.register_script(_RENEW)
         # The session ID will uniquely identify this "worker".
         self._session = str(uuid.uuid4())
         # Work queue is implemented as two queues: main, and processing.
@@ -49,7 +66,7 @@ class RedisWQ(object):
         self._main_q_key = name
         self._processing_q_key = name + ":processing"
         self._retry_hash_map_key = name + ":retries"
-        self._lease_key_prefix = name + ":leased_by_session:"
+        self._lease_key_prefix = f"{name}:leased_by_session:".encode()
         self._logger = logging.getLogger("openwpm")
         self._max_retries = max_retries
 
@@ -97,14 +114,17 @@ class RedisWQ(object):
         pipe.watch(self._processing_q_key)
         pipe.watch(self._retry_hash_map_key)
 
-        # Next, ensure that the job is still in the processing queue.
+        # Next, ensure that the job is still in the processing queue, and that
+        # nobody has leased it before the watch started.
         # The processing queue is relatively small, so this shouldn't
         # be an expensive operation.
-        if job not in self._db.lrange(self._processing_q_key, 0, -1):
+        if self._lease_exists(job) or job not in self._db.lrange(
+            self._processing_q_key, 0, -1
+        ):
             pipe.reset()
             self._logger.debug(
-                "Job %s no longer in the processing queue, there is no need "
-                "to renew..." % job
+                "Job %s leased again or no longer in the processing queue, there "
+                "is no need to renew..." % job
             )
             return
 
@@ -160,8 +180,7 @@ class RedisWQ(object):
     def check_expired_leases(self):
         """Return to the work queue
 
-        If the lease key is not present for an item (it expired or was
-        never created because the client crashed before creating it)
+        If the lease key is not present for an item (it expired)
         then move the item back to the main queue so others can work on
         it.
         """
@@ -184,50 +203,34 @@ class RedisWQ(object):
                     )
         return
 
-    def _itemkey(self, item):
-        """Returns a string that uniquely identifies an item (bytes)."""
-        return hashlib.sha224(item).hexdigest()
+    def _lease_key(self, item: bytes) -> bytes:
+        """The same as in _LEASE"""
+        return self._lease_key_prefix + item
 
     def _lease_exists(self, item):
         """True if a lease on 'item' exists."""
-        return self._db.exists(self._lease_key_prefix + self._itemkey(item))
+        return self._db.exists(self._lease_key(item))
 
-    def lease(self, lease_secs=60, block=True, timeout=None):
+    def lease(self, lease_secs=60):
         """Begin working on an item the work queue.
 
         Lease the item for lease_secs.  After that time, other
         workers may consider this client to have crashed or stalled
         and pick up the item instead.
 
-        If optional args block is true and timeout is None (the default), block
-        if necessary until an item is available."""
-        if block:
-            item = self._db.brpoplpush(
-                self._main_q_key, self._processing_q_key, timeout=timeout
-            )
-        else:
-            item = self._db.rpoplpush(self._main_q_key, self._processing_q_key)
-        if item:
-            # Record that we (this session id) are working on a key. Expire
-            # that note after the lease timeout.
-            # Note: if we crash at this line of the program, then GC will see
-            # no lease for this item a later return it to the main queue.
-            itemkey = self._itemkey(item)
-            self._db.setex(self._lease_key_prefix + itemkey, lease_secs, self._session)
-        return item
+        Returns None if no item is available."""
+        return self._lease(
+            keys=[self._main_q_key, self._processing_q_key],
+            args=[self._lease_key_prefix, lease_secs, self._session],
+        )
 
     def renew_lease(self, job: Any, lease_secs=60) -> bool:
         """Checks if the item is currently leased by this client
         and if so renews that lease by `lease_secs`
         Return false if the lease was already expired, even if another
         client has leased the item since"""
-
-        key = self._lease_key_prefix + self._itemkey(job)
-        if self._db.get(key) == self._session.encode():
-            self._db.setex(key, lease_secs, self._session)
-            return True
-        else:
-            return False
+        keys = [self._lease_key(job)]
+        return bool(self._renew(keys=keys, args=[lease_secs, self._session]))
 
     def get_retry_number(self, job):
         """Return the number of retries for the given `job`.
@@ -252,10 +255,10 @@ class RedisWQ(object):
         other worker may have picked it up.  There is no indication
         of what happened.
         """
-        self._db.lrem(self._processing_q_key, 0, job)
-        self._db.hdel(self._retry_hash_map_key, job)
-        # If we crash here, then the GC code will try to move the value, but
-        # it will not be here, which is fine.  So this does not need to be a
-        # transaction.
-        itemkey = self._itemkey(job)
-        self._db.delete(self._lease_key_prefix + itemkey, self._session)
+        # If our lease expired, another worker could lease the job in between
+        # and lose its lease here
+        pipe = self._db.pipeline(transaction=True)
+        pipe.lrem(self._processing_q_key, 0, job)
+        pipe.hdel(self._retry_hash_map_key, job)
+        pipe.delete(self._lease_key(job))
+        pipe.execute()
