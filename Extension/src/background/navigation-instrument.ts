@@ -4,7 +4,6 @@ import { extensionSessionUuid } from "../lib/extension-session-uuid";
 import { PendingNavigation } from "../lib/pending-navigation";
 import { escapeString, escapeUrl } from "../lib/string-utils";
 import { getTab, getWindow } from "../lib/tabs";
-import { makeUUID } from "../lib/uuid";
 import { Navigation } from "../schema";
 import {
   WebNavigationBaseEventDetails,
@@ -33,7 +32,7 @@ export const transformWebNavigationBaseEventDetailsToOpenWPMSchema = async (
     tab_width: tab.width,
     tab_height: tab.height,
     tab_cookie_store_id: tab.cookieStoreId && escapeString(tab.cookieStoreId),
-    uuid: makeUUID(),
+    uuid: crypto.randomUUID(),
     url: escapeUrl(details.url),
   };
   return navigation;
@@ -129,11 +128,14 @@ export class NavigationInstrument {
   private instantiatePendingNavigation(
     navigationId: string,
   ): PendingNavigation {
-    this.pendingNavigations[navigationId] = new PendingNavigation();
-    return this.pendingNavigations[navigationId];
+    const pendingNavigation = new PendingNavigation();
+    this.pendingNavigations[navigationId] = pendingNavigation;
+    return pendingNavigation;
   }
 
-  private getPendingNavigation(navigationId: string): PendingNavigation {
+  private getPendingNavigation(
+    navigationId: string,
+  ): PendingNavigation | undefined {
     return this.pendingNavigations[navigationId];
   }
 }

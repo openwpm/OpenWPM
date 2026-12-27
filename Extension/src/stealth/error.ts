@@ -4,12 +4,7 @@ import { isOwnFrame } from "./host";
  * Provides the index the first call outside of the extension
  */
 function getBeginOfScriptCalls(lines: string[]) {
-  for (let i = 0; i < lines.length; i++) {
-    if (!isOwnFrame(lines[i])) {
-      return i;
-    }
-  }
-  return -1;
+  return lines.findIndex((line) => !isOwnFrame(line));
 }
 
 /*
