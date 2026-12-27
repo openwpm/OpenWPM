@@ -68,9 +68,6 @@
     "prepare": "npm run build && npm run test",
     "start": "web-ext run --no-reload"
   },
-  "resolutions": {
-    "lodash": "^4.17.21"
-  },
   "overrides": {
     "@microsoft/eslint-plugin-sdl": {
       "eslint": "$eslint"
