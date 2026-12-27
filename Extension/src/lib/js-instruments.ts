@@ -36,7 +36,8 @@ export interface JSLogMessageContent {
   callStack: string;
   ordinal: number;
   args?: string[];
-  receiver?: string;
+  /** Stealth only; null when the receiver's interface could not be read. */
+  receiver?: string | null;
   timeStamp?: string;
 }
 

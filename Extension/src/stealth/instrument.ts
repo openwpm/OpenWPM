@@ -604,7 +604,7 @@ function getPrototypeByDepth(subject: any, depth: number): any {
   if (subject === undefined) {
     throw new Error("Can't get property names for undefined");
   }
-  if (depth === undefined || typeof depth !== "number") {
+  if (typeof depth !== "number") {
     throw new Error("Depth " + depth + " is invalid");
   }
   let proto = subject;
@@ -644,8 +644,8 @@ function getPropertyNamesPerDepth(subject: any, maxDepth = 0): any {
  * Finds a property along the prototype chain
  */
 function findPropertyInChain(subject: any, propertyName: string) {
-  if (subject === undefined || propertyName === undefined) {
-    throw new Error("Object and property name must be defined");
+  if (subject === undefined) {
+    throw new Error("Object must be defined");
   }
   let properties: string[];
   let depth = 0;
@@ -1203,7 +1203,7 @@ function instrument(
       // study explicitly opted this name in via nonExistingPropertiesToInstrument
       // (a non-existing property); otherwise there is nothing to instrument and adding
       // an accessor would be a gratuitous, page-observable artifact.
-      const nonExisting = logSettings.nonExistingPropertiesToInstrument || [];
+      const nonExisting = logSettings.nonExistingPropertiesToInstrument;
       if (!nonExisting.includes(propertyName)) {
         return false;
       }
@@ -1387,8 +1387,7 @@ function startInstrument(context: any) {
     // on the target. instrument() synthesizes a native-looking accessor for any
     // name listed here (see makeNonExistingPropertyDescriptor). Mirrors legacy's
     // dedicated nonExistingPropertiesToInstrument loop.
-    const nonExisting =
-      item.logSettings.nonExistingPropertiesToInstrument || [];
+    const nonExisting = item.logSettings.nonExistingPropertiesToInstrument;
     if (nonExisting.length) {
       nonExisting.forEach((propertyName) => {
         if (item.logSettings.excludedProperties.includes(propertyName)) {

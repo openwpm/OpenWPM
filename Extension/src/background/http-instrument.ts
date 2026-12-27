@@ -54,6 +54,25 @@ const namedOrigin = (url: string) => {
   return origin === "null" ? undefined : escapeString(origin);
 };
 
+const readRequestHeaders = (requestHeaders: HttpHeaders = []) => {
+  let referrer = "";
+  const headers: string[][] = [];
+  let isOcsp = false;
+  for (const { name, value } of requestHeaders) {
+    headers.push([escapeString(name), escapeString(value)]);
+    if (
+      name === "Content-Type" &&
+      value?.includes("application/ocsp-request")
+    ) {
+      isOcsp = true;
+    }
+    if (name === "Referer") {
+      referrer = value ?? "";
+    }
+  }
+  return { headers, referrer, isOcsp };
+};
+
 export class HttpInstrument {
   private readonly dataReceiver: typeof import("../loggingdb");
   private responseBodyListeners = new Map<string, ResponseBodyListener>();
@@ -254,28 +273,9 @@ export class HttpInstrument {
     const current_time = new Date(details.timeStamp);
     update.time_stamp = current_time.toISOString();
 
-    let referrer = "";
-    const headers: string[][] = [];
-    let isOcsp = false;
-    if (details.requestHeaders) {
-      details.requestHeaders.map((requestHeader) => {
-        const { name, value } = requestHeader;
-        const header_pair = [];
-        header_pair.push(escapeString(name));
-        header_pair.push(escapeString(value));
-        headers.push(header_pair);
-        if (
-          name === "Content-Type" &&
-          value?.includes("application/ocsp-request")
-        ) {
-          isOcsp = true;
-        }
-        if (name === "Referer") {
-          referrer = value ?? "";
-        }
-      });
-    }
-
+    const { headers, referrer, isOcsp } = readRequestHeaders(
+      details.requestHeaders,
+    );
     update.referrer = escapeString(referrer);
 
     if (requestMethod === "POST" && !isOcsp /* don't process OCSP requests */) {

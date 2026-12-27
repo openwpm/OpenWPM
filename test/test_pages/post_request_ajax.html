@@ -9,9 +9,12 @@
     <script type="text/javascript" src="shared/utils.js"></script>
     <script type="application/javascript">
 
-      function do_xhr(data) {
+      function do_xhr(data, contentType) {
         var xhr = new XMLHttpRequest();
         xhr.open("POST", "bogus_submit.html");
+        if (contentType) {
+          xhr.setRequestHeader("Content-Type", contentType);
+        }
         xhr.send(data);
       }
 
@@ -53,6 +56,8 @@
           do_xhr(btoa('test@example.com + name surname'));
         } else if (format == "binary") {
           send_binary_data();
+        } else if (format == "ocsp") {
+          do_xhr("certificate status", "application/ocsp-request");
         }
       });
     </script>
@@ -65,6 +70,7 @@
   <li><a href="/test_pages/post_request_ajax.html?format=noKeyValue">No Key Value (string)</a></li>
   <li><a href="/test_pages/post_request_ajax.html?format=noKeyValueBase64">No Key Value (Base64 encoded string)</a></li>
   <li><a href="/test_pages/post_request_ajax.html?format=binary">Binary data</a></li>
+  <li><a href="/test_pages/post_request_ajax.html?format=ocsp">OCSP request</a></li>
   </ul>
   </body>
 </html>

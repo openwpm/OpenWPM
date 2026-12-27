@@ -59,6 +59,6 @@ try {
   console.error(
     "OpenWPM: stealth instrumentation failed",
     error,
-    (error as Error)?.stack,
+    (error as Error | null | undefined)?.stack,
   );
 }

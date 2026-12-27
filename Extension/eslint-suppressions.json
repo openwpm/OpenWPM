@@ -23,9 +23,6 @@
   "src/background/http-instrument.ts": {
     "@typescript-eslint/no-floating-promises": {
       "count": 1
-    },
-    "complexity": {
-      "count": 1
     }
   },
   "src/background/javascript-instrument.ts": {
