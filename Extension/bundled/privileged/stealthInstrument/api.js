@@ -49,6 +49,46 @@ function resourceProtocol() {
 const attributions = new Map();
 const MAX_ATTRIBUTIONS = 20000;
 
+/**
+ * Top browsing context id -> its tab as it closed, for documents whose first
+ * record comes later, e.g. from `pagehide`.
+ */
+const closedTabs = new Map();
+const MAX_CLOSED_TABS = 1000;
+
+function rememberClosedTab(_event, { nativeTab, tabId, windowId }) {
+  const top = nativeTab.linkedBrowser?.browsingContext;
+  if (!top) {
+    return;
+  }
+  if (closedTabs.size >= MAX_CLOSED_TABS) {
+    closedTabs.delete(closedTabs.keys().next().value);
+  }
+  closedTabs.set(top.id, {
+    pids: top
+      .getAllBrowsingContextsInSubtree()
+      .map((each) => each.currentWindowGlobal?.osPid),
+    tab: { id: tabId, windowId, incognito: top.usePrivateBrowsing },
+    topInnerWindowId: top.currentWindowGlobal?.innerWindowId,
+    topLevelUrl: top.currentWindowGlobal?.documentURI?.spec,
+  });
+}
+
+/** The part of an attribution that a closed tab still gives, if any. */
+function closedTab(topBrowsingContextId, topInnerWindowId) {
+  const closed = closedTabs.get(topBrowsingContextId);
+  return (
+    closed && {
+      tabId: closed.tab.id,
+      tab: closed.tab,
+      topLevelUrl:
+        closed.topInnerWindowId === topInnerWindowId
+          ? closed.topLevelUrl
+          : undefined,
+    }
+  );
+}
+
 /** The tab id of the tab whose top browsing context is `top`, or 0. */
 function tabIdOf(top) {
   const browser = top?.embedderElement;
@@ -72,9 +112,21 @@ function tabState(tabId, extension) {
 
 /**
  * Attribution of a record whose window global the parent no longer knows: the
- * claimed tab only if the sending process hosts a document in it, else none.
+ * claimed tab only if the sending process hosts a document in it, or did when
+ * the tab closed, else none.
  */
 function attributeUnknown(data, senderPid) {
+  const frameId =
+    data.browsingContextId === data.topBrowsingContextId
+      ? 0
+      : data.browsingContextId;
+  if (closedTabs.get(data.topBrowsingContextId)?.pids.includes(senderPid)) {
+    return {
+      pid: senderPid,
+      frameId,
+      ...closedTab(data.topBrowsingContextId, data.topInnerWindowId),
+    };
+  }
   const top = BrowsingContext.get(data.topBrowsingContextId);
   if (
     !top ||
@@ -88,7 +140,7 @@ function attributeUnknown(data, senderPid) {
   return {
     pid: senderPid,
     tabId: tabIdOf(top),
-    frameId: data.browsingContextId === top.id ? 0 : data.browsingContextId,
+    frameId,
   };
 }
 
@@ -120,6 +172,7 @@ function resolveSender(data, senderPid, extension) {
           pid: senderPid,
           tabId: tabIdOf(bc.top),
           frameId: WebNavigationFrames.getFrameId(bc),
+          ...closedTab(bc.top.id, data.topInnerWindowId),
         };
         if (attributions.size >= MAX_ATTRIBUTIONS) {
           attributions.delete(attributions.keys().next().value);
@@ -276,8 +329,11 @@ this.stealthInstrument = class extends ExtensionAPI {
               }
               fire.async({ type: data.type, data: payload, sender });
             };
+            const { tabTracker } = ExtensionParent.apiManager.global;
+            tabTracker.on("tab-removed", rememberClosedTab);
             Services.ppmm.addMessageListener(RECORD_MESSAGE, listener);
             return () => {
+              tabTracker.off("tab-removed", rememberClosedTab);
               Services.ppmm.removeMessageListener(RECORD_MESSAGE, listener);
             };
           },
