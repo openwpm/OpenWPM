@@ -21,7 +21,7 @@ from openwpm.utilities.multiprocess_utils import Process
 
 from ..config import BrowserParamsInternal, ManagerParamsInternal
 from ..socket_interface import ClientSocket, get_message_from_reader
-from ..types import BrowserId, VisitId
+from ..types import VisitId
 from .parquet_schema import PQ_SCHEMAS
 from .storage_providers import (
     StructuredStorageProvider,
@@ -650,14 +650,6 @@ class StorageControllerHandle:
         Thus, we cap these values at 53 bits.
         """
         return VisitId(random.getrandbits(53))
-
-    def get_next_browser_id(self) -> BrowserId:
-        """Generate crawl id as randomly generated positive 32bit integer
-
-        Note: Parquet's partitioned dataset reader only supports integer
-        partition columns up to 32 bits.
-        """
-        return BrowserId(random.getrandbits(32))
 
     def save_configuration(
         self,

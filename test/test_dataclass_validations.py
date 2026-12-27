@@ -14,11 +14,13 @@ from openwpm.config import (
     BrowserParams,
     BrowserParamsInternal,
     ManagerParams,
+    prepare_params,
     validate_browser_params,
     validate_crawl_configs,
     validate_manager_params,
 )
 from openwpm.errors import ConfigError
+from openwpm.utilities.platform_utils import get_configuration_string
 
 
 def test_display_mode():
@@ -223,3 +225,56 @@ def test_invalid_storage_value_inline_limit(limit):
 @pytest.mark.parametrize("limit", [None, 0, 1024])
 def test_valid_storage_value_inline_limit(limit):
     validate_browser_params(BrowserParams(storage_value_inline_limit=limit))
+
+
+@pytest.mark.pyonly
+def test_prepare_params(tmp_path: Path) -> None:
+    surface = [
+        {
+            "object": "Navigator",
+            "instrumentedName": "Navigator",
+            "depth": 0,
+            "logSettings": {
+                "propertiesToInstrument": [],
+                "nonExistingPropertiesToInstrument": [],
+                "excludedProperties": [],
+                "overwrittenProperties": [],
+                "logCallStack": False,
+                "logFunctionsAsStrings": False,
+                "logFunctionGets": False,
+            },
+        }
+    ]
+    given = [
+        BrowserParams(
+            stealth_js_instrument=stealth, stealth_js_instrument_settings=surface
+        )
+        for stealth in (True, False)
+    ]
+    manager_params, browser_params = prepare_params(
+        ManagerParams(num_browsers=2, data_directory=tmp_path / "data"), given
+    )
+
+    assert manager_params.screenshot_path == tmp_path / "data" / "screenshots"
+    assert manager_params.source_dump_path == tmp_path / "data" / "sources"
+    assert manager_params.screenshot_path.is_dir()
+    assert manager_params.source_dump_path.is_dir()
+    stealth, plain = browser_params
+    assert stealth.browser_id != plain.browser_id
+    assert stealth.cleaned_js_instrument_settings
+    assert stealth.cleaned_stealth_js_instrument_settings == surface
+    assert plain.cleaned_stealth_js_instrument_settings is None
+    assert given[0] == BrowserParams(
+        stealth_js_instrument=True, stealth_js_instrument_settings=surface
+    )
+
+
+@pytest.mark.pyonly
+def test_configuration_string(tmp_path: Path) -> None:
+    manager_params, browser_params = prepare_params(
+        ManagerParams(num_browsers=2, data_directory=tmp_path),
+        [BrowserParams(), BrowserParams()],
+    )
+    config = get_configuration_string(manager_params, browser_params, ("1", "2"))
+    for params in browser_params:
+        assert str(params.browser_id) in config
