@@ -11,6 +11,7 @@ import pytest
 from openwpm.browser_manager import BrowserManagerHandle
 from openwpm.command_sequence import CommandSequence
 from openwpm.config import BrowserParamsInternal, ManagerParamsInternal
+from openwpm.storage.storage_controller import CONFIRM_TIMEOUT
 from openwpm.types import BrowserId
 
 pytestmark = pytest.mark.pyonly
@@ -143,7 +144,9 @@ def longest_visit() -> int:
     )
     close = 30 + 30
     launch = 6 * browser._SPAWN_TIMEOUT + close
-    return commands + close + browser._UNSUCCESSFUL_SPAWN_LIMIT * launch
+    return (
+        commands + CONFIRM_TIMEOUT + close + browser._UNSUCCESSFUL_SPAWN_LIMIT * launch
+    )
 
 
 def test_lease_is_renewed_during_the_longest_visit(crawl: Crawl) -> None:

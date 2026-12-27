@@ -566,7 +566,7 @@ def test_failed_message_does_not_end_the_connection(tmp_path: Path) -> None:
     )
     handle.launch()
     sock = handle.sock
-    sock.socket.send(5)  # Malformed
+    sock.socket.send(5)  # Malformed, counts as a lost record of visit 1
     # Visit 3 refers to a file sent before
     for visit_id, content_hash, send in [
         (1, "good", True),
@@ -584,7 +584,7 @@ def test_failed_message_does_not_end_the_connection(tmp_path: Path) -> None:
     handle.shutdown()
     completed = handle.get_new_completed_visits()
     assert sorted(completed) == [
-        (1, True),
+        (1, False),
         (2, False),
         (3, False),
         (4, True),

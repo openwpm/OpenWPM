@@ -37,6 +37,7 @@ from openwpm.errors import (
     StorageConnectionError,
 )
 from openwpm.socket_interface import ClientSocket
+from openwpm.storage.storage_controller import VisitState
 from openwpm.task_manager import TaskManager
 from openwpm.types import BrowserId, VisitId
 from test.utilities import TwoArgumentError
@@ -119,6 +120,7 @@ class Browser:
         monkeypatch.setattr(BrowserManager, "_start_extension", Mock())
         monkeypatch.setattr("openwpm.browser_manager.time.sleep", Mock())
         self.sock = Mock()
+        self.sock.confirm_visit.return_value = VisitState.SAVED
         self.handle = BrowserManagerHandle(
             ManagerParamsInternal(),
             BrowserParamsInternal(browser_id=BrowserId(1)),
@@ -519,10 +521,39 @@ def test_failed_dump_does_not_fail_the_visit(browser: Browser) -> None:
     assert browser.failure_type() == "ExceedCommandFailureLimit"
 
 
-def test_dead_storage_is_one_error(
-    browser: Browser, caplog: pytest.LogCaptureFixture
+def test_visit_with_lost_records_fails_without_a_restart(browser: Browser) -> None:
+    process = browser.handle.browser_manager
+    browser.sock.confirm_visit.return_value = VisitState.LOST
+    browser.run(FakeDumpCommand(None))
+    assert browser.crawl_history()[-1]["command"] == "FinalizeCommand"
+    assert browser.task_manager.failure_count == 1
+    browser.sock.finalize_visit_id.assert_not_called()
+    assert browser.handle.browser_manager is process
+
+    browser.sock.confirm_visit.return_value = VisitState.SAVED
+    browser.run()
+    browser.restarts.assert_not_called()
+    assert browser.task_manager.failure_count == 0
+
+
+@pytest.mark.parametrize(
+    "state", [VisitState.DISCONNECTED, VisitState.SILENT, VisitState.UNKNOWN]
+)
+def test_unconfirmed_visit_fails_with_a_restart(
+    browser: Browser, state: VisitState
 ) -> None:
-    browser.sock.store_record.side_effect = StorageConnectionError
+    browser.sock.confirm_visit.return_value = state
+    browser.run()
+    browser.sock.finalize_visit_id.assert_called_once_with(success=False, visit_id=7)
+    browser.restarts.assert_called_once_with(clear_profile=False)
+    assert browser.task_manager.failure_count == 1
+
+
+@pytest.mark.parametrize("call", ["store_record", "confirm_visit"])
+def test_dead_storage_is_one_error(
+    browser: Browser, caplog: pytest.LogCaptureFixture, call: str
+) -> None:
+    getattr(browser.sock, call).side_effect = StorageConnectionError
     browser.run()
     waiting, recovering = Mock(browser_id=2), Mock(browser_id=3)
     waiting.execute_command_sequence.side_effect = StorageConnectionError

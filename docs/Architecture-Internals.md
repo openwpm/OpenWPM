@@ -36,16 +36,32 @@ The **TaskManager** is the user-facing entry point. It spawns:
 | TaskManager → BrowserManager | `command_queue` (`mp.Queue`) | Request (one command at a time) |
 | BrowserManager → TaskManager | `status_queue` (`mp.Queue`) | Reply (`"OK"` / `"RESTART"` / `"FAILED"` / `"BLOCKED"` / `"CRITICAL"` / `"NETERROR"`) |
 | Extension → StorageController | TCP socket (JSON) | Fire-and-forget |
-| TaskManager → StorageController | `DataSocket` (TCP, dill) | Fire-and-forget |
+| TaskManager → StorageController | `DataSocket` (TCP, dill), one per browser and one for the crawl's configuration | Fire-and-forget, except `confirm_visit` |
 | StorageController → TaskManager | `status_queue` (`mp.Queue`) | Periodic push (every 5s) |
 | StorageController → TaskManager | `completion_queue` (`mp.Queue`) | Polled by callback thread (every 1s/5s) |
 | TaskManager → StorageController | `shutdown_queue` (`mp.Queue`) | One-shot signal |
 | Extension startup → BrowserManager | File-based (`extension_port.txt`) | Polling every 0.1s for 5s |
 
-**Key observation**: No channel supports bidirectional communication. The
-`status_queue` between BrowserManager and TaskManager is the closest, but it's
-strictly request-reply: TaskManager sends one command, then blocks waiting for
-exactly one status response.
+Two channels have replies. The TaskManager sends the BrowserManager one command,
+then blocks until exactly one status arrives in the `status_queue`. After
+`FinalizeCommand`, `DataSocket.confirm_visit` asks the StorageController whether the
+visit is saved:
+
+| Answer | When | Consequence |
+|---|---|---|
+| `SAVED` | The extension has finalized the visit, and all records received so far are written (SQLite) or in the batch (Parquet, S3, GCS) | The visit counts |
+| `LOST` | The same, but a record or file was lost, or a message of the browser was unreadable. The log has the cause | The visit fails and its later commands, e.g. `dump_profile`, are skipped. The browser goes on |
+| `DISCONNECTED` | The browser's connection closed before that, noticed within 5 s | The visit fails, the browser restarts |
+| `SILENT` | Nothing came from the browser for 15 s, and nothing of it is being read or stored | The same |
+| `UNKNOWN` | No answer within 300 s | The same |
+
+"Fails" means that the visit counts towards `failure_limit`. The callback of a
+`CommandSequence` comes from the StorageController, once the batch is written. It
+can still report success if the visit's end arrives after `SILENT` or `UNKNOWN`.
+
+`SAVED` does not cover what arrives later (a handler still running in the extension, the
+`crawl_history` row of a `dump_profile` after the visit) or on a connection that a custom
+command opened itself.
 
 ## Socket Wire Protocol and Security
 
@@ -91,6 +107,8 @@ unchanged; hardening (auth token / dropping dill on the wire) is tracked in
 | `BrowserManagerHandle.close_browser_manager` | 30s | Webdriver shutdown response |
 | `BrowserManagerHandle.close_browser_manager` | 30s | Browser process exit |
 | `StorageController.STATUS_TIMEOUT` | 120s | Storage status heartbeat |
+| `StorageController.CONFIRM_TIMEOUT` | 300s | Answer whether a visit is saved |
+| `StorageController.SILENT_CHECK_INTERVAL` | 3 × 5s | Browser that sends nothing at the end of a visit |
 | `StorageController.BATCH_COMMIT_TIMEOUT` | 30s | Flush if idle |
 | `StorageController.STATUS_UPDATE_INTERVAL` | 5s | Status push interval |
 | `StorageController.update_completion_queue` | 5s | Completion poll interval |

@@ -27,7 +27,7 @@ from .errors import (
     StorageConnectionError,
 )
 from .mp_logger import MPLogger
-from .storage.storage_controller import StorageControllerHandle
+from .storage.storage_controller import DataSocket, StorageControllerHandle
 from .storage.storage_providers import (
     StructuredStorageProvider,
     UnstructuredStorageProvider,
@@ -188,9 +188,13 @@ class TaskManager:
         self, browser_params: List[BrowserParamsInternal]
     ) -> List[BrowserManagerHandle]:
         """initialize the browser classes, each with its unique set of params"""
+        address = self.storage_controller_handle.listener_address
+        assert address is not None
         return [
             BrowserManagerHandle(
-                self.manager_params, params, self.storage_controller_handle.sock
+                self.manager_params,
+                params,
+                DataSocket(address, f"BrowserManagerHandle-{params.browser_id}"),
             )
             for params in browser_params
         ]
@@ -349,6 +353,7 @@ class TaskManager:
                     )
                     # Raised only once the storage controller has saved its cache
                     error = error or e
+                browser.sock.close()  # The storage controller waits for its clients
 
             self.storage_controller_handle.shutdown()
         finally:

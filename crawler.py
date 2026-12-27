@@ -90,9 +90,10 @@ LOGGER_SETTINGS = mp_logger.parse_config_from_env()
 
 # How long a job of a crashed worker stays with it. Renewed while the worker runs.
 LEASE_TIME = TIMEOUT + DWELL_TIME + 30
-# A worker that takes longer hangs. The limits of all commands, of closing the
-# browser, and of 4 attempts to start it in 6 steps, plus 30 minutes for the rest.
-MAX_VISIT_TIME = (10 + TIMEOUT + 30 + 75 + 30) + 60 + 4 * (6 * 120 + 60) + 1800
+# A worker that takes longer hangs. The limits of all commands, of the answer from
+# storage, of closing the browser, and of 4 attempts to start it in 6 steps, plus 30
+# minutes for the rest.
+MAX_VISIT_TIME = (10 + TIMEOUT + 30 + 75 + 30) + 300 + 60 + 4 * (6 * 120 + 60) + 1800
 
 # Loads the default manager params
 # We can't use more than one browser per instance because the job management
