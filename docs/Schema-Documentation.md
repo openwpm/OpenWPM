@@ -66,8 +66,8 @@ update the description of the field here.
 | is_XHR                       | bool   |          |             |
 | is_third_party_channel       | bool   |          |             |
 | is_third_party_to_top_window | bool   |          |             |
-| triggering_origin            | string |          | NULL if Firefox names no origin: the crawler's own navigations and requests from opaque-origin (sandboxed, data:) documents. |
-| loading_origin               | string |          | NULL for top-level requests and for requests from opaque-origin (sandboxed, data:) documents. |
+| triggering_origin            | string |          | NULL if Firefox names no origin: the crawler's own navigations and requests from opaque-origin (sandboxed, data:, file:) documents. |
+| loading_origin               | string |          | NULL for top-level requests and for requests from opaque-origin (sandboxed, data:, file:) documents. |
 | loading_href                 | string |          | NULL for top-level requests and for requests from opaque-origin (sandboxed, data:) documents. |
 | req_call_stack               | string |          |             |
 | resource_type                | string | False    |             |
