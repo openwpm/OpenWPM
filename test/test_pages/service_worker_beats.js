@@ -1,4 +1,4 @@
-// Fetches after its page has gone: for ever, or for 10 s once unregistered.
+// Fetches after its page has gone: for ever, or for 20 s once unregistered.
 const beat = () => fetch(`/test_pages/shared/test_image.png?beat`);
 
 addEventListener("install", () => skipWaiting());
@@ -11,8 +11,9 @@ addEventListener("message", (event) => {
   event.waitUntil(
     new Promise((resolve) => {
       setInterval(beat, 100);
+      event.source.postMessage("beating");
       if (unregister) {
-        setTimeout(resolve, 10000);
+        setTimeout(resolve, 20000);
       }
     }),
   );
