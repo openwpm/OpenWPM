@@ -118,7 +118,6 @@ module = [
     "openwpm.socket_interface",
     "openwpm.task_manager",
     "openwpm.utilities.platform_utils",
-    "openwpm.utilities.rediswq",
 ]
 disallow_incomplete_defs = false
 disallow_untyped_defs = false
