@@ -1,5 +1,3 @@
-import os
-import time
 from datetime import datetime
 from pathlib import Path
 from sqlite3 import Row
@@ -426,16 +424,12 @@ class ClickButtonCommand(BaseCommand):
     ) -> None:
         button = webdriver.find_element(By.ID, "play")
         button.click()
-        time.sleep(5)
 
 
-@pytest.mark.skipif(
-    "CI" in os.environ and os.environ["CI"] == "true",
-    reason="Flaky on CI",
-)
-def test_audio_fingerprinting(default_params, task_manager_creator, server):
+@pytest.mark.parametrize("instrument", ["js_instrument", "stealth_js_instrument"])
+def test_audio_fingerprinting(default_params, task_manager_creator, server, instrument):
     for browser_params in default_params[1]:
-        browser_params.js_instrument = True
+        setattr(browser_params, instrument, True)
 
     tm, db = task_manager_creator(default_params)
     cs = CommandSequence("/audio_fingerprinting.html")
@@ -445,8 +439,8 @@ def test_audio_fingerprinting(default_params, task_manager_creator, server):
 
     tm.close()
     # Check that all calls and methods are recorded
-    rows = db_utils.get_javascript_entries(db)
-    observed_symbols = set()
-    for item in rows:
-        observed_symbols.add(item[1])
+    rows = db_utils.get_javascript_entries(db, all_columns=True)
+    observed_symbols = {
+        db_utils.legacy_symbol(row["symbol"], row["receiver"]) for row in rows
+    }
     assert AUDIO_SYMBOLS == observed_symbols

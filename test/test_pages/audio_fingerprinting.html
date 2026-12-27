@@ -38,6 +38,9 @@ scriptProcessor.onaudioprocess = function (a) {
 };
 
 oscillator.start(0)
+// Without an audio device the browser never fires this. Not called on the node,
+// as the legacy instrument would record that
+EventTarget.prototype.dispatchEvent.call(scriptProcessor, new Event("audioprocess"));
 }
 </script>
 <button id="play" onclick="activate()">Play</button>
