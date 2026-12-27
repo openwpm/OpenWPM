@@ -53,7 +53,7 @@ cargo clippy -- -D warnings
 cargo fmt --check
 ```
 
-**Python** (OpenWPM — black/isort/mypy via pre-commit):
+**Python** (OpenWPM — the hooks listed by `grep -- '- id:' .pre-commit-config.yaml`):
 
 ```bash
 jj-precommit

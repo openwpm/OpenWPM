@@ -64,7 +64,7 @@ cargo fmt --check 2>&1
 npx eslint . 2>/dev/null || npm run lint 2>/dev/null
 ```
 
-**Python** (OpenWPM — black/isort/mypy via pre-commit):
+**Python** (OpenWPM — the hooks listed by `grep -- '- id:' .pre-commit-config.yaml`):
 
 ```bash
 jj-precommit
