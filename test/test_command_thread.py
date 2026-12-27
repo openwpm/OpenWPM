@@ -30,7 +30,12 @@ from openwpm.commands.browser_commands import (
 from openwpm.commands.profile_commands import DumpProfileCommand
 from openwpm.commands.types import BaseCommand
 from openwpm.config import BrowserParamsInternal, ManagerParamsInternal
-from openwpm.errors import BrowserConfigError, InstrumentBlockedError
+from openwpm.errors import (
+    BrowserConfigError,
+    CommandExecutionError,
+    InstrumentBlockedError,
+    StorageConnectionError,
+)
 from openwpm.socket_interface import ClientSocket
 from openwpm.task_manager import TaskManager
 from openwpm.types import BrowserId, VisitId
@@ -512,6 +517,28 @@ def test_failed_dump_does_not_fail_the_visit(browser: Browser) -> None:
     browser.run(FakeDumpCommand(ValueError))
     browser.sock.finalize_visit_id.assert_not_called()
     assert browser.failure_type() == "ExceedCommandFailureLimit"
+
+
+def test_dead_storage_is_one_error(
+    browser: Browser, caplog: pytest.LogCaptureFixture
+) -> None:
+    browser.sock.store_record.side_effect = StorageConnectionError
+    browser.run()
+    waiting, recovering = Mock(browser_id=2), Mock(browser_id=3)
+    waiting.execute_command_sequence.side_effect = StorageConnectionError
+    recovering.execute_command_sequence.side_effect = ValueError
+    recovering.finalize_failed_visit.side_effect = StorageConnectionError
+    sequence = CommandSequence("https://example.com")
+    for other in (waiting, recovering):
+        browser.task_manager._run_command_sequence(other, sequence, VisitId(8))
+        other.restart_browser_manager.assert_not_called()
+    critical = [r for r in caplog.records if r.levelno == logging.CRITICAL]
+    assert len(critical) == 1
+    browser.restarts.assert_not_called()
+    assert browser.task_manager.failure_count == 0
+    browser.task_manager._shutdown_manager = Mock()  # type: ignore[method-assign]
+    with pytest.raises(CommandExecutionError, match="storage controller is gone"):
+        browser.task_manager._check_failure_status()
 
 
 def test_closing_crawl_still_finalizes_a_failed_visit(browser: Browser) -> None:

@@ -11,6 +11,7 @@ from openwpm.commands.types import BaseCommand
 from openwpm.config import ManagerParams
 from openwpm.errors import CommandExecutionError, ConfigError
 from openwpm.task_manager import TaskManager
+from openwpm.utilities.multiprocess_utils import Process
 
 from .conftest import FullConfig, TaskManagerCreator
 from .utilities import ServerUrls
@@ -100,3 +101,27 @@ def test_assertion_error_propagation(
     with expectation:
         with manager:
             manager.execute_command_sequence(cs)
+
+
+def test_crawl_stops_if_storage_dies(
+    task_manager_creator: TaskManagerCreator,
+    default_params: FullConfig,
+    server: ServerUrls,
+) -> None:
+    manager_params, browser_params = default_params
+    manager, _ = task_manager_creator((manager_params, browser_params))
+    with (
+        pytest.raises(CommandExecutionError, match="storage controller is gone"),
+        manager,
+    ):
+        for _ in browser_params:
+            manager.get(server.base)
+        storage = manager.storage_controller_handle.storage_controller
+        assert isinstance(storage, Process)
+        storage.kill()
+        for browser in manager.browsers:
+            assert browser.command_thread is not None
+            browser.command_thread.join()
+        manager.get(server.base)
+    log = manager_params.log_path.read_text()
+    assert log.count("The storage controller is gone. Setting failure_status") == 1

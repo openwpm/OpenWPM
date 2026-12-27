@@ -17,6 +17,10 @@ class InstrumentBlockedError(CommandExecutionError):
     """
 
 
+class StorageConnectionError(Exception):
+    """Raise when the storage controller is gone. There is no reconnect."""
+
+
 class ProfileLoadError(Exception):
     """Raise for errors that occur while loading profile"""
 
