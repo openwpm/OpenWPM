@@ -639,7 +639,7 @@ class TestJSInstrumentAttribution(OpenWPMJSTest):
             assert row["frame_id"] is not None
             assert row["tab_id"] == pushed["tab_id"]
             assert row["window_id"] == pushed["window_id"]
-            assert row["top_level_url"] in (url, url + "?pushed")
+            assert row["top_level_url"] == url + "?pushed"
 
     def test_records_before_a_cross_site_navigation(self):
         url = self.server.base + self.PAGE
@@ -648,7 +648,7 @@ class TestJSInstrumentAttribution(OpenWPMJSTest):
         assert {row["frame_id"] == 0 for row in rows} == {True, False}
         for row in rows:
             assert row["frame_id"] is not None
-            assert row["top_level_url"] in (url + "?leave", url + "?pushed")
+            assert row["top_level_url"] == url + "?pushed"
 
 
 class TestJSInstrumentLoneSurrogate(OpenWPMJSTest):

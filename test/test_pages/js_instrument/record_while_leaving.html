@@ -1,9 +1,10 @@
 <!doctype html>
 <html>
   <head>
-    <title>Records calls while its tab closes or, given ?leave, changes site</title>
+    <title>Records calls while its tab closes or, given ?leave or ?next, navigates</title>
     <script>
       const leave = location.search === "?leave";
+      const next = location.search === "?next";
       const record = () => navigator.platform;
       addEventListener("pagehide", record);
       document.addEventListener("visibilitychange", record);
@@ -15,6 +16,8 @@
         navigator.userAgent;
         if (leave) {
           location.href = `http://127.0.0.1:${location.port}/test_pages/simple_a.html`;
+        } else if (next) {
+          location.href = "/test_pages/simple_a.html";
         }
       });
     </script>
