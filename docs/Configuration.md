@@ -235,8 +235,8 @@ To activate a given instrument set `browser_params[i].instrument_name = True`
   specification by the `clean_js_instrumentation_settings` method in
   [openwpm/js_instrumentation.py](../openwpm/js_instrumentation.py).
 - The first shortcut is the fingerprinting collection, specified by
-  `collection_fingerprinting`. This was the default prior to v0.11.0. It contains a collection
-  of APIs of potential fingerprinting interest:
+  `collection_fingerprinting`. This groups the `js_instrument_settings` that were the
+  default prior to v0.11.0 into a collection of APIs of potential fingerprinting interest:
   - HTML5 Canvas
   - HTML5 WebRTC
   - HTML5 Audio
@@ -246,7 +246,7 @@ To activate a given instrument set `browser_params[i].instrument_name = True`
           and `window.name` access.
   - Navigator properties (e.g. `appCodeName`, `oscpu`, `userAgent`, ...)
   - Window properties (via `window.screen`)
-- `collection_fingerprinting` is the default if `js_instrument` is `True`.
+- `collection_fingerprinting` is the default configuration when `js_instrument` is `True`.
 - The fingerprinting collection is specified by the json file
   [fingerprinting.json](../openwpm/js_instrumentation_collections/fingerprinting.json).
   This file is also a nice reference example for specifying your own APIs using the other
