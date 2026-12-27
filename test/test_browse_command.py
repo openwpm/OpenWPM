@@ -64,6 +64,8 @@ def test_failed_link_visit_does_not_fail_the_command(
         ("https://github.io/", "/about", True),
         ("https://example.com/", "https://www.example.com/", True),
         ("https://example.com/", "https://example.org/", False),
+        ("https://EXAMPLE.com/", "https://example.com/about", True),
+        ("https://GitHub.IO/", "https://github.io/about", True),
         ("http://localhost:8000/", "/about", True),
         ("http://127.0.0.1/", "http://127.0.0.2/", False),
     ],

@@ -79,7 +79,7 @@ def wait_until_loaded(webdriver, timeout, period=0.25, min_time=0):
 
 def _site(url: str) -> str | None:
     # A host that is itself a public suffix has no registrable domain
-    return du.get_ps_plus_1(url) or urlparse.urlsplit(url).hostname
+    return du.get_ps_plus_1(url).lower() or urlparse.urlsplit(url).hostname
 
 
 def get_intra_links(webdriver, url):
