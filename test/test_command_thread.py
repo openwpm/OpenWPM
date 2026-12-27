@@ -26,6 +26,7 @@ from openwpm.commands.browser_commands import (
     EndServiceWorkersCommand,
     FinalizeCommand,
 )
+from openwpm.commands.profile_commands import DumpProfileCommand
 from openwpm.commands.types import BaseCommand
 from openwpm.config import BrowserParamsInternal, ManagerParamsInternal
 from openwpm.errors import BrowserConfigError, InstrumentBlockedError
@@ -377,8 +378,8 @@ def test_failed_restart_stops_the_crawl(browser: Browser) -> None:
 
 
 def test_memory_limit_ends_a_running_visit(browser: Browser) -> None:
-    def exceed_limit(*_: Any) -> None:
-        browser.handle.restart_required = True
+    def exceed_limit(table: str, *_: Any) -> None:
+        browser.handle.restart_required = table == "crawl_history"
 
     browser.task_manager.failure_count = 3
     browser.sock.store_record.side_effect = exceed_limit
@@ -387,6 +388,89 @@ def test_memory_limit_ends_a_running_visit(browser: Browser) -> None:
     browser.sock.finalize_visit_id.assert_called_once_with(success=False, visit_id=7)
     browser.restarts.assert_called_once_with(clear_profile=False)
     assert browser.task_manager.failure_count == 3
+
+
+def test_memory_limit_of_an_idle_browser_does_not_fail_the_next_visit(
+    browser: Browser,
+) -> None:
+    browser.run()
+    browser.handle.restart_required = True
+    browser.run()
+    browser.sock.finalize_visit_id.assert_not_called()
+    browser.restarts.assert_called_once_with()
+    assert browser.crawl_history()[-1]["command"] == "FinalizeCommand"
+    assert not browser.handle.restart_required
+
+
+def test_failed_restart_of_an_idle_browser_fails_the_visit(browser: Browser) -> None:
+    browser.run()
+    browser.handle.restart_required = True
+    browser.restarts.side_effect = [False, False]
+    browser.run()
+    browser.sock.finalize_visit_id.assert_called_once_with(success=False, visit_id=7)
+    assert browser.failure_type() == "ExceedLaunchFailureLimit"
+
+
+def test_failure_after_an_idle_restart_fails_the_visit(browser: Browser) -> None:
+    browser.run()
+    browser.handle.restart_required = True
+    browser.run(RaiseCommand(ValueError))
+    browser.sock.finalize_visit_id.assert_called_once_with(success=False, visit_id=7)
+    assert browser.restarts.call_count == 2
+
+
+class FakeDumpCommand(DumpProfileCommand):
+    def __init__(self, error: Optional[Type[Exception]]) -> None:
+        super().__init__(Path("profile.tar"), close_webdriver=True)
+        self.error = error
+
+    def execute(self, *_: Any) -> None:
+        if self.error:
+            raise self.error("the message")
+
+
+@pytest.mark.parametrize("over_memory_limit", [True, False])
+def test_dump_that_quits_firefox_runs_after_the_visit(
+    browser: Browser, monkeypatch: pytest.MonkeyPatch, over_memory_limit: bool
+) -> None:
+    rows_when_drained = []
+
+    def drain(_: float) -> None:
+        rows_when_drained.append(browser.crawl_history()[-1]["command"])
+
+    def exceed_limit(_: str, __: VisitId, row: Dict[str, Any]) -> None:
+        if over_memory_limit and row.get("command") == "FinalizeCommand":
+            browser.handle.restart_required = True
+
+    monkeypatch.setattr("openwpm.browser_manager.time.sleep", drain)
+    browser.sock.store_record.side_effect = exceed_limit
+    browser.task_manager.failure_count = 3
+    browser.run(FakeDumpCommand(None))
+    rows = [(row["command"], row["command_status"]) for row in browser.crawl_history()]
+    assert rows == [
+        ("InitializeCommand", "ok"),
+        ("CloseWindowsCommand", "ok"),
+        ("EndServiceWorkersCommand", "ok"),
+        ("FinalizeCommand", "ok"),
+        ("FakeDumpCommand", "ok"),
+    ]
+    assert rows_when_drained == ["FinalizeCommand"]
+    browser.sock.finalize_visit_id.assert_not_called()
+    browser.restarts.assert_called_once_with(clear_profile=False)
+    assert browser.task_manager.failure_count == 0
+
+
+def test_failed_dump_does_not_fail_the_visit(browser: Browser) -> None:
+    browser.task_manager.failure_limit = 1
+    browser.run(FakeDumpCommand(ValueError))
+    assert browser.crawl_history()[-1]["command_status"] == "error"
+    browser.sock.finalize_visit_id.assert_not_called()
+    browser.restarts.assert_called_once_with(clear_profile=False)
+    assert browser.failure_type() is None
+
+    browser.run(FakeDumpCommand(ValueError))
+    browser.sock.finalize_visit_id.assert_not_called()
+    assert browser.failure_type() == "ExceedCommandFailureLimit"
 
 
 def test_closing_crawl_still_finalizes_a_failed_visit(browser: Browser) -> None:

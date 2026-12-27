@@ -79,10 +79,11 @@ def describe_exception(exc: BaseException) -> Tuple[str, str]:
 @dataclass(frozen=True)
 class CommandSequenceOutcome:
     completed: bool
-    """whether every command ran; the records are not saved yet"""
+    """whether the visit ended properly; its records are not saved yet"""
     failed_status: Optional[str] = None
-    """command_status of the command that ended the visit. None if the visit
-    completed, or if the memory watchdog ended it"""
+    """command_status of the command that failed, which can be one after the end of
+    a completed visit. None if no command failed, also if the memory watchdog
+    ended the visit"""
     error: Optional[str] = None
     """as in crawl_history"""
     exception: Optional[bytes] = None
@@ -390,6 +391,10 @@ class BrowserManagerHandle:
                 "site_rank": command_sequence.site_rank,
             },
         )
+        if self.restart_required:  # Set while the browser was idle
+            if not self.restart_browser_manager():
+                raise BrowserCrashError("Failed to restart the browser")
+            self._failed_visit = visit_id  # The restart cleared it
         self.is_fresh = False
 
         self.logger.info(
@@ -404,6 +409,10 @@ class BrowserManagerHandle:
         outcome = CommandSequenceOutcome(completed=False)
         for command_and_timeout in command_sequence.get_commands_with_timeout():
             command, timeout = command_and_timeout
+            if outcome.completed:
+                # What follows quits Firefox. The extension has to report first.
+                self.drain()
+                self.restart_required = True
             command.set_visit_browser_id(visit_id, self.browser_id)
             command.set_start_time(time.time())
 
@@ -499,7 +508,7 @@ class BrowserManagerHandle:
 
             if command_status != "ok" and not blocked:
                 outcome = CommandSequenceOutcome(
-                    completed=False,
+                    completed=outcome.completed,
                     failed_status=command_status,
                     error=error_text,
                     exception=exception,
@@ -510,16 +519,15 @@ class BrowserManagerHandle:
                 )
             elif isinstance(command, FinalizeCommand):
                 outcome = CommandSequenceOutcome(completed=True)
+                self._failed_visit = None  # The extension reports the success
             elif isinstance(command, (CloseWindowsCommand, EndServiceWorkersCommand)):
                 # The memory watchdog may ask for a restart meanwhile. It waits for
                 # FinalizeCommand, without which the finished visit would fail.
                 continue
 
-            if self.restart_required:
+            if self.restart_required and not outcome.completed:
                 break
 
-        if outcome.completed:  # The extension reports the success
-            self._failed_visit = None
         self.logger.info(
             "Finished working on CommandSequence with "
             "visit_id %d on browser with id %d",

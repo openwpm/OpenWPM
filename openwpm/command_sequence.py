@@ -66,6 +66,8 @@ class CommandSequence:
             Otherwise `False` will be passed. A value of `False` indicates
             that the data saved from the site visit may be incomplete or empty.
             It must not close the TaskManager.
+            A final `dump_profile(close_webdriver=True)` runs after the visit and
+            does not count.
         """
         self.url = url
         self.reset = reset
@@ -196,12 +198,19 @@ class CommandSequence:
 
     def get_commands_with_timeout(self) -> List[Tuple[BaseCommand, int]]:
         """Returns a list of all commands in the command_sequence
-        followed by the commands that end the visit
+        followed by the commands that end the visit, which only a final
+        dump_profile with close_webdriver=True follows
         """
         commands = list(self._commands_with_timeout)
         commands.insert(0, (InitializeCommand(), 10))
+        after_visit = []
+        last_command = commands[-1][0]
+        if isinstance(last_command, DumpProfileCommand) and (
+            last_command.close_webdriver
+        ):
+            after_visit.append(commands.pop())
         # Each window can take 2 s to close, see set_unused_process_grace.
         commands.append((CloseWindowsCommand(sleep=5), 30))
         commands.append((EndServiceWorkersCommand(timeout=65), 75))
         commands.append((FinalizeCommand(), 30))
-        return commands
+        return commands + after_visit
