@@ -54,7 +54,7 @@ def _fail_to_close(webdriver: Firefox, _log_step: Callable[[str], None]) -> None
 
 class FailWhileClosingCommand(BaseCommand):
     def execute(self, webdriver, browser_params, manager_params, extension_socket):
-        command = browser_commands.FinalizeCommand(sleep=0)
+        command = browser_commands.CloseWindowsCommand(sleep=0)
         command.set_visit_browser_id(self.visit_id, self.browser_id)
         with patch.object(browser_commands, "tab_restart_browser", _fail_to_close):
             command.execute(webdriver, browser_params, manager_params, extension_socket)
@@ -132,7 +132,7 @@ def test_endless_handlers(
     assert _beacons(db) == expected
     assert db_utils.query_db(
         db,
-        "SELECT command_status FROM crawl_history WHERE command = 'FinalizeCommand'",
+        "SELECT command_status FROM crawl_history WHERE command = 'CloseWindowsCommand'",
         as_tuple=True,
     ) == [("ok",)]
 

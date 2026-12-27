@@ -96,8 +96,11 @@ unchanged; hardening (auth token / dropping dill on the wire) is tracked in
 | `StorageController.update_completion_queue` | 5s | Completion poll interval |
 | `_mark_command_sequences_complete` | 1s | Callback thread poll |
 | `BrowserManagerHandle.drain` | 2s | Post-sequence drain sleep |
-| `FinalizeCommand.execute` | 5s, twice after a late window | Extension buffer drain |
-| `FinalizeCommand` in a `CommandSequence` | 30s | Closing the windows and the drain |
+| `CloseWindowsCommand.execute` | 5s | Extension buffer drain, again after a late window |
+| `CloseWindowsCommand` in a `CommandSequence` | 30s | Closing the windows and the drain |
+| `EndServiceWorkersCommand.execute` | 65s | Unregistered workers, which Firefox ends within 60s |
+| `EndServiceWorkersCommand` in a `CommandSequence` | 75s | The same, for a browser that hangs |
+| `FinalizeCommand` in a `CommandSequence` | 30s | Telling the extension |
 | Watchdog | 10s | Check interval |
 | Process watchdog buffer | 300s | Avoid killing fresh browsers |
 

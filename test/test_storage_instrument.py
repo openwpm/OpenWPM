@@ -14,7 +14,7 @@ from selenium.webdriver.firefox.options import Options
 from selenium.webdriver.firefox.service import Service
 
 from openwpm.command_sequence import CommandSequence
-from openwpm.commands.browser_commands import FinalizeCommand
+from openwpm.commands.browser_commands import CloseWindowsCommand
 from openwpm.commands.types import BaseCommand
 from openwpm.config import BrowserParams, ManagerParams, ManagerParamsInternal
 from openwpm.deploy_browsers import deploy_firefox
@@ -343,7 +343,7 @@ class RunScript(BaseCommand):
 class FinalizeAtOnce(CommandSequence):
     def get_commands_with_timeout(self) -> List[Tuple[BaseCommand, int]]:
         commands = super().get_commands_with_timeout()
-        return [*commands[:-1], (FinalizeCommand(sleep=0), 10)]
+        return [*commands[:-3], (CloseWindowsCommand(sleep=0), 10), commands[-1]]
 
 
 class CountingGzipProvider(LocalGzipProvider):

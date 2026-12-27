@@ -3,7 +3,9 @@ from typing import Callable, List, Optional, Tuple
 
 from .commands.browser_commands import (
     BrowseCommand,
+    CloseWindowsCommand,
     DumpPageSourceCommand,
+    EndServiceWorkersCommand,
     FinalizeCommand,
     GetCommand,
     InitializeCommand,
@@ -194,10 +196,12 @@ class CommandSequence:
 
     def get_commands_with_timeout(self) -> List[Tuple[BaseCommand, int]]:
         """Returns a list of all commands in the command_sequence
-        appended by a finalize command
+        followed by the commands that end the visit
         """
         commands = list(self._commands_with_timeout)
         commands.insert(0, (InitializeCommand(), 10))
         # Each window can take 2 s to close, see set_unused_process_grace.
-        commands.append((FinalizeCommand(sleep=5), 30))
+        commands.append((CloseWindowsCommand(sleep=5), 30))
+        commands.append((EndServiceWorkersCommand(timeout=65), 75))
+        commands.append((FinalizeCommand(), 30))
         return commands

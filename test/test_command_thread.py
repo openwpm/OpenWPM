@@ -1,3 +1,4 @@
+import itertools
 import json
 import logging
 import os
@@ -19,7 +20,12 @@ from openwpm.browser_manager import (
     CommandSequenceOutcome,
 )
 from openwpm.command_sequence import CommandSequence
-from openwpm.commands.browser_commands import FinalizeCommand
+from openwpm.commands import browser_commands
+from openwpm.commands.browser_commands import (
+    CloseWindowsCommand,
+    EndServiceWorkersCommand,
+    FinalizeCommand,
+)
 from openwpm.commands.types import BaseCommand
 from openwpm.config import BrowserParamsInternal, ManagerParamsInternal
 from openwpm.errors import BrowserConfigError, InstrumentBlockedError
@@ -91,7 +97,7 @@ class OwnFinalizeCommand(FinalizeCommand):
 class OwnCommandSequence(CommandSequence):
     def get_commands_with_timeout(self) -> List[Tuple[BaseCommand, int]]:
         commands = super().get_commands_with_timeout()
-        return [*commands[:-1], (OwnFinalizeCommand(sleep=0), 10)]
+        return [*commands[:-1], (OwnFinalizeCommand(), 10)]
 
 
 class Browser:
@@ -146,7 +152,9 @@ class Browser:
         status_queue.put(("STATUS", "Display", (None, None)))
         status_queue.put(("STATUS", "Launch Attempted", None))
         status_queue.put(("STATUS", "Browser Launched", os.getpid()))
-        return MagicMock(), profile, None
+        webdriver = MagicMock()
+        webdriver.execute_script.return_value = []  # No service worker
+        return webdriver, profile, None
 
     def run(self, *commands: BaseCommand, reset: bool = False) -> None:
         command_sequence = CommandSequence("https://example.com", reset=reset)
@@ -215,7 +223,7 @@ def test_critical_error_reaches_the_user(
 def test_blocked_instrument_does_not_restart_the_browser(browser: Browser) -> None:
     process = browser.handle.browser_manager
     browser.run(RaiseCommand(InstrumentBlockedError))
-    blocked, finalize = browser.crawl_history()[-2:]
+    blocked, *_, finalize = browser.crawl_history()[-4:]
     assert blocked["command_status"] == "error"
     assert "the message" in blocked["error"]
     assert finalize["command_status"] == "ok"
@@ -274,18 +282,36 @@ def test_closing_crawl_does_not_restart_the_browser(
     assert failing_thread.handle.browser_manager is process
 
 
-def test_memory_limit_does_not_fail_a_finished_visit(browser: Browser) -> None:
+@pytest.mark.parametrize(
+    "command", ["CloseWindowsCommand", "EndServiceWorkersCommand", "FinalizeCommand"]
+)
+def test_memory_limit_does_not_fail_a_finished_visit(
+    browser: Browser, command: str
+) -> None:
     process = browser.handle.browser_manager
     store_record = browser.sock.store_record
 
     def exceed_limit(table: str, _: VisitId, row: Dict[str, Any]) -> None:
-        if row.get("command") == "FinalizeCommand":
+        if row.get("command") == command:
             browser.handle.restart_required = True
 
     store_record.side_effect = exceed_limit
     browser.run()
     browser.sock.finalize_visit_id.assert_not_called()
+    assert browser.crawl_history()[-1]["command"] == "FinalizeCommand"
     assert browser.handle.browser_manager is not process
+
+
+def test_failure_at_the_end_of_a_visit_fails_it(
+    browser: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fail = Mock(side_effect=ValueError)
+    monkeypatch.setattr(EndServiceWorkersCommand, "execute", fail)
+    browser.handle.kill_browser_manager()
+    assert browser.handle.launch_browser_manager()
+    browser.run()
+    assert browser.crawl_history()[-1]["command"] == "EndServiceWorkersCommand"
+    browser.sock.finalize_visit_id.assert_called_once_with(success=False, visit_id=7)
 
 
 def test_crawl_stops_after_too_many_unexpected_errors(failing_thread: Browser) -> None:
@@ -539,9 +565,42 @@ def test_log_names_the_step_that_hangs(
     monkeypatch.setattr(logging.getLogger("openwpm"), "propagate", True)
     webdriver = MagicMock(current_window_handle="a", window_handles=["a", "b"])
     webdriver.switch_to.new_window.side_effect = TimeoutError
-    command = FinalizeCommand(sleep=0)
+    command = CloseWindowsCommand(sleep=0)
     command.set_visit_browser_id(VisitId(7), BrowserId(1))
     with caplog.at_level(logging.DEBUG, "openwpm"), pytest.raises(TimeoutError):
         command.execute(webdriver, MagicMock(browser_id=1), MagicMock(), MagicMock())
     assert "close window 2 of 2" in caplog.text
     assert caplog.messages[-1].endswith("open a new tab")
+
+
+def test_log_names_the_service_worker_that_hangs(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(logging.getLogger("openwpm"), "propagate", True)
+    webdriver = MagicMock()
+    webdriver.execute_script.side_effect = [["https://a.test"], TimeoutError]
+    command = EndServiceWorkersCommand(timeout=1)
+    command.set_visit_browser_id(VisitId(7), BrowserId(1))
+    with caplog.at_level(logging.DEBUG, "openwpm"), pytest.raises(TimeoutError):
+        command.execute(webdriver, MagicMock(browser_id=1), MagicMock(), MagicMock())
+    assert caplog.messages[-1].endswith(
+        "wait for service workers of ['https://a.test']"
+    )
+
+
+@pytest.mark.parametrize("workers", [[], ["https://a.test"]])
+def test_log_names_only_service_workers_seen(
+    workers: List[str],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(logging.getLogger("openwpm"), "propagate", True)
+    clock = MagicMock(monotonic=Mock(side_effect=itertools.count(step=3)))
+    monkeypatch.setattr(browser_commands, "time", clock)
+    webdriver = MagicMock()
+    webdriver.execute_script.side_effect = [workers, []]
+    command = EndServiceWorkersCommand(timeout=65)
+    command.set_visit_browser_id(VisitId(7), BrowserId(1))
+    with caplog.at_level(logging.INFO, "openwpm"):
+        command.execute(webdriver, MagicMock(browser_id=1), MagicMock(), MagicMock())
+    assert ("Visit 7 waited" in caplog.text) == bool(workers)
