@@ -1,4 +1,5 @@
 import { DataReceiver, logRejection } from "../lib/data-receiver";
+import { OpenRequests } from "../lib/open-requests";
 import { DnsResolved } from "../schema";
 import { allTypes } from "./http-instrument";
 import {
@@ -17,7 +18,10 @@ const DNS_ERROR_STRINGS = ["NS_ERROR_UNKNOWN_HOST"];
 export class DnsInstrument {
   private readonly dataReceiver: DataReceiver;
 
-  constructor(dataReceiver: DataReceiver) {
+  constructor(
+    dataReceiver: DataReceiver,
+    private readonly openRequests: OpenRequests,
+  ) {
     this.dataReceiver = dataReceiver;
   }
 
@@ -77,7 +81,7 @@ export class DnsInstrument {
     details: WebRequestOnHeadersReceivedDetails,
     crawlID: number,
   ) {
-    const visitId = this.dataReceiver.getVisitId();
+    const { visitId } = this.openRequests.get(details.requestId);
     // Create and populate DnsResolve object
     const dnsRecord = {} as DnsResolved;
     dnsRecord.browser_id = crawlID;
@@ -115,6 +119,10 @@ export class DnsInstrument {
     dnsRecord.hostname = url.hostname;
     dnsRecord.error = details.error;
 
-    this.dataReceiver.saveRecord("dns_responses", dnsRecord);
+    this.dataReceiver.saveRecord(
+      "dns_responses",
+      dnsRecord,
+      this.openRequests.get(details.requestId).visitId,
+    );
   }
 }
