@@ -77,8 +77,13 @@ def wait_until_loaded(webdriver, timeout, period=0.25, min_time=0):
     return False
 
 
+def _site(url: str) -> str | None:
+    # A host that is itself a public suffix has no registrable domain
+    return du.get_ps_plus_1(url) or urlparse.urlsplit(url).hostname
+
+
 def get_intra_links(webdriver, url):
-    ps1 = du.get_ps_plus_1(url)
+    site = _site(url)
     links = list()
     for elem in webdriver.find_elements(By.TAG_NAME, "a"):
         try:
@@ -90,7 +95,7 @@ def get_intra_links(webdriver, url):
         full_href = urlparse.urljoin(url, href)
         if not full_href.startswith("http"):
             continue
-        if du.get_ps_plus_1(full_href) == ps1:
+        if _site(full_href) == site:
             links.append(elem)
     return links
 
