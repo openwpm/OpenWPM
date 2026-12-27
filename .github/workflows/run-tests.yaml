@@ -61,6 +61,11 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup # zizmor: ignore[self-repository] actionlint rejects $/
       - run: pre-commit run --all
+      # Only here: a new advisory must not block a merge
+      - if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        run: pre-commit run zizmor-online --hook-stage manual --all-files
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   demo:
     needs: already-tested
