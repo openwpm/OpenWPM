@@ -19,7 +19,7 @@ interface JsInstrumentationMessage {
   namespace?: string;
   type?: string;
   data: JSLogMessageContent & { timeStamp: string };
-  firstSender?: FirstSender;
+  documentKey?: string;
   topLevelUrl?: string;
 }
 
@@ -28,6 +28,7 @@ interface JsInstrumentationStatus {
   namespace: "javascript-instrumentation";
   type: "status";
   failure: InstrumentFailure | null;
+  documentKey: string;
 }
 
 /**
@@ -60,6 +61,8 @@ const firstSenderOf = ({
     },
     frameId,
   };
+
+const MAX_FIRST_SENDERS = 20000;
 
 const urlOrigin = (url: string | undefined) => URL.parse(url ?? "")?.origin;
 
@@ -117,10 +120,13 @@ export class JavascriptInstrument {
     if (topLevelUrl === undefined && tab) {
       // The tab's URL follows history.pushState, but also a navigation that has
       // begun since.
-      const initialUrl = frameId === 0 ? sender.url : firstSender?.tab?.url;
-      const hasLeft =
-        initialUrl && urlOrigin(tab.url) !== urlOrigin(initialUrl);
-      topLevelUrl = hasLeft ? initialUrl : tab.url;
+      let initialUrl = sender.url;
+      if (frameId !== 0) {
+        // Stealth has no first sender; its tab.url is already the document's.
+        initialUrl = firstSender ? firstSender.tab?.url : tab.url;
+      }
+      const isSameOrigin = urlOrigin(tab.url) === urlOrigin(initialUrl);
+      topLevelUrl = initialUrl && isSameOrigin ? tab.url : initialUrl;
     }
     if (topLevelUrl !== undefined) {
       update.top_level_url = escapeUrl(topLevelUrl);
@@ -137,6 +143,8 @@ export class JavascriptInstrument {
   private crawlID?: number;
   /** By tab, for its latest top-level document */
   private readonly failures = new Map<number, InstrumentFailure>();
+  /** By document key */
+  private readonly firstSenders = new Map<string, FirstSender>();
 
   constructor(dataReceiver: DataReceiver, legacy: boolean = true) {
     this.dataReceiver = dataReceiver;
@@ -154,7 +162,6 @@ export class JavascriptInstrument {
     ) => {
       if (message.type === "status") {
         this.handleStatus(message as JsInstrumentationStatus, sender);
-        return Promise.resolve(firstSenderOf(sender));
       } else if (
         message.namespace &&
         message.namespace === "javascript-instrumentation"
@@ -164,15 +171,22 @@ export class JavascriptInstrument {
           sender,
         );
       }
-      return undefined;
     };
     browser.runtime.onMessage.addListener(onMessage);
   }
 
   private handleStatus(
-    { failure }: JsInstrumentationStatus,
+    { failure, documentKey }: JsInstrumentationStatus,
     sender: MessageSender,
   ) {
+    const firstSender = firstSenderOf(sender);
+    if (firstSender && !this.firstSenders.has(documentKey)) {
+      if (this.firstSenders.size >= MAX_FIRST_SENDERS) {
+        const [oldest] = this.firstSenders.keys();
+        this.firstSenders.delete(oldest);
+      }
+      this.firstSenders.set(documentKey, firstSender);
+    }
     const tabId = sender.tab?.id;
     if (sender.frameId !== 0 || tabId === undefined) {
       return;
@@ -209,10 +223,13 @@ export class JavascriptInstrument {
     switch (message.type) {
       case "logCall":
       case "logValue": {
+        const { documentKey } = message;
         const update = JavascriptInstrument.processCallsAndValues(
           message.data,
           sender,
-          message.firstSender,
+          documentKey === undefined
+            ? undefined
+            : (this.firstSenders.get(documentKey) ?? {}),
           message.topLevelUrl,
         );
         update.browser_id = this.crawlID;
