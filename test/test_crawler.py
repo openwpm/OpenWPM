@@ -178,11 +178,32 @@ def test_renewal_goes_on_after_a_redis_error(crawl: Crawl) -> None:
     result = crawl(JOB, "2,http://example.org", scenario="renewal_fails_once")
     assert result.returncode == 0, result.stderr
     assert [e["renewed"] for e in result.named("visit_end")] == [True, True]
-    assert result.stderr.count("Cannot renew the leases") == 1
+    assert result.stderr.count("Cannot update the queue") == 1
     # The next attempt still comes before the lease ends
     pauses = [e["seconds"] for e in result.named("renewal_pause")]
     lease = result.named("lease")[0]["seconds"]
     assert 0 < min(pauses) < lease - max(pauses) - 60
+
+
+def test_saved_job_is_completed_after_redis_errors(crawl: Crawl) -> None:
+    result = crawl(JOB, scenario="completion_fails_3")
+    assert result.returncode == 0, result.stderr
+    assert len(result.named("completion_error")) == 3
+    assert [e["job"] for e in result.named("complete")] == [JOB]
+    assert result.named("lease_expired") == []
+
+
+def test_crawl_ends_if_a_job_can_never_be_completed(crawl: Crawl) -> None:
+    result = crawl(JOB, scenario="completion_fails_1000")
+    assert result.returncode == 0, result.stderr
+    assert [e["job"] for e in result.named("lease_expired")] == [JOB]
+    assert result.stderr.count("Crawler hangs") == 1
+    # The lease is renewed before each attempt but the callback's
+    names = [e["name"] for e in result.events]
+    attempts = [i for i, name in enumerate(names) if name == "completion_error"]
+    assert len(attempts) > 2
+    renewals = names[attempts[0] : attempts[-1]].count("renewal")
+    assert renewals == len(attempts) - 1
 
 
 @pytest.mark.parametrize("moment", ["submission", "renewal"])
