@@ -33,6 +33,12 @@ repos:
     hooks:
       - id: zizmor
         args: [--no-progress, --offline]
+      # Also asks GitHub for known vulnerabilities, needs GH_TOKEN
+      - id: zizmor
+        alias: zizmor-online
+        name: zizmor online
+        args: [--no-progress]
+        stages: [manual]
   - repo: https://github.com/alessandrojcm/commitlint-pre-commit-hook
     rev: v9.11.0
     hooks:
