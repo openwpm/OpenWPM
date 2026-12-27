@@ -685,7 +685,7 @@ function getObjectProperties(
   let propertiesToInstrument: any = item.logSettings.propertiesToInstrument;
   const root = getPageObjectInContext(context, item.object);
   if (!root) {
-    throw Error("Object " + item.object + " was undefined.");
+    throw Error("Object " + item.object + " was undefined or a primitive.");
   }
 
   if (propertiesToInstrument === undefined || !propertiesToInstrument.length) {
@@ -941,6 +941,10 @@ function generateSetter(
   )!.set;
 }
 
+function isObject(value: unknown): value is object {
+  return Object(value) === value;
+}
+
 /*
  * Retrieves an object in a context
  *
@@ -948,8 +952,10 @@ function generateSetter(
  * @param object: the subobject needed
  */
 function getPageObjectInContext(context: any, context_object: any) {
-  const object = context[context_object];
-  return object?.prototype || object;
+  const value = context[context_object];
+  const object = value?.prototype || value;
+  // A global may be null or a primitive, such as `origin`.
+  return isObject(object) ? object : undefined;
 }
 
 /*
