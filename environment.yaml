@@ -29,7 +29,6 @@ dependencies:
 - pyvirtualdisplay=3.0
 - recommonmark=0.7.1
 - redis-py=8.2.1
-- redis-server=8.12.2
 - ruamel.yaml=0.19.1
 - ruff=0.17.8
 - s3fs=2026.9.0
@@ -48,6 +47,7 @@ dependencies:
   - jsonschema==4.26.0
   - openwpm-utils @ git+https://github.com/openwpm/openwpm-utils@48aa7266fe0f66316a8ced38e5ae7b2ed6cc691d
   - pytest-split==0.11.0
+  - rediswq==0.2.0
   - tldextract==5.4.0
   - tranco==0.8.1
   - types-pyyaml==6.0.12.20261226

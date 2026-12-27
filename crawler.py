@@ -12,6 +12,7 @@ from typing import Callable, List, Literal, Optional
 
 import redis
 import sentry_sdk
+from rediswq import RedisWQ
 
 from openwpm import mp_logger
 from openwpm.command_sequence import CommandSequence
@@ -30,7 +31,6 @@ from openwpm.storage.storage_providers import (
     UnstructuredStorageProvider,
 )
 from openwpm.task_manager import TaskManager
-from openwpm.utilities import rediswq
 
 # Permanent: ignoring the old name would silently change what is recorded.
 if "COOKIE_INSTRUMENT" in os.environ:
@@ -192,9 +192,11 @@ if SENTRY_DSN:
     # to compare error frequencies to crawl worker instance count)
     sentry_sdk.capture_message("Crawl worker started")
 
-job_queue = rediswq.RedisWQ(
-    name=REDIS_QUEUE_NAME, host=REDIS_HOST, max_retries=MAX_JOB_RETRIES
-)
+queue_logger = logging.getLogger("rediswq")
+queue_logger.setLevel(manager.logger.level)
+for handler in manager.logger.handlers:
+    queue_logger.addHandler(handler)
+job_queue = RedisWQ(name=REDIS_QUEUE_NAME, host=REDIS_HOST, max_retries=MAX_JOB_RETRIES)
 
 unsaved_jobs: List[bytes] = list()
 unsaved_jobs_lock = Lock()
@@ -218,7 +220,7 @@ def on_shutdown(signum: int, _: Optional[FrameType]) -> None:
 def get_job_completion_callback(
     logger: logging.Logger,
     unsaved_jobs_lock: Lock,
-    job_queue: rediswq.RedisWQ,
+    job_queue: RedisWQ,
     job: bytes,
 ) -> Callable[[bool], None]:
     def callback(success: bool) -> None:

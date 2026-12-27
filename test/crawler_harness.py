@@ -65,6 +65,7 @@ class FakeQueue:
         self.checks_since_renewal += 1
         if self.processing and self.checks_since_renewal > 40:
             event("lease_expired", job=self.processing.pop().decode())
+            logging.getLogger("rediswq").debug("Message of the queue")
 
     def renew_lease(self, job: bytes, lease_secs: int) -> bool:
         event("renewal", job=job.decode())
@@ -132,6 +133,8 @@ class FakeManager:
             ],
         )
         self.logger = logging.getLogger("openwpm")
+        self.logger.setLevel(logging.DEBUG)
+        self.logger.addHandler(logging.StreamHandler())
         self.closing = False
         self.lock = threading.Lock()
         self.pending: list[Any] = []
@@ -167,7 +170,7 @@ class FakeManager:
 
 with (
     mock.patch("openwpm.task_manager.TaskManager", FakeManager),
-    mock.patch("openwpm.utilities.rediswq.RedisWQ", FakeQueue),
+    mock.patch("rediswq.RedisWQ", FakeQueue),
     mock.patch("time.sleep", sleep),
     mock.patch("time.monotonic", lambda: FakeManager.monotonic),
 ):

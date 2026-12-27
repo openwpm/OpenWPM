@@ -163,6 +163,7 @@ def test_hung_crawler_gives_up_its_leases(crawl: Crawl) -> None:
 
 def test_lease_ends_if_the_visit_is_never_reported(crawl: Crawl) -> None:
     result = crawl(JOB, scenario="callback_is_lost")
+    assert result.stderr.count("Message of the queue") == 1
     assert result.returncode == 0, result.stderr
     assert [e["job"] for e in result.named("lease_expired")] == [JOB]
     assert result.stderr.count("Crawler hangs") == 1
