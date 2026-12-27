@@ -331,6 +331,17 @@ parameter to a directory where the browser profile should be saved. The profile
 will be automatically saved when `TaskManager::close` is called or when a
 platform-level crash occurs.
 
+**Browser command:** `CommandSequence.dump_profile(tar_path, close_webdriver=True)`
+quits Firefox and saves the profile once everything is on disk. Make it the last
+command of the sequence. If Firefox does not shut down cleanly or the profile
+cannot be archived, the command fails and saves nothing. An older archive at
+`tar_path` then stays there, so check the `command_status` in `crawl_history`.
+A dump that is killed, e.g. by its timeout, can leave a `.partial` file, which can
+be deleted.
+
+With `close_webdriver=False`, the default, Firefox keeps running and the archive
+can lack the latest changes, such as cookies, localStorage and preferences.
+
 #### Load a profile
 
 To load a profile, specify the `seed_tar` browser parameter in the browser

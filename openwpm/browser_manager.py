@@ -23,6 +23,7 @@ from .command_sequence import CommandSequence
 from .commands.browser_commands import FinalizeCommand
 from .commands.profile_commands import dump_profile
 from .commands.types import BaseCommand, ShutdownSignal
+from .commands.utils.firefox_profile import is_checkpointed
 from .commands.utils.webdriver_utils import parse_neterror
 from .config import BrowserParamsInternal, ManagerParamsInternal
 from .deploy_browsers import deploy_firefox
@@ -690,6 +691,12 @@ class BrowserManagerHandle:
             )
             tar_path = self.browser_params.profile_archive_dir / "profile.tar.gz"
             assert self.current_profile_path is not None
+            if not is_checkpointed(self.current_profile_path):
+                self.logger.error(
+                    "BROWSER %i: Firefox did not shut down cleanly, the archived "
+                    "profile may lack the latest changes",
+                    self.browser_id,
+                )
             dump_profile(
                 browser_profile_path=self.current_profile_path,
                 tar_path=tar_path,

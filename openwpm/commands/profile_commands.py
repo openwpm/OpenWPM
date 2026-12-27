@@ -9,7 +9,7 @@ from openwpm.config import BrowserParamsInternal, ManagerParamsInternal
 from ..errors import ProfileLoadError
 from ..socket_interface import ClientSocket
 from .types import BaseCommand
-from .utils.firefox_profile import sleep_until_sqlite_checkpoint
+from .utils.firefox_profile import quit_firefox
 
 logger = logging.getLogger("openwpm")
 
@@ -25,43 +25,41 @@ def dump_profile(
     Should only be called when the browser is closed, to prevent
     database corruption in the archived profile (see section 1.2
     of https://www.sqlite.org/howtocorrupt.html).
+
+    If it fails, an existing file at tar_path is left alone.
     """
     assert browser_params.browser_id is not None
 
     # Creating the folders if need be
     tar_path.parent.mkdir(exist_ok=True, parents=True)
 
-    # see if this file exists first
-    # if it does, delete it before we try to save the current session
-    if tar_path.exists():
-        tar_path.unlink()
-
-    # backup and tar profile
-    if compress:
-        tar = tarfile.open(tar_path, "w:gz", errorlevel=1)
-    else:
-        tar = tarfile.open(tar_path, "w", errorlevel=1)
     logger.debug(
         "BROWSER %i: Backing up full profile from %s to %s"
         % (browser_params.browser_id, browser_profile_path, tar_path)
     )
-
-    tar.add(browser_profile_path, arcname="")
-    archived_items = tar.getnames()
-    tar.close()
-
     required_items = [
         "cookies.sqlite",  # cookies
         "places.sqlite",  # history
         "storage.sqlite",  # localStorage
     ]
-    for item in required_items:
-        if item not in archived_items:
-            logger.critical(
-                "BROWSER %i: %s NOT FOUND IN profile folder"
-                % (browser_params.browser_id, item)
-            )
-            raise RuntimeError("Profile dump not successful")
+    # What a killed process leaves behind must not look like an archive
+    partial_path = tar_path.with_name(
+        f"{tar_path.name}.{browser_params.browser_id}.partial"
+    )
+    try:
+        with tarfile.open(partial_path, "w:gz" if compress else "w") as tar:
+            tar.add(browser_profile_path, arcname="")
+            archived_items = tar.getnames()
+        for item in required_items:
+            if item not in archived_items:
+                logger.critical(
+                    "BROWSER %i: %s NOT FOUND IN profile folder"
+                    % (browser_params.browser_id, item)
+                )
+                raise RuntimeError("Profile dump not successful")
+        partial_path.replace(tar_path)
+    finally:
+        partial_path.unlink(missing_ok=True)
 
 
 class DumpProfileCommand(BaseCommand):
@@ -90,10 +88,14 @@ class DumpProfileCommand(BaseCommand):
         extension_socket: ClientSocket,
     ) -> None:
         assert browser_params.profile_path is not None
-        # if this is a dump on close, close the webdriver and wait for checkpoint
         if self.close_webdriver:
-            webdriver.close()
-            sleep_until_sqlite_checkpoint(browser_params.profile_path)
+            try:
+                quit_firefox(webdriver, browser_params.profile_path)
+            except Exception as e:
+                raise RuntimeError(
+                    "Firefox did not shut down cleanly, its profile was not saved "
+                    f"to {self.tar_path}"
+                ) from e
 
         dump_profile(
             browser_params.profile_path,
