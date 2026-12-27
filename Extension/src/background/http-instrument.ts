@@ -2,6 +2,7 @@ import { logRejection } from "../lib/data-receiver";
 import { incrementedEventOrdinal } from "../lib/extension-session-event-ordinal";
 import { extensionSessionUuid } from "../lib/extension-session-uuid";
 import { HttpPostParser, ParsedPostRequest } from "../lib/http-post-parser";
+import { isFromExtension } from "../lib/is-from-extension";
 import { goesToServiceWorker, OpenRequests } from "../lib/open-requests";
 import { PendingRequest } from "../lib/pending-request";
 import { ResponseBodyListener } from "../lib/response-body-listener";
@@ -87,15 +88,6 @@ export class HttpInstrument {
   public run(crawlID: number, saveContentOption: SaveContentOption) {
     const filter: RequestFilter = { urls: ["<all_urls>"], types: allTypes };
 
-    const requestStemsFromExtension = (details: {
-      originUrl?: string;
-    }): boolean => {
-      return (
-        !!details.originUrl &&
-        details.originUrl.indexOf("moz-extension://") > -1
-      );
-    };
-
     /*
      * Attach handlers to event listeners
      */
@@ -105,7 +97,7 @@ export class HttpInstrument {
     ) => {
       const blockingResponseThatDoesNothing: BlockingResponse = {};
       // Ignore requests made by extensions
-      if (requestStemsFromExtension(details)) {
+      if (isFromExtension(details)) {
         return blockingResponseThatDoesNothing;
       }
       const pendingRequest = this.openRequests.get(details.requestId);
@@ -133,7 +125,7 @@ export class HttpInstrument {
       // part of the upstream @types definition.
       const details = baseDetails as WebRequestOnBeforeSendHeadersEventDetails;
       // Ignore requests made by extensions
-      if (requestStemsFromExtension(details)) {
+      if (isFromExtension(details)) {
         return;
       }
       const pendingRequest = this.openRequests.get(details.requestId);
@@ -159,7 +151,7 @@ export class HttpInstrument {
       details: browser.webRequest._OnBeforeRedirectDetails,
     ) => {
       // Ignore requests made by extensions
-      if (requestStemsFromExtension(details)) {
+      if (isFromExtension(details)) {
         return;
       }
       if (goesToServiceWorker(details)) {
@@ -182,7 +174,7 @@ export class HttpInstrument {
 
     const onCompleted = (details: browser.webRequest._OnCompletedDetails) => {
       // Ignore requests made by extensions
-      if (requestStemsFromExtension(details)) {
+      if (isFromExtension(details)) {
         return;
       }
       const responseBodyListener = this.responseBodyListeners.get(

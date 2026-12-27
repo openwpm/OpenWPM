@@ -1,4 +1,5 @@
 import { DataReceiver, logRejection } from "../lib/data-receiver";
+import { isFromExtension } from "../lib/is-from-extension";
 import { OpenRequests } from "../lib/open-requests";
 import { DnsResolved } from "../schema";
 import { allTypes } from "./http-instrument";
@@ -28,23 +29,12 @@ export class DnsInstrument {
   public run(crawlID: number) {
     const filter: RequestFilter = { urls: ["<all_urls>"], types: allTypes };
 
-    const requestStemsFromExtension = (
-      details:
-        WebRequestOnHeadersReceivedDetails | WebRequestOnErrorOccurredDetails,
-    ) => {
-      return (
-        details.originUrl &&
-        details.originUrl.includes("moz-extension://") &&
-        details.originUrl.includes("fakeRequest")
-      );
-    };
-
     /*
      * Attach handlers to event listeners
      */
     const onHeadersReceived = (details: WebRequestOnHeadersReceivedDetails) => {
       // Ignore requests made by extensions
-      if (requestStemsFromExtension(details)) {
+      if (isFromExtension(details)) {
         return;
       }
 
@@ -59,7 +49,7 @@ export class DnsInstrument {
 
     const onErrorOccurred = (details: WebRequestOnErrorOccurredDetails) => {
       // Ignore requests made by extensions
-      if (requestStemsFromExtension(details)) {
+      if (isFromExtension(details)) {
         return;
       }
 
