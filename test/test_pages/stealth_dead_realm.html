@@ -143,9 +143,27 @@ async function popupClosed() {
     await later("popup_closed", O);
 }
 
+// An image runs no script, so nothing is recorded while the frame exists.
+async function firstRecordAfterRemoval() {
+    const f = frame("shared/test_image.png");
+    await loadOf(f);
+    const id = innerWindowIdForTest(f.contentWindow);
+    const { toDataURL } = f.contentWindow.HTMLCanvasElement.prototype;
+    f.contentWindow.history.pushState(null, "", "?dead_unread_pushed");
+    f.remove();
+    const start = performance.now();
+    while (!isNukedForTest(id) && performance.now() - start < NUKE_TIMEOUT_MS) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    // Before that, the window could still supply its address.
+    if (isNukedForTest(id)) {
+        toDataURL.call(document.createElement("canvas"), "image/png", "dead_unread");
+    }
+}
+
 window.addEventListener("load", async () => {
     await unopened();
-    await Promise.all([loadedRemoved(), navigated(), navigatedCrossSite(), popupClosed()]);
+    await Promise.all([firstRecordAfterRemoval(), loadedRemoved(), navigated(), navigatedCrossSite(), popupClosed()]);
     results.setAttribute("data-results", JSON.stringify(R));
 });
 </script>

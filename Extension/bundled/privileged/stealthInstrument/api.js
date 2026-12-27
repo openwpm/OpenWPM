@@ -104,7 +104,7 @@ function attributeUnknown(data, senderPid) {
  * being called.
  */
 function resolveSender(data, senderPid, extension) {
-  const sender = { tab: null, frameId: 0, url: data.documentUrl || "" };
+  const sender = { tab: null, frameId: 0, url: data.documentUrl };
   try {
     let attribution = attributions.get(data.innerWindowId);
     if (!attribution) {
@@ -211,6 +211,7 @@ async function enable(context, settings) {
       // including the uncommitted initial about:blank that content
       // scripts skip.
       observers: ["content-document-global-created"],
+      events: { pagehide: { capture: true, createActor: false } },
     },
     allFrames: true,
     // Web content runs in untrusted content processes; without this

@@ -47,6 +47,15 @@ ChromeUtils.compileScript(REALM_SCRIPT)
   );
 
 export class OpenWPMStealthChild extends JSWindowActorChild {
+  #realm = null;
+
+  /** `pagehide`: the last chance to read the address of a document. */
+  handleEvent() {
+    if (this.#realm) {
+      documentUrl(this.#realm);
+    }
+  }
+
   observe(subject, topic) {
     if (topic !== "content-document-global-created") {
       return;
@@ -83,8 +92,9 @@ export class OpenWPMStealthChild extends JSWindowActorChild {
     const realm = {
       win,
       global: win.Object,
-      url: "",
-      innerWindowId: 0,
+      // Unknown yet: a document still shows about:blank while it is created.
+      url: undefined,
+      innerWindowId: win.windowGlobalChild?.innerWindowId ?? 0,
       browsingContextId: browsingContext?.id ?? 0,
       topBrowsingContextId: browsingContext?.top?.id ?? 0,
       // Of a frame only. Its top-level document stays the same, except that a
@@ -147,10 +157,11 @@ export class OpenWPMStealthChild extends JSWindowActorChild {
     } else {
       Services.scriptloader.loadSubScript(REALM_SCRIPT, sandbox);
     }
-    // Reads the window global id while it is certainly this realm's.
-    documentUrl(realm);
+    this.#realm = realm;
     if (verbose()) {
-      console.log("OpenWPM: realm instrumented url=" + documentUrl(realm));
+      console.log(
+        "OpenWPM: realm instrumented url=" + win.document.documentURI,
+      );
     }
   }
 }
