@@ -20,6 +20,7 @@
     "noImplicitReturns": true /* Report error when not all code paths in function return a value. */,
     "noFallthroughCasesInSwitch": true /* Report errors for fallthrough cases in switch statement. */,
     "noImplicitOverride": true /* Require `override` on members that override a base class. */,
+    "noUncheckedIndexedAccess": true /* Reading an index may give undefined. */,
     "noPropertyAccessFromIndexSignature": true /* Require brackets for keys the type does not declare. */,
     "allowUnreachableCode": false /* Report unreachable code instead of dropping it. */,
 

@@ -237,13 +237,11 @@ export function getInstrumentJS(
 
   function updateCounterAndCheckIfOver(scriptUrl: string, symbol: string) {
     const key = scriptUrl + "|" + symbol;
-    if (key in logCounter && logCounter[key] >= maxLogCount) {
+    const count = logCounter[key] ?? 0;
+    if (count >= maxLogCount) {
       return true;
-    } else if (!(key in logCounter)) {
-      logCounter[key] = 1;
-    } else {
-      logCounter[key] += 1;
     }
+    logCounter[key] = count + 1;
     return false;
   }
 
@@ -376,13 +374,13 @@ export function getInstrumentJS(
     return stack;
   }
 
-  // from http://stackoverflow.com/a/5202185
-  const rsplit = function (source: string, sep: string, maxsplit: number) {
-    const split = source.split(sep);
-    return maxsplit
-      ? [split.slice(0, -maxsplit).join(sep)].concat(split.slice(-maxsplit))
-      : split;
-  };
+  // Splits LOCATION:LINE_NO:COLUMN_NO, whose location may contain ":" too.
+  function splitPosition(frame: string) {
+    const parts = frame.split(":");
+    const columnNo = parts.pop() ?? "";
+    const lineNo = parts.pop() ?? "";
+    return { location: parts.join(":"), lineNo, columnNo };
+  }
 
   // A fixed list, as names may contain e.g. "@npm:".
   const URL_SCHEMES = [
@@ -443,7 +441,7 @@ export function getInstrumentJS(
       let scriptUrl = "";
       let scriptLocEval = ""; // for eval or Function calls
       // Line and column first, so that their ":" cannot complete a scheme.
-      const [location, lineNo, columnNo] = rsplit(callSite, ":", 2);
+      const { location, lineNo, columnNo } = splitPosition(callSite);
       const at = indexOfUrlSeparator(location);
       if (at === -1) {
         return empty_context;

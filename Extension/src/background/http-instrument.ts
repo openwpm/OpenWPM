@@ -360,13 +360,11 @@ export class HttpInstrument {
       // Url of the top-level document itself.
       return details.url;
     }
-    if (details.frameAncestors?.length) {
-      // In case of nested frames, retrieve url from top-most ancestor.
-      return details.frameAncestors[details.frameAncestors.length - 1].url;
-    }
+    // In case of nested frames, retrieve url from top-most ancestor.
     // If frameAncestors == [], request comes from the top-level-document.
     // If frameAncestors == undefined, e.g. from a service worker: https://bugzilla.mozilla.org/show_bug.cgi?id=1470537#c13
-    return details.documentUrl;
+    const topFrame = details.frameAncestors?.slice(-1)[0];
+    return topFrame ? topFrame.url : details.documentUrl;
   }
 
   private async onBeforeRedirectHandler(

@@ -183,7 +183,9 @@ export class JavascriptInstrument {
     if (firstSender && !this.firstSenders.has(documentKey)) {
       if (this.firstSenders.size >= MAX_FIRST_SENDERS) {
         const [oldest] = this.firstSenders.keys();
-        this.firstSenders.delete(oldest);
+        if (oldest !== undefined) {
+          this.firstSenders.delete(oldest);
+        }
       }
       this.firstSenders.set(documentKey, firstSender);
     }
