@@ -1,5 +1,4 @@
 import logging
-import os
 import pickle
 import threading
 import time
@@ -15,17 +14,13 @@ from openwpm.config import (
     BrowserParamsInternal,
     ManagerParams,
     ManagerParamsInternal,
-    validate_crawl_configs,
+    prepare_params,
 )
 
 from .browser_manager import BrowserManagerHandle
 from .command_sequence import CommandSequence
 from .deploy_browsers.deploy_firefox import check_extension
 from .errors import BrowserCrashError, CommandExecutionError, ConfigError
-from .js_instrumentation import (
-    clean_js_instrumentation_settings,
-    clean_stealth_js_instrumentation_settings,
-)
 from .mp_logger import MPLogger
 from .storage.storage_controller import StorageControllerHandle
 from .storage.storage_providers import (
@@ -75,7 +70,11 @@ class TaskManager:
             Keyword arguments to pass to MPLogger on initialization.
         """
 
-        validate_crawl_configs(manager_params_temp, browser_params_temp)
+        if not browser_params_temp:
+            raise ConfigError("A TaskManager needs at least one browser.")
+        manager_params, browser_params = prepare_params(
+            manager_params_temp, browser_params_temp
+        )
         if unstructured_storage_provider is None and any(
             params.storage_instrument and params.storage_value_inline_limit is not None
             for params in browser_params_temp
@@ -92,42 +91,12 @@ class TaskManager:
                 "BrowserParams.save_content requires an unstructured storage provider."
             )
         check_extension()
-        manager_params = ManagerParamsInternal.from_dict(manager_params_temp.to_dict())
-        browser_params = [
-            BrowserParamsInternal.from_dict(bp.to_dict()) for bp in browser_params_temp
-        ]
-
-        manager_params.screenshot_path = manager_params.data_directory / "screenshots"
-
-        manager_params.source_dump_path = manager_params.data_directory / "sources"
 
         self.manager_params: ManagerParamsInternal = manager_params
         self.browser_params: List[BrowserParamsInternal] = browser_params
         self._logger_kwargs = logger_kwargs
 
-        # Create data directories if they do not exist
-        if not os.path.exists(manager_params.screenshot_path):
-            os.makedirs(manager_params.screenshot_path)
-        if not os.path.exists(manager_params.source_dump_path):
-            os.makedirs(manager_params.source_dump_path)
-
         self.num_browsers = manager_params.num_browsers
-
-        # Parse and flesh out js_instrument_settings
-        for a_browsers_params in self.browser_params:
-            js_settings = a_browsers_params.js_instrument_settings
-            cleaned_js_settings = clean_js_instrumentation_settings(js_settings)
-            a_browsers_params.cleaned_js_instrument_settings = cleaned_js_settings
-            # A custom stealth surface is optional; when None the extension uses
-            # its bundled default (Extension/src/stealth/settings.ts). Only
-            # validate it when stealth is actually enabled — a custom surface
-            # left on a browser with stealth off is inert and must not be
-            # processed.
-            stealth_settings = a_browsers_params.stealth_js_instrument_settings
-            if a_browsers_params.stealth_js_instrument and stealth_settings is not None:
-                a_browsers_params.cleaned_stealth_js_instrument_settings = (
-                    clean_stealth_js_instrumentation_settings(stealth_settings)
-                )
 
         # Flow control
         self.closing = False
@@ -213,20 +182,12 @@ class TaskManager:
         self, browser_params: List[BrowserParamsInternal]
     ) -> List[BrowserManagerHandle]:
         """initialize the browser classes, each with its unique set of params"""
-        browsers = list()
-        for i in range(self.num_browsers):
-            browser_params[i].browser_id = (
-                self.storage_controller_handle.get_next_browser_id()
+        return [
+            BrowserManagerHandle(
+                self.manager_params, params, self.storage_controller_handle.sock
             )
-            browsers.append(
-                BrowserManagerHandle(
-                    self.manager_params,
-                    browser_params[i],
-                    self.storage_controller_handle.sock,
-                )
-            )
-
-        return browsers
+            for params in browser_params
+        ]
 
     def _launch_browsers(self) -> None:
         """launch each browser manager process / browser"""

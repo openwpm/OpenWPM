@@ -1,3 +1,4 @@
+import random
 import tempfile
 from dataclasses import dataclass, field
 from json import JSONEncoder
@@ -18,6 +19,10 @@ from dataclasses_json import DataClassJsonMixin
 from dataclasses_json import config as DCJConfig
 
 from .errors import ConfigError
+from .js_instrumentation import (
+    clean_js_instrumentation_settings,
+    clean_stealth_js_instrumentation_settings,
+)
 from .types import BrowserId
 
 BOOL_TYPE_VALIDATION_LIST = [True, False]
@@ -470,6 +475,39 @@ def validate_crawl_configs(
             "as manager_params.num_browsers. Make sure you are assigning number of browsers "
             "to be used to manager_params.num_browsers in your entry file"
         )
+
+
+def prepare_params(
+    manager_params: ManagerParams, browser_params: List[BrowserParams]
+) -> Tuple[ManagerParamsInternal, List[BrowserParamsInternal]]:
+    """Validates the parameters, completes copies of them and creates the data
+    directories. The addresses of the storage controller and the logger are
+    still missing afterwards."""
+    validate_crawl_configs(manager_params, browser_params)
+    manager = ManagerParamsInternal.from_dict(manager_params.to_dict())
+    browsers = [BrowserParamsInternal.from_dict(bp.to_dict()) for bp in browser_params]
+
+    manager.screenshot_path = manager.data_directory / "screenshots"
+    manager.source_dump_path = manager.data_directory / "sources"
+    manager.screenshot_path.mkdir(parents=True, exist_ok=True)
+    manager.source_dump_path.mkdir(parents=True, exist_ok=True)
+
+    for browser in browsers:
+        # Parquet's partitioned dataset reader only supports integer partition
+        # columns up to 32 bits.
+        browser.browser_id = BrowserId(random.getrandbits(32))
+        browser.cleaned_js_instrument_settings = clean_js_instrumentation_settings(
+            browser.js_instrument_settings
+        )
+        # None selects the extension's bundled default
+        # (Extension/src/stealth/settings.ts). With stealth off, a custom
+        # surface is inert and must not be processed.
+        stealth_settings = browser.stealth_js_instrument_settings
+        if browser.stealth_js_instrument and stealth_settings is not None:
+            browser.cleaned_stealth_js_instrument_settings = (
+                clean_stealth_js_instrumentation_settings(stealth_settings)
+            )
+    return manager, browsers
 
 
 class ConfigEncoder(JSONEncoder):

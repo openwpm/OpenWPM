@@ -1,12 +1,16 @@
 """Test TaskManager functionality."""
 
 from contextlib import nullcontext as does_not_raise
+from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
 from openwpm.command_sequence import CommandSequence
 from openwpm.commands.types import BaseCommand
-from openwpm.errors import CommandExecutionError
+from openwpm.config import ManagerParams
+from openwpm.errors import CommandExecutionError, ConfigError
+from openwpm.task_manager import TaskManager
 
 from .conftest import FullConfig, TaskManagerCreator
 from .utilities import ServerUrls
@@ -20,6 +24,15 @@ def test_failure_limit_value(default_params):
     manager_params.failure_limit = 2
     # Test that the chosen value is not overwritten by the default
     assert manager_params.failure_limit == 2
+
+
+@pytest.mark.pyonly
+def test_task_manager_needs_a_browser(tmp_path: Path) -> None:
+    data_directory = tmp_path / "data"
+    manager_params = ManagerParams(num_browsers=0, data_directory=data_directory)
+    with pytest.raises(ConfigError, match="needs at least one browser"):
+        TaskManager(manager_params, [], Mock(), None)
+    assert not data_directory.exists()
 
 
 def test_failure_limit_exceeded(task_manager_creator, default_params):
