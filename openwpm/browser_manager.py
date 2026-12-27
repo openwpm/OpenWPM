@@ -33,6 +33,7 @@ from .errors import (
     ProfileLoadError,
 )
 from .socket_interface import ClientSocket
+from .storage.storage_controller import DataSocket
 from .storage.storage_providers import TableName
 from .types import BrowserId, VisitId
 from .utilities.multiprocess_utils import (
@@ -81,12 +82,14 @@ class BrowserManagerHandle:
     :param manager_params: are the TaskManager configuration settings.
     :param browser_params: are per-browser parameter settings (e.g. whether
         this browser is headless, etc.)
+    :param sock: takes the records of the visits.
     """
 
     def __init__(
         self,
         manager_params: ManagerParamsInternal,
         browser_params: BrowserParamsInternal,
+        sock: DataSocket,
     ) -> None:
         # Constants
         self._SPAWN_TIMEOUT = 120  # seconds
@@ -98,6 +101,7 @@ class BrowserManagerHandle:
         self.browser_id: BrowserId = browser_params.browser_id
         self.browser_params = browser_params
         self.manager_params = manager_params
+        self.sock = sock
 
         # Queues and process IDs for BrowserManager
 
@@ -348,7 +352,7 @@ class BrowserManagerHandle:
         """
         Sends CommandSequence to the BrowserManager one command at a time
         """
-        task_manager.sock.store_record(
+        self.sock.store_record(
             TableName("site_visits"),
             visit_id,
             {
@@ -441,7 +445,7 @@ class BrowserManagerHandle:
             else:
                 raise ValueError("Unknown browser status message %s" % status)
 
-            task_manager.sock.store_record(
+            self.sock.store_record(
                 TableName("crawl_history"),
                 visit_id,
                 {
@@ -460,7 +464,7 @@ class BrowserManagerHandle:
             )
 
             if command_status == "critical":
-                task_manager.sock.finalize_visit_id(
+                self.sock.finalize_visit_id(
                     success=False,
                     visit_id=visit_id,
                 )
@@ -479,9 +483,7 @@ class BrowserManagerHandle:
 
             if self.restart_required:
                 if not succeeded:  # The extension reports the success
-                    task_manager.sock.finalize_visit_id(
-                        success=False, visit_id=visit_id
-                    )
+                    self.sock.finalize_visit_id(success=False, visit_id=visit_id)
                 break
 
         self.logger.info(
@@ -551,7 +553,7 @@ class BrowserManagerHandle:
     ) -> None:
         try:
             # Ignored if the visit is finalized already
-            task_manager.sock.finalize_visit_id(success=False, visit_id=visit_id)
+            self.sock.finalize_visit_id(success=False, visit_id=visit_id)
             if task_manager.closing or self._count_failure(
                 task_manager, command_sequence
             ):

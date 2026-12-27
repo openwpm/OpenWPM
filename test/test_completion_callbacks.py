@@ -19,7 +19,7 @@ from openwpm.errors import CommandExecutionError
 from openwpm.storage import storage_controller
 from openwpm.storage.local_storage import LocalArrowProvider
 from openwpm.storage.sql_provider import SQLiteStorageProvider
-from openwpm.storage.storage_controller import DataSocket, StorageControllerHandle
+from openwpm.storage.storage_controller import StorageControllerHandle
 from openwpm.storage.storage_providers import StructuredStorageProvider, TableName
 from openwpm.task_manager import TaskManager
 from openwpm.types import BrowserId, VisitId
@@ -41,7 +41,6 @@ class Crawl:
         pipe = handle.completion_queue._writer.fileno()
         fcntl.fcntl(pipe, fcntl.F_SETPIPE_SZ, 4096)
         handle.launch()
-        assert handle.listener_address is not None
         assert isinstance(handle.storage_controller, Process)
         self.process = handle.storage_controller
 
@@ -52,7 +51,6 @@ class Crawl:
         manager.logger = logging.getLogger("openwpm")
         manager.logging_server = Mock()
         manager.storage_controller_handle = handle
-        manager.sock = DataSocket(handle.listener_address, "Test")
         manager.unsaved_command_sequences = {}
         manager.callback_thread = threading.Thread(
             target=manager._mark_command_sequences_complete, daemon=True
@@ -73,10 +71,11 @@ class Crawl:
             )
 
     def store_visits(self, visit_ids: List[VisitId]) -> None:
+        sock = self.manager.storage_controller_handle.sock
         for visit_id in visit_ids:
             data = {"browser_id": 1, "site_url": "https://example.com"}
-            self.manager.sock.store_record(TableName("site_visits"), visit_id, data)
-            self.manager.sock.finalize_visit_id(visit_id, True)
+            sock.store_record(TableName("site_visits"), visit_id, data)
+            sock.finalize_visit_id(visit_id, True)
 
     def close(self) -> None:
         closer = threading.Thread(target=self.manager.close, daemon=True)
@@ -135,6 +134,7 @@ def test_visits_are_saved_if_a_browser_cannot_be_closed(tmp_path: Path) -> None:
         BrowserParamsInternal(
             browser_id=BrowserId(1), profile_archive_dir=tmp_path / "archive"
         ),
+        Mock(),
     )
     # Lacks the files that dump_profile requires
     broken.current_profile_path = tmp_path / "profile"

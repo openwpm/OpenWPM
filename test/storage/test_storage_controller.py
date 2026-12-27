@@ -42,20 +42,16 @@ from test.storage.fixtures import dt_test_values
 def test_startup_and_shutdown(mp_logger: MPLogger, test_values: dt_test_values) -> None:
     test_table, visit_ids = test_values
     structured = MemoryStructuredProvider()
-    controller_handle = StorageControllerHandle(structured, None)
-    controller_handle.launch()
-    assert controller_handle.listener_address is not None
-    cs = DataSocket(controller_handle.listener_address, "Test")
-    for table, data in test_table.items():
-        visit_id = data["visit_id"]
-        cs.store_record(
-            table, visit_id, data
-        )  # cloning to avoid the modifications in store_record
+    with StorageControllerHandle(structured, None) as controller_handle:
+        cs = controller_handle.sock
+        for table, data in test_table.items():
+            visit_id = data["visit_id"]
+            cs.store_record(
+                table, visit_id, data
+            )  # cloning to avoid the modifications in store_record
 
-    for visit_id in visit_ids:
-        cs.finalize_visit_id(visit_id, True)
-    cs.close()
-    controller_handle.shutdown()
+        for visit_id in visit_ids:
+            cs.finalize_visit_id(visit_id, True)
 
     handle = structured.handle
     handle.poll_queue()
@@ -70,9 +66,7 @@ def test_arrow_provider(mp_logger: MPLogger, test_values: dt_test_values) -> Non
     structured = MemoryArrowProvider()
     controller_handle = StorageControllerHandle(structured, None)
     controller_handle.launch()
-
-    assert controller_handle.listener_address is not None
-    cs = DataSocket(controller_handle.listener_address, "Test")
+    cs = controller_handle.sock
 
     for table, data in test_table.items():
         visit_id = data["visit_id"]
@@ -80,7 +74,6 @@ def test_arrow_provider(mp_logger: MPLogger, test_values: dt_test_values) -> Non
 
     for visit_id in visit_ids:
         cs.finalize_visit_id(visit_id, True)
-    cs.close()
     controller_handle.shutdown()
 
     handle = structured.handle
@@ -101,8 +94,7 @@ def test_unencodable_string_is_stored(mp_logger: MPLogger, tmp_path: Path) -> No
     db = tmp_path / "crawl-data.sqlite"
     controller_handle = StorageControllerHandle(SQLiteStorageProvider(db), None)
     controller_handle.launch()
-    assert controller_handle.listener_address is not None
-    cs = DataSocket(controller_handle.listener_address, "Test")
+    cs = controller_handle.sock
     for visit_id, call_stack in [(1, "lone\ud800name"), (2, "after")]:
         cs.store_record(
             TableName("callstacks"),
@@ -110,7 +102,6 @@ def test_unencodable_string_is_stored(mp_logger: MPLogger, tmp_path: Path) -> No
             {"request_id": 1, "browser_id": 1, "call_stack": call_stack},
         )
         cs.finalize_visit_id(VisitId(visit_id), True)
-    cs.close()
     controller_handle.shutdown()
 
     rows = db_utils.query_db(
@@ -143,7 +134,7 @@ def test_records_after_finalize(
     controller_handle = StorageControllerHandle(structured, None)
     controller_handle.launch()
     assert controller_handle.listener_address is not None
-    first_sock = DataSocket(controller_handle.listener_address, "First")
+    first_sock = controller_handle.sock
     late_sock = DataSocket(controller_handle.listener_address, "Late")
     for visit_id, (success, _) in visits.items():
         first_sock.store_record(table, visit_id, {"browser_id": 1, "command": "early"})
@@ -154,7 +145,6 @@ def test_records_after_finalize(
         late_sock.store_record(table, visit_id, {"browser_id": 1, "command": "late"})
         if second_finalize:
             late_sock.finalize_visit_id(visit_id, not success)
-    first_sock.close()
     late_sock.close()
     controller_handle.shutdown()
 
@@ -502,6 +492,7 @@ def test_unread_statuses_do_not_block_exit(
     fcntl.fcntl(pipe, fcntl.F_SETPIPE_SZ, 4096)
     controller_handle.launch()
     time.sleep(3)
+    controller_handle.sock.close()
     controller_handle.shutdown_queue.put(SHUTDOWN_SIGNAL)
     process = controller_handle.storage_controller
     assert isinstance(process, Process)
@@ -571,8 +562,7 @@ def test_failed_message_does_not_end_the_connection(tmp_path: Path) -> None:
         LocalArrowProvider(tmp_path), FlakyProvider(tmp_path)
     )
     handle.launch()
-    assert handle.listener_address is not None
-    sock = DataSocket(handle.listener_address, "Test")
+    sock = handle.sock
     sock.socket.send(5)  # Malformed
     # Visit 3 refers to a file sent before
     for visit_id, content_hash, send in [
@@ -588,7 +578,6 @@ def test_failed_message_does_not_end_the_connection(tmp_path: Path) -> None:
         row = {"browser_id": 1, **COOKIE_CHANGE, "new_value_hash": content_hash}
         sock.store_record(TableName("storage_changes"), VisitId(visit_id), row)
         sock.finalize_visit_id(VisitId(visit_id), True)
-    sock.close()
     handle.shutdown()
     completed = handle.get_new_completed_visits()
     assert sorted(completed) == [

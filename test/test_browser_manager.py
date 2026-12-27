@@ -22,7 +22,7 @@ def test_profile_is_cleared_on_reset_or_excess_size(
     browser_params = BrowserParamsInternal(
         browser_id=BrowserId(1), maximum_profile_size=100
     )
-    handle = BrowserManagerHandle(ManagerParamsInternal(), browser_params)
+    handle = BrowserManagerHandle(ManagerParamsInternal(), browser_params, Mock())
     handle.current_profile_path = tmp_path
     handle.command_queue = Mock()
     handle.status_queue = Mock()
