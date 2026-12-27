@@ -95,27 +95,13 @@ unchanged; hardening (auth token / dropping dill on the wire) is tracked in
 | `StorageController.STATUS_UPDATE_INTERVAL` | 5s | Status push interval |
 | `StorageController.update_completion_queue` | 5s | Completion poll interval |
 | `_mark_command_sequences_complete` | 1s | Callback thread poll |
-| `BrowserManagerHandle.execute_command_sequence` | 2s | Post-sequence drain sleep |
+| `BrowserManagerHandle.drain` | 2s | Post-sequence drain sleep |
 | `FinalizeCommand.execute` | 5s, twice after a late window | Extension buffer drain |
 | `FinalizeCommand` in a `CommandSequence` | 30s | Closing the windows and the drain |
 | Watchdog | 10s | Check interval |
 | Process watchdog buffer | 300s | Avoid killing fresh browsers |
 
 ## Coupling Analysis
-
-### BrowserManagerHandle ↔ TaskManager
-
-`BrowserManagerHandle.execute_command_sequence` (in `openwpm/browser_manager.py`)
-takes a `TaskManager` reference and directly accesses these internal fields:
-
-- `task_manager.failure_status` — `dict`, set on critical errors
-- `task_manager.failure_count` — `int`, incremented on failures
-- `task_manager.threadlock` — `threading.Lock`
-- `task_manager.closing` — `bool`
-- `task_manager.failure_limit` — `int`
-
-This creates a circular dependency: `TaskManager` imports `BrowserManagerHandle`,
-and `BrowserManagerHandle` uses `TaskManager` (via `TYPE_CHECKING` forward ref).
 
 ### BaseCommand Coupling
 

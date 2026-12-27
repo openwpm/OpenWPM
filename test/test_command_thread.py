@@ -1,8 +1,11 @@
 import json
+import logging
 import os
+import signal
 import threading
+from functools import partial
 from pathlib import Path
-from typing import Any, Callable, Dict, Generator, List, Tuple, Type
+from typing import Any, Callable, Dict, Generator, List, Optional, Tuple, Type
 from unittest.mock import MagicMock, Mock
 
 import pytest
@@ -10,8 +13,13 @@ from multiprocess import Queue
 from selenium.common.exceptions import WebDriverException
 from selenium.webdriver import Firefox
 
-from openwpm.browser_manager import BrowserManager, BrowserManagerHandle
+from openwpm.browser_manager import (
+    BrowserManager,
+    BrowserManagerHandle,
+    CommandSequenceOutcome,
+)
 from openwpm.command_sequence import CommandSequence
+from openwpm.commands.browser_commands import FinalizeCommand
 from openwpm.commands.types import BaseCommand
 from openwpm.config import BrowserParamsInternal, ManagerParamsInternal
 from openwpm.errors import BrowserConfigError, InstrumentBlockedError
@@ -41,6 +49,10 @@ class LockError(Exception):
         self.lock = threading.Lock()
 
 
+def dns_error(*_: str) -> WebDriverException:
+    return WebDriverException("Reached error page: about:neterror?e=dnsNotFound&u=x.")
+
+
 class RaiseCommand(BaseCommand):
     def __init__(self, error: Callable[[str, str], Exception]) -> None:
         self.error = error
@@ -53,6 +65,33 @@ class RaiseCommand(BaseCommand):
         extension_socket: ClientSocket,
     ) -> None:
         raise self.error("the message", "the detail")
+
+
+class UnstorableCommand(RaiseCommand):
+    def __init__(self, error: Callable[[str, str], Exception]) -> None:
+        super().__init__(error)
+        self.data = {(1, 2): 3}  # json.dumps rejects the key
+
+
+class ExitingRepr:
+    def __repr__(self) -> str:
+        raise SystemExit
+
+
+class ExitingCommand(RaiseCommand):
+    def __init__(self, error: Callable[[str, str], Exception]) -> None:
+        super().__init__(error)
+        self.data = ExitingRepr()
+
+
+class OwnFinalizeCommand(FinalizeCommand):
+    pass
+
+
+class OwnCommandSequence(CommandSequence):
+    def get_commands_with_timeout(self) -> List[Tuple[BaseCommand, int]]:
+        commands = super().get_commands_with_timeout()
+        return [*commands[:-1], (OwnFinalizeCommand(sleep=0), 10)]
 
 
 class Browser:
@@ -74,15 +113,23 @@ class Browser:
         )
         # A graceful close waits 30 s for an answer when the process is dead
         monkeypatch.setattr(
-            self.handle, "close_browser_manager", self.handle.kill_browser_manager
+            self.handle,
+            "close_browser_manager",
+            lambda force=False: self.handle.kill_browser_manager(),
         )
-        self.task_manager = Mock(
-            closing=False,
-            failure_count=0,
-            failure_limit=5,
-            failure_status=None,
-            threadlock=threading.Lock(),
-        )
+        self.task_manager = manager = TaskManager.__new__(TaskManager)
+        manager.closing = False
+        manager.failure_count = 0
+        manager.failure_limit = 5
+        manager.failure_status = None
+        manager.threadlock = threading.Lock()
+        manager.logger = logging.getLogger("openwpm")
+        manager.browsers = [self.handle]
+        manager.storage_controller_handle = storage = Mock()
+        storage.get_next_visit_id.return_value = VisitId(7)
+        storage.get_most_recent_status.return_value = 0
+        self.restarts = Mock(wraps=self.handle.restart_browser_manager)
+        monkeypatch.setattr(self.handle, "restart_browser_manager", self.restarts)
         assert self.handle.launch_browser_manager()
 
     def deploy(
@@ -105,10 +152,12 @@ class Browser:
         command_sequence = CommandSequence("https://example.com", reset=reset)
         for command in commands:
             command_sequence.append_command(command, timeout=10)
-        manager = self.task_manager
-        manager.storage_controller_handle.get_next_visit_id.return_value = VisitId(7)
-        TaskManager._start_thread(manager, self.handle, command_sequence).join(30)
+        self.task_manager._start_thread(self.handle, command_sequence).join(30)
         assert self.handle.ready()
+
+    def failure_type(self) -> Optional[str]:
+        status = self.task_manager.failure_status
+        return status["ErrorType"] if status else None
 
     def crawl_history(self) -> List[Dict[str, Any]]:
         return [
@@ -149,11 +198,18 @@ def test_command_error_is_recorded(browser: Browser, error: Type[Exception]) -> 
     assert browser.crawl_history()[-1]["command_status"] == "ok"
 
 
-def test_critical_error_reaches_the_user(browser: Browser) -> None:
-    browser.run(RaiseCommand(TwoArgumentConfigError))
-    assert browser.crawl_history()[-1]["command_status"] == "critical"
+@pytest.mark.parametrize("command", [RaiseCommand, UnstorableCommand, ExitingCommand])
+def test_critical_error_reaches_the_user(
+    browser: Browser, command: Type[RaiseCommand]
+) -> None:
+    browser.run(command(TwoArgumentConfigError))
+    statuses = [row["command_status"] for row in browser.crawl_history()]
+    assert statuses == (["ok", "critical"] if command is RaiseCommand else ["ok"])
+    finalize = browser.sock.finalize_visit_id
+    finalize.assert_called_once_with(success=False, visit_id=7)
+    browser.restarts.assert_not_called()
     with pytest.raises(BrowserConfigError, match="the message"):
-        TaskManager._check_failure_status(browser.task_manager)
+        browser.task_manager._check_failure_status()
 
 
 def test_blocked_instrument_does_not_restart_the_browser(browser: Browser) -> None:
@@ -198,8 +254,7 @@ def test_browser_restarts_after_unexpected_error(browser: Browser, reset: bool) 
 def test_crawl_stops_if_the_browser_cannot_restart(failing_thread: Browser) -> None:
     failing_thread.deploy_error.set()
     failing_thread.run()
-    status = failing_thread.task_manager.failure_status
-    assert status["ErrorType"] == "ExceedLaunchFailureLimit"
+    assert failing_thread.failure_type() == "ExceedLaunchFailureLimit"
     assert failing_thread.handle.restart_required
 
 
@@ -236,8 +291,7 @@ def test_memory_limit_does_not_fail_a_finished_visit(browser: Browser) -> None:
 def test_crawl_stops_after_too_many_unexpected_errors(failing_thread: Browser) -> None:
     failing_thread.task_manager.failure_limit = 0
     failing_thread.run()
-    status = failing_thread.task_manager.failure_status
-    assert status["ErrorType"] == "ExceedCommandFailureLimit"
+    assert failing_thread.failure_type() == "ExceedCommandFailureLimit"
 
 
 def test_repeated_unexpected_errors_stop_the_crawl(failing_thread: Browser) -> None:
@@ -245,11 +299,235 @@ def test_repeated_unexpected_errors_stop_the_crawl(failing_thread: Browser) -> N
     failing_thread.run()
     assert failing_thread.task_manager.failure_count == 1
     failing_thread.run()
-    status = failing_thread.task_manager.failure_status
-    assert status["ErrorType"] == "ExceedCommandFailureLimit"
+    assert failing_thread.failure_type() == "ExceedCommandFailureLimit"
 
 
 def test_success_resets_the_failure_count(browser: Browser) -> None:
     browser.task_manager.failure_count = 3
     browser.run()
     assert browser.task_manager.failure_count == 0
+
+
+def test_dns_error_restarts_the_browser_without_counting(browser: Browser) -> None:
+    browser.task_manager.failure_count = 3
+    browser.run(RaiseCommand(dns_error))
+    assert browser.crawl_history()[-1]["command_status"] == "neterror"
+    browser.sock.finalize_visit_id.assert_called_once_with(success=False, visit_id=7)
+    browser.restarts.assert_called_once_with(clear_profile=False)
+    assert browser.task_manager.failure_count == 3
+
+
+def test_exceeded_limit_leaves_the_visit_to_the_shutdown(browser: Browser) -> None:
+    browser.task_manager.failure_limit = 0
+    browser.run(RaiseCommand(ValueError))
+    assert browser.failure_type() == "ExceedCommandFailureLimit"
+    browser.sock.finalize_visit_id.assert_not_called()
+    browser.restarts.assert_not_called()
+
+
+def test_failure_is_counted_before_the_visit_is_finalized(browser: Browser) -> None:
+    manager = browser.task_manager
+    counts = []
+
+    def finalize(**_: Any) -> None:
+        counts.append(manager.failure_count)
+        if len(counts) == 1:
+            raise OSError("broken socket")
+
+    browser.sock.finalize_visit_id.side_effect = finalize
+    browser.run(RaiseCommand(ValueError))
+    assert counts == [1, 1], "finalized again after the error"
+    assert manager.failure_count == 2
+    browser.restarts.assert_called_once_with(clear_profile=False)
+
+
+def test_failed_restart_stops_the_crawl(browser: Browser) -> None:
+    browser.restarts.side_effect = [False]
+    browser.task_manager.failure_count = 3
+    browser.run(reset=True)
+    browser.restarts.assert_called_once_with(clear_profile=True)
+    assert browser.failure_type() == "ExceedLaunchFailureLimit"
+    assert browser.task_manager.failure_count == 3
+
+
+def test_memory_limit_ends_a_running_visit(browser: Browser) -> None:
+    def exceed_limit(*_: Any) -> None:
+        browser.handle.restart_required = True
+
+    browser.task_manager.failure_count = 3
+    browser.sock.store_record.side_effect = exceed_limit
+    browser.run()
+    assert len(browser.crawl_history()) == 1
+    browser.sock.finalize_visit_id.assert_called_once_with(success=False, visit_id=7)
+    browser.restarts.assert_called_once_with(clear_profile=False)
+    assert browser.task_manager.failure_count == 3
+
+
+def test_closing_crawl_still_finalizes_a_failed_visit(browser: Browser) -> None:
+    def close(**_: Any) -> None:
+        browser.task_manager.closing = True
+
+    browser.sock.finalize_visit_id.side_effect = close
+    browser.run(RaiseCommand(ValueError))
+    browser.sock.finalize_visit_id.assert_called_once_with(success=False, visit_id=7)
+    browser.restarts.assert_not_called()
+
+
+def test_browser_works_without_a_task_manager(browser: Browser) -> None:
+    handle, finalize = browser.handle, browser.sock.finalize_visit_id
+    failing = CommandSequence("https://example.com")
+    failing.append_command(RaiseCommand(ValueError), timeout=10)
+    outcome = handle.execute_command_sequence(failing, VisitId(1))
+    assert (outcome.completed, outcome.failed_status) == (False, "error")
+    assert outcome.error == browser.crawl_history()[-1]["error"]
+    assert handle.restart_if_required()
+    finalize.assert_called_once_with(success=False, visit_id=1)
+    browser.restarts.assert_called_once_with(clear_profile=False)
+
+    sequence = CommandSequence("https://example.com")
+    outcome = handle.execute_command_sequence(sequence, VisitId(2))
+    assert outcome == CommandSequenceOutcome(completed=True)
+    assert handle.restart_if_required()
+    finalize.assert_called_once()
+    browser.restarts.assert_called_once()
+
+
+@pytest.mark.parametrize("fails", ["row", "status"])
+def test_browser_restarts_after_an_exception(browser: Browser, fails: str) -> None:
+    handle, finalize = browser.handle, browser.sock.finalize_visit_id
+    assert handle.status_queue is not None
+    failing = CommandSequence("https://example.com")
+    if fails == "row":
+        failing.append_command(UnstorableCommand(ValueError), timeout=10)
+    else:
+        handle.status_queue.put(("UNKNOWN",))
+    with pytest.raises((TypeError, ValueError)):
+        handle.execute_command_sequence(failing, VisitId(1))
+    assert handle.restart_if_required()
+    finalize.assert_called_once_with(success=False, visit_id=1)
+    browser.restarts.assert_called_once_with(clear_profile=False)
+
+    sequence = CommandSequence("https://example.com")
+    assert handle.execute_command_sequence(sequence, VisitId(2)).completed
+
+
+def test_failed_browser_has_to_be_restarted_first(
+    browser: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handle, finalize = browser.handle, browser.sock.finalize_visit_id
+    failing = CommandSequence("https://example.com")
+    failing.append_command(RaiseCommand(ValueError), timeout=10)
+    handle.execute_command_sequence(failing, VisitId(1))
+    rows = browser.sock.store_record.call_count
+
+    sequence = CommandSequence("https://example.com")
+
+    def assert_refused() -> None:
+        with pytest.raises(RuntimeError, match="restart_if_required"):
+            handle.execute_command_sequence(sequence, VisitId(2))
+
+    assert_refused()
+    handle.drain()
+    assert_refused()
+    with monkeypatch.context() as patch:
+        patch.setattr(handle, "launch_browser_manager", Mock(return_value=False))
+        assert not handle.restart_if_required()
+    assert_refused()
+    assert browser.sock.store_record.call_count == rows
+    assert handle.restart_if_required()
+    finalize.assert_called_once_with(success=False, visit_id=1)
+    assert handle.execute_command_sequence(sequence, VisitId(2)).completed
+
+
+def test_own_finalize_command_completes_the_visit(browser: Browser) -> None:
+    sequence = OwnCommandSequence("https://example.com")
+    browser.task_manager._start_thread(browser.handle, sequence).join(30)
+    assert browser.crawl_history()[-1]["command"] == "OwnFinalizeCommand"
+    browser.sock.finalize_visit_id.assert_not_called()
+    browser.restarts.assert_not_called()
+
+
+def test_exit_in_the_command_thread_counts_as_a_failure(browser: Browser) -> None:
+    browser.sock.store_record.side_effect = [None, SystemExit]
+    browser.run()
+    browser.sock.finalize_visit_id.assert_called_once_with(success=False, visit_id=7)
+    browser.restarts.assert_called_once_with(clear_profile=False)
+    assert browser.task_manager.failure_count == 1
+    browser.sock.store_record.side_effect = None
+    browser.run()
+    assert browser.crawl_history()[-1]["command"] == "FinalizeCommand"
+
+
+def test_browser_drains_once_per_visit(
+    browser: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    drained = Mock()
+    monkeypatch.setattr("openwpm.browser_manager.time.sleep", drained)
+    browser.run()
+    drained.assert_called_once_with(2)
+
+
+def test_interrupted_crawl_finishes_the_visit(
+    browser: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manager = browser.task_manager
+    manager._storage_closed = threading.Event()
+    manager.logging_server = Mock()
+
+    def interrupt(_: float) -> None:
+        main_thread = threading.main_thread().ident
+        assert main_thread is not None
+        signal.pthread_kill(main_thread, signal.SIGINT)
+        poll = threading.Event()
+        for _attempt in range(1000):
+            if manager.closing:
+                break
+            poll.wait(0.01)
+
+    monkeypatch.setattr("openwpm.browser_manager.time.sleep", interrupt)
+    command_sequence = CommandSequence("https://example.com", blocking=True)
+    command_sequence.append_command(RaiseCommand(ValueError), timeout=10)
+    with pytest.raises(KeyboardInterrupt):
+        manager.execute_command_sequence(command_sequence)
+    manager.close()
+    assert browser.handle.ready()
+    browser.sock.finalize_visit_id.assert_called_once_with(success=False, visit_id=7)
+    browser.restarts.assert_not_called()
+
+
+def wait_and_return(
+    barrier: threading.Barrier, outcome: CommandSequenceOutcome, *_: Any
+) -> CommandSequenceOutcome:
+    barrier.wait(10)
+    return outcome
+
+
+@pytest.mark.parametrize("other_status", ["error", "critical"])
+def test_two_browsers_fail_together(browser: Browser, other_status: str) -> None:
+    manager = browser.task_manager
+    manager.failure_limit = 1 if other_status == "error" else 0
+    barrier = threading.Barrier(2)
+    handles, threads = [], []
+    for browser_id, status in enumerate(["error", other_status]):
+        outcome = CommandSequenceOutcome(completed=False, failed_status=status)
+        handle = Mock(browser_id=browser_id)
+        handle.execute_command_sequence.side_effect = partial(
+            wait_and_return, barrier, outcome
+        )
+        handles.append(handle)
+        sequence = CommandSequence("https://example.com")
+        threads.append(manager._start_thread(handle, sequence))
+    for thread in threads:
+        thread.join(10)
+
+    drained = sum(handle.drain.call_count for handle in handles)
+    if other_status == "error":
+        assert (manager.failure_count, drained) == (2, 1), "only one is over the limit"
+        assert browser.failure_type() == "ExceedCommandFailureLimit"
+    else:
+        assert (manager.failure_count, drained) == (1, 0)
+        handles[1].finalize_failed_visit.assert_called_once_with(7)
+        assert browser.failure_type() in (
+            "ExceedCommandFailureLimit",
+            "CriticalChildException",
+        )

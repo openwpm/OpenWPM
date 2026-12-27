@@ -17,7 +17,7 @@ from openwpm.config import (
     prepare_params,
 )
 
-from .browser_manager import BrowserManagerHandle
+from .browser_manager import BrowserManagerHandle, is_dns_error
 from .command_sequence import CommandSequence
 from .deploy_browsers.deploy_firefox import check_extension
 from .errors import BrowserCrashError, CommandExecutionError, ConfigError
@@ -27,6 +27,7 @@ from .storage.storage_providers import (
     StructuredStorageProvider,
     UnstructuredStorageProvider,
 )
+from .types import VisitId
 from .utilities.multiprocess_utils import kill_process_and_children
 from .utilities.platform_utils import get_configuration_string, get_version
 from .utilities.storage_watchdog import StorageLogger
@@ -403,13 +404,110 @@ class TaskManager:
             self.unsaved_command_sequences[visit_id] = command_sequence
 
         # Start command execution thread
-        args = (self, command_sequence, visit_id)
-        thread = threading.Thread(target=browser.run_command_sequence, args=args)
+        args = (browser, command_sequence, visit_id)
+        thread = threading.Thread(target=self._run_command_sequence, args=args)
         thread.name = f"BrowserManagerHandle-{browser.browser_id}"
         browser.command_thread = thread
         thread.daemon = True
         thread.start()
         return thread
+
+    def _run_command_sequence(
+        self,
+        browser: BrowserManagerHandle,
+        command_sequence: CommandSequence,
+        visit_id: VisitId,
+    ) -> None:
+        """Target of the command thread, where nobody would see an exception"""
+        try:
+            outcome = browser.execute_command_sequence(command_sequence, visit_id)
+            if outcome.failed_status == "critical":
+                self.failure_status = {
+                    "ErrorType": "CriticalChildException",
+                    "CommandSequence": command_sequence,
+                    "Exception": outcome.exception,
+                }
+                browser.finalize_failed_visit(visit_id)
+                return
+            if (
+                outcome.failed_status is not None
+                and not is_dns_error(outcome.failed_status, outcome.error)
+                and self._count_failure(browser, command_sequence)
+            ):
+                return
+
+            browser.drain()
+            if self.closing:
+                return
+            if not browser.restart_if_required(command_sequence.reset):
+                self.logger.critical(
+                    "BROWSER %i: Exceeded the maximum allowable consecutive "
+                    "browser launch failures. Setting failure_status."
+                    % browser.browser_id
+                )
+                self.failure_status = {
+                    "ErrorType": "ExceedLaunchFailureLimit",
+                    "CommandSequence": command_sequence,
+                }
+                return
+
+            # Only now, as the checks above can fail too
+            if outcome.completed:
+                with self.threadlock:
+                    self.failure_count = 0
+        except BaseException:  # sys.exit() would end only this thread
+            self.logger.error(
+                "BROWSER %i: Command thread failed, restarting the browser",
+                browser.browser_id,
+                exc_info=True,
+            )
+            self._recover_from_error(browser, command_sequence, visit_id)
+
+    def _recover_from_error(
+        self,
+        browser: BrowserManagerHandle,
+        command_sequence: CommandSequence,
+        visit_id: VisitId,
+    ) -> None:
+        try:
+            browser.finalize_failed_visit(visit_id)
+            if self.closing or self._count_failure(browser, command_sequence):
+                return
+            # Not restart_if_required, whose checks may be what failed
+            restarted = browser.restart_browser_manager(
+                clear_profile=command_sequence.reset
+            )
+        except BaseException:
+            self.logger.critical(
+                "BROWSER %i: Cannot recover. Setting failure_status.",
+                browser.browser_id,
+                exc_info=True,
+            )
+            restarted = False
+        if not restarted:
+            self.failure_status = {
+                "ErrorType": "ExceedLaunchFailureLimit",
+                "CommandSequence": command_sequence,
+            }
+
+    def _count_failure(
+        self, browser: BrowserManagerHandle, command_sequence: CommandSequence
+    ) -> bool:
+        """Returns whether the crawl has to stop because of too many failures"""
+        with self.threadlock:
+            self.failure_count += 1
+            exceeded_limit = self.failure_count > self.failure_limit
+        if exceeded_limit:
+            self.logger.critical(
+                "BROWSER %i: Command execution failure pushes failure "
+                "count above the allowable limit. Setting "
+                "failure_status." % browser.browser_id
+            )
+            self.failure_status = {
+                "ErrorType": "ExceedCommandFailureLimit",
+                "CommandSequence": command_sequence,
+            }
+        return exceeded_limit
 
     def _mark_command_sequences_complete(self) -> None:
         """Polls the storage controller for saved records
