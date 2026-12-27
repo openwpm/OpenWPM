@@ -1,8 +1,10 @@
 import atexit
 import logging
+import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from queue import SimpleQueue
 
@@ -129,7 +131,14 @@ def start_webext() -> None:
     server, thread, urls = start_server()
     command = ["npm", "start", "--"]
     command += ["--start-url", urls.base, "--firefox", get_firefox_binary_path()]
-    with subprocess.Popen(command, cwd=EXTENSION_DIR) as web_ext:
+    # On Ctrl+C, web-ext can leave part of its profile: it stops deleting, without
+    # an error, if Firefox removes the profile's lock file at the same time.
+    with (
+        tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir,
+        subprocess.Popen(
+            command, cwd=EXTENSION_DIR, env=os.environ | {"TMPDIR": tmpdir}
+        ) as web_ext,
+    ):
         try:
             exit_code = web_ext.wait()
         except KeyboardInterrupt:
