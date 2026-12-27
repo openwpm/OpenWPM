@@ -10,9 +10,10 @@ import tempfile
 import threading
 import time
 import traceback
+from dataclasses import dataclass
 from pathlib import Path
 from queue import Empty as EmptyQueue
-from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple, Type, Union
+from typing import Any, Dict, Optional, Tuple, Type, Union
 
 import psutil
 from multiprocess import Queue
@@ -46,9 +47,6 @@ from .utilities.storage_watchdog import profile_size_exceeds_max_size
 
 pickling_support.install()
 
-if TYPE_CHECKING:
-    from .task_manager import TaskManager
-
 
 def is_dns_error(command_status: str, error_text: Optional[str]) -> bool:
     """Return True when the failure is a DNS resolution error (NXDOMAIN).
@@ -72,6 +70,19 @@ def describe_exception(exc: BaseException) -> Tuple[str, str]:
     """
     message = traceback.format_exception(exc)[-1]
     return message, json.dumps(Traceback(exc.__traceback__).to_dict())
+
+
+@dataclass(frozen=True)
+class CommandSequenceOutcome:
+    completed: bool
+    """whether every command ran; the records are not saved yet"""
+    failed_status: Optional[str] = None
+    """command_status of the command that ended the visit. None if the visit
+    completed, or if the memory watchdog ended it"""
+    error: Optional[str] = None
+    """as in crawl_history"""
+    exception: Optional[bytes] = None
+    """pickled with its traceback, only if failed_status is "critical"."""
 
 
 class BrowserManagerHandle:
@@ -123,6 +134,9 @@ class BrowserManagerHandle:
         """indicates if the BrowserManager is new (to optimize restarts)"""
         self.restart_required: bool = False
         """indicates if the browser should be restarted"""
+        self._drained: bool = True
+        self._failed_visit: Optional[VisitId] = None
+        """visit after which the browser has not been restarted yet"""
 
         self.browser_manager: Optional[Process] = None
         """process that controls browser"""
@@ -258,7 +272,7 @@ class BrowserManagerHandle:
 
         return success
 
-    def restart_browser_manager(self, clear_profile=False):
+    def restart_browser_manager(self, clear_profile: bool = False) -> bool:
         """
         kill and restart the two worker processes
         <clear_profile> marks whether we want to wipe the old profile
@@ -272,8 +286,11 @@ class BrowserManagerHandle:
                 "BROWSER %i: Skipping restart since the browser "
                 "is a fresh instance already" % self.browser_id
             )
+            self.restart_required = False
+            self._failed_visit = None
             return True
 
+        self.restart_required = True  # Unless all of the below works
         self.close_browser_manager()
 
         # if crawl should be stateless we can clear profile
@@ -282,7 +299,11 @@ class BrowserManagerHandle:
             self.current_profile_path = None
             self.browser_params.recovery_tar = None
 
-        return self.launch_browser_manager()
+        if not self.launch_browser_manager():
+            return False
+        self.restart_required = False
+        self._failed_visit = None
+        return True
 
     def close_browser_manager(self, force: bool = False) -> None:
         """Attempt to close the webdriver and browser manager processes
@@ -344,15 +365,17 @@ class BrowserManagerHandle:
                 self.kill_browser_manager()
 
     def execute_command_sequence(
-        self,
-        # Quoting to break cyclic import, see https://stackoverflow.com/a/39757388
-        task_manager: "TaskManager",
-        command_sequence: CommandSequence,
-        visit_id: VisitId,
-    ) -> None:
+        self, command_sequence: CommandSequence, visit_id: VisitId
+    ) -> CommandSequenceOutcome:
         """
         Sends CommandSequence to the BrowserManager one command at a time
+
+        Call restart_if_required before the next one, also after an exception.
         """
+        if self._failed_visit is not None:
+            raise RuntimeError("Call restart_if_required after a failed visit")
+        self._drained = False
+        self._failed_visit = visit_id  # Until it completes
         self.sock.store_record(
             TableName("site_visits"),
             visit_id,
@@ -365,7 +388,6 @@ class BrowserManagerHandle:
         )
         self.is_fresh = False
 
-        reset = command_sequence.reset
         self.logger.info(
             "Starting to work on CommandSequence with "
             "visit_id %d on browser with id %d",
@@ -375,7 +397,7 @@ class BrowserManagerHandle:
         assert self.command_queue is not None
         assert self.status_queue is not None
 
-        succeeded = False
+        outcome = CommandSequenceOutcome(completed=False)
         for command_and_timeout in command_sequence.get_commands_with_timeout():
             command, timeout = command_and_timeout
             command.set_visit_browser_id(visit_id, self.browser_id)
@@ -390,6 +412,7 @@ class BrowserManagerHandle:
             # received reply from BrowserManager, either success or failure
             error_text = None
             tb = None
+            exception = None
             status = None
             blocked = False
             try:
@@ -411,15 +434,11 @@ class BrowserManagerHandle:
                 command_status = "critical"
                 self.logger.critical(
                     "BROWSER %i: Received critical error from browser "
-                    "process while executing command %s. Setting failure "
-                    "status." % (self.browser_id, str(command))
+                    "process while executing command %s."
+                    % (self.browser_id, str(command))
                 )
-                task_manager.failure_status = {
-                    "ErrorType": "CriticalChildException",
-                    "CommandSequence": command_sequence,
-                    "Exception": status[2],
-                }
                 error_text, tb = status[1]
+                exception = status[2]
             elif status[0] == "FAILED":
                 command_status = "error"
                 error_text, tb = status[1]
@@ -446,60 +465,85 @@ class BrowserManagerHandle:
             else:
                 raise ValueError("Unknown browser status message %s" % status)
 
-            self.sock.store_record(
-                TableName("crawl_history"),
-                visit_id,
-                {
-                    "browser_id": self.browser_id,
-                    "visit_id": visit_id,
-                    "command": type(command).__name__,
-                    "arguments": json.dumps(
-                        command.__dict__, default=lambda x: repr(x)
-                    ).encode("utf-8"),
-                    "retry_number": command_sequence.retry_number,
-                    "command_status": command_status,
-                    "error": error_text,
-                    "traceback": tb,
-                    "duration": int((time.time_ns() - t1) / 1000000),
-                },
-            )
-
-            if command_status == "critical":
-                self.sock.finalize_visit_id(
-                    success=False,
-                    visit_id=visit_id,
+            try:
+                self.sock.store_record(
+                    TableName("crawl_history"),
+                    visit_id,
+                    {
+                        "browser_id": self.browser_id,
+                        "visit_id": visit_id,
+                        "command": type(command).__name__,
+                        "arguments": json.dumps(
+                            command.__dict__, default=lambda x: repr(x)
+                        ).encode("utf-8"),
+                        "retry_number": command_sequence.retry_number,
+                        "command_status": command_status,
+                        "error": error_text,
+                        "traceback": tb,
+                        "duration": int((time.time_ns() - t1) / 1000000),
+                    },
                 )
-                return
+            except (Exception, SystemExit):  # An argument's repr may call sys.exit()
+                if command_status != "critical":
+                    raise
+                # The caller has to learn of the critical error instead
+                self.logger.error(
+                    "BROWSER %i: Lost the crawl_history row of a critical error",
+                    self.browser_id,
+                    exc_info=True,
+                )
 
             if command_status != "ok" and not blocked:
-                if not is_dns_error(command_status, error_text):
-                    if self._count_failure(task_manager, command_sequence):
-                        return
+                outcome = CommandSequenceOutcome(
+                    completed=False,
+                    failed_status=command_status,
+                    error=error_text,
+                    exception=exception,
+                )
                 self.restart_required = True
                 self.logger.debug(
                     "BROWSER %i: Browser restart required" % self.browser_id
                 )
-            elif type(command) is FinalizeCommand:
-                succeeded = True
+            elif isinstance(command, FinalizeCommand):
+                outcome = CommandSequenceOutcome(completed=True)
 
             if self.restart_required:
-                if not succeeded:  # The extension reports the success
-                    self.sock.finalize_visit_id(success=False, visit_id=visit_id)
                 break
 
+        if outcome.completed:  # The extension reports the success
+            self._failed_visit = None
         self.logger.info(
             "Finished working on CommandSequence with "
             "visit_id %d on browser with id %d",
             visit_id,
             self.browser_id,
         )
+        return outcome
+
+    def finalize_failed_visit(self, visit_id: VisitId) -> None:
+        """Ignored if the visit is finalized already"""
+        self.sock.finalize_visit_id(success=False, visit_id=visit_id)
+
+    def drain(self) -> None:
+        """Finalizes the last visit if it failed, and waits for its late records"""
+        if self._drained:
+            return
+        if self._failed_visit is not None:
+            # Not set yet if execute_command_sequence raised
+            self.restart_required = True
+            self.finalize_failed_visit(self._failed_visit)
         # Sleep after executing CommandSequence to provide extra time for
         # internal buffers to drain. Stopgap in support of #135
         time.sleep(2)
+        self._drained = True
 
-        if task_manager.closing:
-            return
+    def restart_if_required(self, reset: bool = False) -> bool:
+        """Restarts the browser after a failure, if it uses too much memory or if its
+        profile is too large. <reset> always restarts it, with a new profile.
 
+        Returns whether the browser can be used.
+        """
+        self.drain()
         # Allow StorageWatchdog to utilize built-in browser reset functionality
         # which results in a graceful restart of the browser instance
         if self.browser_params.maximum_profile_size:
@@ -511,89 +555,8 @@ class BrowserManagerHandle:
             )
 
         if self.restart_required or reset:
-            success = self.restart_browser_manager(clear_profile=reset)
-            if not success:
-                self.logger.critical(
-                    "BROWSER %i: Exceeded the maximum allowable consecutive "
-                    "browser launch failures. Setting failure_status." % self.browser_id
-                )
-                task_manager.failure_status = {
-                    "ErrorType": "ExceedLaunchFailureLimit",
-                    "CommandSequence": command_sequence,
-                }
-                return
-            self.restart_required = False
-
-        # Only now, as the checks above can fail too
-        if succeeded:
-            with task_manager.threadlock:
-                task_manager.failure_count = 0
-
-    def run_command_sequence(
-        self,
-        task_manager: "TaskManager",
-        command_sequence: CommandSequence,
-        visit_id: VisitId,
-    ) -> None:
-        """Target of the command thread, where nobody would see an exception"""
-        try:
-            self.execute_command_sequence(task_manager, command_sequence, visit_id)
-        except Exception:
-            self.logger.error(
-                "BROWSER %i: Command thread failed, restarting the browser",
-                self.browser_id,
-                exc_info=True,
-            )
-            self._recover_from_error(task_manager, command_sequence, visit_id)
-
-    def _recover_from_error(
-        self,
-        task_manager: "TaskManager",
-        command_sequence: CommandSequence,
-        visit_id: VisitId,
-    ) -> None:
-        try:
-            # Ignored if the visit is finalized already
-            self.sock.finalize_visit_id(success=False, visit_id=visit_id)
-            if task_manager.closing or self._count_failure(
-                task_manager, command_sequence
-            ):
-                return
-            restarted = self.restart_browser_manager(
-                clear_profile=command_sequence.reset
-            )
-        except Exception:
-            self.logger.critical(
-                "BROWSER %i: Cannot recover. Setting failure_status.",
-                self.browser_id,
-                exc_info=True,
-            )
-            restarted = False
-        self.restart_required = not restarted
-        if not restarted:
-            task_manager.failure_status = {
-                "ErrorType": "ExceedLaunchFailureLimit",
-                "CommandSequence": command_sequence,
-            }
-
-    def _count_failure(
-        self, task_manager: "TaskManager", command_sequence: CommandSequence
-    ) -> bool:
-        """Returns whether the crawl has to stop because of too many failures"""
-        with task_manager.threadlock:
-            task_manager.failure_count += 1
-            exceeded_limit = task_manager.failure_count > task_manager.failure_limit
-        if exceeded_limit:
-            self.logger.critical(
-                "BROWSER %i: Command execution failure pushes failure "
-                "count above the allowable limit. Setting "
-                "failure_status." % self.browser_id
-            )
-            task_manager.failure_status = {
-                "ErrorType": "ExceedCommandFailureLimit",
-                "CommandSequence": command_sequence,
-            }
-        return exceeded_limit
+            return self.restart_browser_manager(clear_profile=reset)
+        return True
 
     def kill_browser_manager(self):
         """Kill the BrowserManager process and all of its children"""

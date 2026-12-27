@@ -1,7 +1,7 @@
 # Existing architectural debt suppressed by `deslop-please --allow`.
 # Fixing an entry here never fails CI; new issues not listed here fail.
-module-cycle openwpm/browser_manager,openwpm/task_manager
-tangle openwpm/browser_manager/BrowserManagerHandle,openwpm/task_manager/TaskManager
+field-leak openwpm/browser_manager/BrowserManagerHandle::command_thread
+field-leak openwpm/browser_manager/BrowserManagerHandle::restart_required
 field-leak openwpm/command_sequence/CommandSequence::reset
 wide-directory test/
 shallow-module openwpm/Extension/src/lib
