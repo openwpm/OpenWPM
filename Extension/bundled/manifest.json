@@ -53,6 +53,14 @@
         "paths": [["stackDump"]]
       }
     },
+    "pageWindows": {
+      "schema": "./privileged/pageWindows/schema.json",
+      "parent": {
+        "scopes": ["addon_parent"],
+        "script": "./privileged/pageWindows/api.js",
+        "paths": [["pageWindows"]]
+      }
+    },
     "storageInstrument": {
       "schema": "./privileged/storageInstrument/schema.json",
       "parent": {

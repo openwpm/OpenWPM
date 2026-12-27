@@ -35,6 +35,7 @@ The **TaskManager** is the user-facing entry point. It spawns:
 |---------|-----------|-----------|---------|
 | TaskManager → BrowserManager | `command_queue` (`mp.Queue`) | Request (one command at a time) |
 | BrowserManager → TaskManager | `status_queue` (`mp.Queue`) | Reply (`"OK"` / `"RESTART"` / `"FAILED"` / `"BLOCKED"` / `"CRITICAL"` / `"NETERROR"`) |
+| BrowserManager → Extension | TCP socket (JSON) | Fire-and-forget, except `Settle` |
 | Extension → StorageController | TCP socket (JSON) | Fire-and-forget |
 | TaskManager → StorageController | `DataSocket` (TCP, dill), one per browser and one for the crawl's configuration | Fire-and-forget, except `confirm_visit` |
 | StorageController → TaskManager | `status_queue` (`mp.Queue`) | Periodic push (every 5s) |
@@ -42,7 +43,7 @@ The **TaskManager** is the user-facing entry point. It spawns:
 | TaskManager → StorageController | `shutdown_queue` (`mp.Queue`) | One-shot signal |
 | Extension startup → BrowserManager | File-based (`extension_port.txt`) | Polling every 0.1s for 5s |
 
-Two channels have replies. The TaskManager sends the BrowserManager one command,
+Three channels have replies. The TaskManager sends the BrowserManager one command,
 then blocks until exactly one status arrives in the `status_queue`. After
 `FinalizeCommand`, `DataSocket.confirm_visit` asks the StorageController whether the
 visit is saved:
@@ -79,6 +80,13 @@ visit) or on a connection that a custom command opened itself.
 The next visit starts at once, so an event that comes late and belongs to no request
 (cookies, storage, JavaScript, navigation) gets the next visit's id. `http_*` and
 `dns_responses` rows keep the visit of their request.
+
+The extension answers `Settle` on the same connection once the closed pages of a visit
+have no window, content process, request, event handler or unfinished service worker
+setup left and nothing has happened for 0.5 s, or when the given limit is over. The
+answer names what is still open. Firefox checks the script of a page's service worker
+1 s after the page has loaded, also if it has closed by then. So a page with an active
+service worker counts until 2 s after its closing.
 
 ## Socket Wire Protocol and Security
 

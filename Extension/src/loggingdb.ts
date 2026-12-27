@@ -1,5 +1,6 @@
 import * as socket from "./socket";
 import { forgetHandlers, handlersDone } from "./lib/data-receiver";
+import { noteActivity, settled } from "./lib/settling";
 import { escapeString, Uint8ToBase64 } from "./lib/string-utils";
 
 /**
@@ -37,6 +38,18 @@ export const onJSInstrumentStatusRequest = function (
   jsInstrumentStatusHandler = handler;
 };
 
+/** Without an answer the visit would end with a restart and no cause in the log. */
+const settledOrTimeout = async (visitId: number | null, timeout: number) => {
+  const limit = new Promise((resolve) => setTimeout(resolve, timeout));
+  try {
+    return await settled(visitId, timeout);
+  } catch (error) {
+    logError(`Cannot tell what is open: ${error}\n${(error as Error).stack}`);
+    await limit;
+    return ["unknown"];
+  }
+};
+
 const listeningSocketCallback = async (
   data: unknown,
   sender: socket.SendingSocket,
@@ -55,8 +68,7 @@ const listeningSocketCallback = async (
       storageController?.send(JSON.stringify(["meta_information", message]));
       break;
     case "Settle": {
-      const handlers = await handlersDone(message.timeout ?? 0);
-      const open = handlers.map((event) => `${event} handler`);
+      const open = await settledOrTimeout(newVisitID, message.timeout ?? 0);
       sender.send(
         JSON.stringify({ action: "Settled", request: message.request, open }),
       );
@@ -224,6 +236,7 @@ export const saveRecord = function (
   record: object,
   visitId: number | null = visitID,
 ) {
+  noteActivity(visitId);
   const fields = record as InstrumentRecordFields;
   fields.visit_id = visitId;
 
