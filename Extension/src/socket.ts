@@ -6,6 +6,7 @@ const DataReceiver = {
     aSocketId: number,
     aData: string | Uint8Array,
     aJSON: boolean,
+    aConnection: number,
   ): void => {
     if (!DataReceiver.callbacks.has(aSocketId)) {
       return;
@@ -13,16 +14,18 @@ const DataReceiver = {
     // aJSON is only ever true for the "j" tag, whose payload is a UTF-8
     // string; "n" arrives as a raw Uint8Array and is handed through untouched.
     const data = aJSON ? JSON.parse(aData as string) : aData;
-    DataReceiver.callbacks.get(aSocketId)(data);
+    DataReceiver.callbacks.get(aSocketId)(data, new SendingSocket(aConnection));
   },
 };
 
 browser.sockets.onDataReceived.addListener(DataReceiver.onDataReceived);
 
+type DataCallback = (data: unknown, sender: SendingSocket) => void;
+
 export class ListeningSocket {
-  callback: (data: unknown) => void;
+  callback: DataCallback;
   port!: number; // assigned in startListening()
-  constructor(callback: (data: unknown) => void) {
+  constructor(callback: DataCallback) {
     this.callback = callback;
   }
 
@@ -35,7 +38,8 @@ export class ListeningSocket {
 }
 
 export class SendingSocket {
-  id!: number; // assigned in connect()
+  /** @param id of an open connection, otherwise call connect() */
+  constructor(private id = -1) {}
 
   async connect(host: string, port: number) {
     this.id = await browser.sockets.createSendingSocket();

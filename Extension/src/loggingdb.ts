@@ -1,5 +1,5 @@
 import * as socket from "./socket";
-import { handlersDone } from "./lib/data-receiver";
+import { forgetHandlers, handlersDone } from "./lib/data-receiver";
 import { escapeString, Uint8ToBase64 } from "./lib/string-utils";
 
 /**
@@ -8,10 +8,14 @@ import { escapeString, Uint8ToBase64 } from "./lib/string-utils";
  * why the callback also handles non-object payloads.
  */
 interface VisitControlMessage {
-  action?: "Initialize" | "Finalize" | "JSInstrumentStatus";
+  action?: "Initialize" | "Settle" | "Finalize" | "JSInstrumentStatus";
   visit_id?: number;
   browser_id?: number | null;
   success?: boolean;
+  /** Of Settle, returned with its answer. */
+  request?: number;
+  /** Of Settle, in ms. */
+  timeout?: number;
 }
 
 // Well below the 15 s after which the storage controller calls a browser silent
@@ -33,7 +37,10 @@ export const onJSInstrumentStatusRequest = function (
   jsInstrumentStatusHandler = handler;
 };
 
-const listeningSocketCallback = async (data: unknown) => {
+const listeningSocketCallback = async (
+  data: unknown,
+  sender: socket.SendingSocket,
+) => {
   // This works even if data is an int
   const message = data as VisitControlMessage;
   const action = message.action;
@@ -47,6 +54,14 @@ const listeningSocketCallback = async (data: unknown) => {
       message.browser_id = crawlID ?? null;
       storageController?.send(JSON.stringify(["meta_information", message]));
       break;
+    case "Settle": {
+      const handlers = await handlersDone(message.timeout ?? 0);
+      const open = handlers.map((event) => `${event} handler`);
+      sender.send(
+        JSON.stringify({ action: "Settled", request: message.request, open }),
+      );
+      break;
+    }
     case "Finalize": {
       if (!visitID) {
         logWarn("Received Finalize while no visit_id was set");
@@ -58,6 +73,7 @@ const listeningSocketCallback = async (data: unknown) => {
         );
       }
       const unfinished = await handlersDone(HANDLERS_TIMEOUT);
+      forgetHandlers();
       if (unfinished.length) {
         logWarn(
           `Handlers still running at the end of visit ${newVisitID}, their ` +

@@ -16,6 +16,8 @@ declare namespace browser.sockets {
         socketId: number,
         data: string | Uint8Array,
         isJson: boolean,
+        // Sends to whoever sent the data.
+        connection: SendingSocketId,
       ) => void,
     ): void;
   };

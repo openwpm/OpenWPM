@@ -21,6 +21,28 @@ const gManager = {
   onDataReceivedListeners: new Set(),
 };
 
+function addSendingSocket(stream) {
+  const bOutputStream = Cc["@mozilla.org/binaryoutputstream;1"].createInstance(
+    Ci.nsIBinaryOutputStream,
+  );
+  if (stream) {
+    bOutputStream.setOutputStream(stream);
+  }
+  gManager.nextSendingSocketId++;
+  gManager.sendingSocketMap.set(gManager.nextSendingSocketId, {
+    stream,
+    bOutputStream,
+  });
+  return gManager.nextSendingSocketId;
+}
+
+// openFlags = 1 = OPEN_BLOCKING (NOT OPEN_UNBUFFERED, which is 2).
+// A blocking stream makes writeByteArray all-or-throw, so framed
+// payloads can never be partially written (which would desync the
+// length-prefixed stream). See writeAll().
+const openOutputStream = (transport) =>
+  transport.openOutputStream(1, 4096, 1048575);
+
 let bufferpack;
 
 // Write the full byte array to a *blocking* nsIBinaryOutputStream. We open the
@@ -61,6 +83,7 @@ this.sockets = class extends ExtensionAPI {
           socket.asyncListen({
             onSocketAccepted: (sock, transport) => {
               const inputStream = transport.openInputStream(0, 0, 0);
+              const connection = addSendingSocket(openOutputStream(transport));
               const socketListener = {
                 onInputStreamReady: () => {
                   try {
@@ -70,6 +93,8 @@ this.sockets = class extends ExtensionAPI {
                       // Abnormal close, let's log the error.
                       console.error(e);
                     }
+                    gManager.sendingSocketMap.get(connection).stream.close();
+                    gManager.sendingSocketMap.delete(connection);
                     return;
                   }
                   const bis = Cc[
@@ -99,12 +124,12 @@ this.sockets = class extends ExtensionAPI {
                       new Uint8Array(payloadBytes),
                     );
                     gManager.onDataReceivedListeners.forEach((listener) => {
-                      listener(port, string, tag === "j");
+                      listener(port, string, tag === "j", connection);
                     });
                   } else if (tag === "n") {
                     const rawBytes = new Uint8Array(payloadBytes);
                     gManager.onDataReceivedListeners.forEach((listener) => {
-                      listener(port, rawBytes, false);
+                      listener(port, rawBytes, false, connection);
                     });
                   } else {
                     console.error(`Unsupported serialization type ('${tag}').`);
@@ -122,8 +147,8 @@ this.sockets = class extends ExtensionAPI {
           context,
           name: "sockets.onDataReceived",
           register: (fire) => {
-            const listener = (id, data, is_json) => {
-              fire.async(id, data, is_json);
+            const listener = (...args) => {
+              fire.async(...args);
             };
             gManager.onDataReceivedListeners.add(listener);
             return () => {
@@ -133,14 +158,7 @@ this.sockets = class extends ExtensionAPI {
         }).api(),
 
         async createSendingSocket() {
-          gManager.nextSendingSocketId++;
-          gManager.sendingSocketMap.set(gManager.nextSendingSocketId, {
-            stream: null,
-            bOutputStream: Cc[
-              "@mozilla.org/binaryoutputstream;1"
-            ].createInstance(Ci.nsIBinaryOutputStream),
-          });
-          return gManager.nextSendingSocketId;
+          return addSendingSocket(null);
         },
 
         connect(id, host, port) {
@@ -160,11 +178,7 @@ this.sockets = class extends ExtensionAPI {
               null,
               null,
             );
-            // openFlags = 1 = OPEN_BLOCKING (NOT OPEN_UNBUFFERED, which is 2).
-            // A blocking stream makes writeByteArray all-or-throw, so framed
-            // payloads can never be partially written (which would desync the
-            // length-prefixed stream). See writeAll().
-            socket.stream = transport.openOutputStream(1, 4096, 1048575);
+            socket.stream = openOutputStream(transport);
             socket.bOutputStream.setOutputStream(socket.stream);
             return true;
           } catch (err) {

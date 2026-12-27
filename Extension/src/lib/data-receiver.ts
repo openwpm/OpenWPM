@@ -24,10 +24,9 @@ const running = new Map<Promise<void>, string>();
 export const runningHandlers = () => [...running.values()];
 
 /**
- * Waits until no handler runs, at most `timeout` ms. Those that still run then
- * no longer count, or one that hangs would hold up every later visit.
+ * Waits until no handler runs, at most `timeout` ms.
  *
- * @returns their events
+ * @returns the events of those that still run
  */
 export const handlersDone = async (timeout: number) => {
   const limit = new Promise((resolve) => setTimeout(resolve, timeout));
@@ -37,10 +36,11 @@ export const handlersDone = async (timeout: number) => {
     }
   };
   await Promise.race([allDone(), limit]);
-  const unfinished = runningHandlers();
-  running.clear();
-  return unfinished;
+  return runningHandlers();
 };
+
+/** Without it, a handler that hangs would hold up every later visit. */
+export const forgetHandlers = () => running.clear();
 
 /**
  * Counts an event handler as running, and logs its rejection, which loses its

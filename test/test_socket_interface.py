@@ -219,6 +219,19 @@ def test_malformed_message_does_not_end_the_connection(frame: bytes) -> None:
         server.close()
 
 
+@pytest.mark.pyonly
+@pytest.mark.parametrize("cut", [3, 5, 9], ids=["header", "after header", "payload"])
+def test_receive_reads_on_after_a_timeout(cut: int) -> None:
+    client = ClientSocket()
+    client.sock, server = socket.socketpair()
+    frames = b"".join(struct.pack(">Lc", 7, b"j") + b'{"a":%d}' % i for i in (1, 2))
+    server.sendall(frames[:cut])
+    with pytest.raises(TimeoutError):
+        client.receive(0.01)
+    server.sendall(frames[cut:])
+    assert [client.receive(1), client.receive(1)] == [{"a": 1}, {"a": 2}]
+
+
 def test_drain_serves_many_waiting_clients() -> None:
     server = ServerSocket()
     for i in range(100):
