@@ -1,0 +1,20 @@
+<!doctype html>
+<body>
+  <script>
+    // Opens the URL in the query string when it is closed.
+    const url = location.search.slice(1);
+    // Runs in blank windows, as they need no time to load.
+    const openForever = (self) => {
+      addEventListener("pagehide", () => {
+        open("").eval(`(${self})(${self})`);
+      });
+    };
+    if (url === "endless") {
+      openForever(openForever);
+    } else if (url === "closing") {
+      addEventListener("pagehide", () => open("").eval("close()"));
+    } else {
+      addEventListener("pagehide", () => open(url));
+    }
+  </script>
+</body>

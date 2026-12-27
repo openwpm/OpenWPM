@@ -96,7 +96,7 @@ unchanged; hardening (auth token / dropping dill on the wire) is tracked in
 | `StorageController.update_completion_queue` | 5s | Completion poll interval |
 | `_mark_command_sequences_complete` | 1s | Callback thread poll |
 | `BrowserManagerHandle.execute_command_sequence` | 2s | Post-sequence drain sleep |
-| `FinalizeCommand.execute` | 5s | Extension buffer drain |
+| `FinalizeCommand.execute` | 5s, twice after a late window | Extension buffer drain |
 | `FinalizeCommand` in a `CommandSequence` | 30s | Closing the windows and the drain |
 | Watchdog | 10s | Check interval |
 | Process watchdog buffer | 300s | Avoid killing fresh browsers |

@@ -13,6 +13,7 @@ from typing import Optional
 from PIL import Image
 from selenium.common.exceptions import (
     MoveTargetOutOfBoundsException,
+    NoSuchWindowException,
     TimeoutException,
     WebDriverException,
 )
@@ -73,6 +74,22 @@ def bot_mitigation(webdriver):
     time.sleep(random.randrange(RANDOM_SLEEP_LOW, RANDOM_SLEEP_HIGH))
 
 
+def _switch_to_window(webdriver: Firefox, window: str) -> None:
+    try:
+        webdriver.switch_to.window(window)
+    except NoSuchWindowException:
+        # An open print preview hides the tab of its page.
+        with webdriver.context(webdriver.CONTEXT_CHROME):
+            webdriver.execute_script("""
+                for (const { gBrowser } of Services.wm.getEnumerator("navigator:browser")) {
+                  for (const { linkedBrowser } of gBrowser.tabs) {
+                    gBrowser.getTabDialogBox(linkedBrowser).abortAllDialogs();
+                  }
+                }
+                """)
+        webdriver.switch_to.window(window)
+
+
 def close_other_windows(webdriver):
     """
     close all open pop-up windows and tabs other than the current one
@@ -82,9 +99,14 @@ def close_other_windows(webdriver):
     if len(windows) > 1:
         for window in windows:
             if window != main_handle:
-                webdriver.switch_to.window(window)
-                webdriver.close()
-        webdriver.switch_to.window(main_handle)
+                try:
+                    _switch_to_window(webdriver, window)
+                    webdriver.close()
+                except NoSuchWindowException:
+                    if window in webdriver.window_handles:
+                        raise
+                    # It has closed itself.
+        _switch_to_window(webdriver, main_handle)
 
 
 def tab_restart_browser(webdriver):
@@ -562,6 +584,16 @@ class FinalizeCommand(BaseCommand):
         # This doesn't immediately stop data saving from the current
         # visit so we sleep briefly before unsetting the visit_id.
         time.sleep(self.sleep)
+        if len(webdriver.window_handles) > 1:
+            # A pagehide handler opened them after its own window was closed
+            close_other_windows(webdriver)
+            time.sleep(self.sleep)
+            if len(webdriver.window_handles) > 1:
+                logger.warning(
+                    "BROWSER %i: Pages keep opening windows at the end of visit %i",
+                    browser_params.browser_id,
+                    self.visit_id,
+                )
         set_unused_process_grace(webdriver, browser_params, 0)
         msg = {"action": "Finalize", "visit_id": self.visit_id}
         extension_socket.send(msg)
