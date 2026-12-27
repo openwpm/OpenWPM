@@ -3,7 +3,7 @@
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Generator, List, Set, Tuple
+from typing import Callable, Generator, List, Set, Tuple
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
@@ -45,7 +45,7 @@ class ExpectOneWindowCommand(BaseCommand):
         assert len(webdriver.window_handles) == 1
 
 
-def _fail_to_close(webdriver: Firefox) -> None:
+def _fail_to_close(webdriver: Firefox, _log_step: Callable[[str], None]) -> None:
     # Firefox would do this itself a moment later.
     with webdriver.context(webdriver.CONTEXT_CHROME):
         webdriver.execute_script("Services.prefs.savePrefFile(null);")
@@ -54,10 +54,10 @@ def _fail_to_close(webdriver: Firefox) -> None:
 
 class FailWhileClosingCommand(BaseCommand):
     def execute(self, webdriver, browser_params, manager_params, extension_socket):
+        command = browser_commands.FinalizeCommand(sleep=0)
+        command.set_visit_browser_id(self.visit_id, self.browser_id)
         with patch.object(browser_commands, "tab_restart_browser", _fail_to_close):
-            browser_commands.FinalizeCommand(sleep=0).execute(
-                webdriver, browser_params, manager_params, extension_socket
-            )
+            command.execute(webdriver, browser_params, manager_params, extension_socket)
 
 
 def _statuses(db: Path) -> Set[str]:
@@ -162,6 +162,12 @@ def test_return_during_visit(
         )
         == [("ok",)] * 3
     )
+    [(error,)] = db_utils.query_db(
+        db,
+        "SELECT error FROM crawl_history WHERE command = 'FailWhileClosingCommand'",
+        as_tuple=True,
+    )
+    assert "closing failed" in error
 
 
 class SlowHandler(BaseHTTPRequestHandler):

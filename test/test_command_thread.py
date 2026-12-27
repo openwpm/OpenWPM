@@ -531,3 +531,17 @@ def test_two_browsers_fail_together(browser: Browser, other_status: str) -> None
             "ExceedCommandFailureLimit",
             "CriticalChildException",
         )
+
+
+def test_log_names_the_step_that_hangs(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(logging.getLogger("openwpm"), "propagate", True)
+    webdriver = MagicMock(current_window_handle="a", window_handles=["a", "b"])
+    webdriver.switch_to.new_window.side_effect = TimeoutError
+    command = FinalizeCommand(sleep=0)
+    command.set_visit_browser_id(VisitId(7), BrowserId(1))
+    with caplog.at_level(logging.DEBUG, "openwpm"), pytest.raises(TimeoutError):
+        command.execute(webdriver, MagicMock(browser_id=1), MagicMock(), MagicMock())
+    assert "close window 2 of 2" in caplog.text
+    assert caplog.messages[-1].endswith("open a new tab")

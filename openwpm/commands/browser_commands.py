@@ -8,7 +8,7 @@ import time
 import traceback
 from glob import glob
 from hashlib import md5
-from typing import Optional
+from typing import Callable, Optional
 
 from PIL import Image
 from selenium.common.exceptions import (
@@ -90,15 +90,21 @@ def _switch_to_window(webdriver: Firefox, window: str) -> None:
         webdriver.switch_to.window(window)
 
 
-def close_other_windows(webdriver):
+def _ignore_step(step: str) -> None:
+    pass
+
+
+def close_other_windows(webdriver, log_step: Callable[[str], None] = _ignore_step):
     """
     close all open pop-up windows and tabs other than the current one
     """
+    log_step("list windows")
     main_handle = webdriver.current_window_handle
     windows = webdriver.window_handles
     if len(windows) > 1:
-        for window in windows:
+        for i, window in enumerate(windows, 1):
             if window != main_handle:
+                log_step(f"close window {i} of {len(windows)}")
                 try:
                     _switch_to_window(webdriver, window)
                     webdriver.close()
@@ -106,20 +112,23 @@ def close_other_windows(webdriver):
                     if window in webdriver.window_handles:
                         raise
                     # It has closed itself.
+        log_step("return to the first window")
         _switch_to_window(webdriver, main_handle)
 
 
-def tab_restart_browser(webdriver):
+def tab_restart_browser(webdriver, log_step: Callable[[str], None] = _ignore_step):
     """kills the current tab and creates a new one to stop traffic"""
-    close_other_windows(webdriver)
+    close_other_windows(webdriver, log_step)
 
+    log_step("read the URL")
     if webdriver.current_url.lower() == "about:blank":
         return
 
     # Create a fresh tab via the WebDriver protocol, which is not subject
     # to content-level popup blocking.
+    log_step("open a new tab")
     webdriver.switch_to.new_window("tab")
-    close_other_windows(webdriver)
+    close_other_windows(webdriver, log_step)
 
 
 def set_unused_process_grace(
@@ -580,24 +589,43 @@ class FinalizeCommand(BaseCommand):
         extension_socket,
     ):
         """Informs the extension that a visit is done"""
+        start = time.monotonic()
+
+        def log_step(step: str) -> None:
+            # Before the step, so that the log of a timeout ends with its cause.
+            logger.debug(
+                "BROWSER %i: End of visit %i after %.1f s: %s",
+                browser_params.browser_id,
+                self.visit_id,
+                time.monotonic() - start,
+                step,
+            )
+
+        log_step("set process grace")
         # Not during the visit: a page that returns to its site would wait for
         # the pagehide handler it left there, for ever if that is endless.
         set_unused_process_grace(webdriver, browser_params, 1000)
-        tab_restart_browser(webdriver)
+        tab_restart_browser(webdriver, log_step)
         # This doesn't immediately stop data saving from the current
         # visit so we sleep briefly before unsetting the visit_id.
+        log_step("sleep")
         time.sleep(self.sleep)
+        log_step("look for late windows")
         if len(webdriver.window_handles) > 1:
             # A pagehide handler opened them after its own window was closed
-            close_other_windows(webdriver)
+            close_other_windows(webdriver, log_step)
+            log_step("sleep again")
             time.sleep(self.sleep)
+            log_step("look for late windows again")
             if len(webdriver.window_handles) > 1:
                 logger.warning(
                     "BROWSER %i: Pages keep opening windows at the end of visit %i",
                     browser_params.browser_id,
                     self.visit_id,
                 )
+        log_step("reset process grace")
         set_unused_process_grace(webdriver, browser_params, 0)
+        log_step("send Finalize")
         msg = {"action": "Finalize", "visit_id": self.visit_id}
         extension_socket.send(msg)
 
