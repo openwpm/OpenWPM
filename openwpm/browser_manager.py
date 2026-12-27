@@ -407,6 +407,7 @@ class BrowserManagerHandle:
         assert self.status_queue is not None
 
         outcome = CommandSequenceOutcome(completed=False)
+        restart_after_visit = False
         for command_and_timeout in command_sequence.get_commands_with_timeout():
             command, timeout = command_and_timeout
             if outcome.completed:
@@ -443,6 +444,9 @@ class BrowserManagerHandle:
                 pass
             elif status == "OK":
                 command_status = "ok"
+            elif status == "RESTART":
+                command_status = "ok"
+                restart_after_visit = True
             elif status[0] == "CRITICAL":
                 command_status = "critical"
                 self.logger.critical(
@@ -520,6 +524,8 @@ class BrowserManagerHandle:
             elif isinstance(command, FinalizeCommand):
                 outcome = CommandSequenceOutcome(completed=True)
                 self._failed_visit = None  # The extension reports the success
+                if restart_after_visit:
+                    self.restart_required = True
             elif isinstance(command, (CloseWindowsCommand, EndServiceWorkersCommand)):
                 # The memory watchdog may ask for a restart meanwhile. It waits for
                 # FinalizeCommand, without which the finished visit would fail.
@@ -841,7 +847,9 @@ class BrowserManager(Process):
                         self.manager_params,
                         extension_socket,
                     )
-                    self.status_queue.put("OK")
+                    self.status_queue.put(
+                        "RESTART" if command.restart_browser else "OK"
+                    )
                 except InstrumentBlockedError as e:
                     self.status_queue.put(("BLOCKED", describe_exception(e)))
                 except WebDriverException as e:

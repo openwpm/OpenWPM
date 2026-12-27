@@ -146,12 +146,15 @@ def test_visit_waits_for_unregistered_worker(
 def test_worker_outlasts_the_wait(
     params: FullConfig, task_manager_creator: TaskManagerCreator, server: ServerUrls
 ) -> None:
-    """The visit still counts."""
+    """The visit still counts, and the worker does not reach the next one."""
     manager, db = task_manager_creator(params)
     with manager:
         url = f"{server.base}/service_worker_beats.html?unregister"
         sequence = NoWaitSequence(url)
         sequence.get()
         manager.execute_command_sequence(sequence)
+        manager.get(f"{server.base}/simple_a.html", sleep=3)
+    # Until the restart, it has no visit.
+    assert _visits_with(db, "beat") - {None} == {0}
     assert "still run" in params[0].log_path.read_text()
     assert not db_utils.query_db(db, "SELECT * FROM incomplete_visits")
