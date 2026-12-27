@@ -15,8 +15,8 @@ class RedisWQ(object):
 
     The items in the work queue are assumed to have unique values.
 
-    This object is not intended to be used by multiple threads
-    concurrently.
+    Threads can share this object, but must not renew and complete the
+    same job at the same time: that can bring its lease back.
 
     From:
     https://kubernetes.io/docs/tasks/job/fine-parallel-processing-work-queue
@@ -219,10 +219,11 @@ class RedisWQ(object):
     def renew_lease(self, job: Any, lease_secs=60) -> bool:
         """Checks if the item is currently leased by this client
         and if so renews that lease by `lease_secs`
-        Return false if the lease was already expired"""
+        Return false if the lease was already expired, even if another
+        client has leased the item since"""
 
         key = self._lease_key_prefix + self._itemkey(job)
-        if self._db.get(key):
+        if self._db.get(key) == self._session.encode():
             self._db.setex(key, lease_secs, self._session)
             return True
         else:
