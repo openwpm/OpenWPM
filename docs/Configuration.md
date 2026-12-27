@@ -333,9 +333,12 @@ platform-level crash occurs.
 
 **Browser command:** `CommandSequence.dump_profile(tar_path, close_webdriver=True)`
 quits Firefox and saves the profile once everything is on disk. Make it the last
-command of the sequence. If Firefox does not shut down cleanly or the profile
-cannot be archived, the command fails and saves nothing. An older archive at
-`tar_path` then stays there, so check the `command_status` in `crawl_history`.
+command of the sequence: it then runs after the visit has ended, and the browser
+restarts before the next visit. If Firefox does not shut down cleanly or the profile
+cannot be archived, the command fails and saves nothing. The visit still counts as
+successful, although the failure counts towards `failure_limit`, and its callback can
+run before the archive exists. An older archive at `tar_path` stays there, so check
+that the command's row in `crawl_history` says `ok`.
 A dump that is killed, e.g. by its timeout, can leave a `.partial` file, which can
 be deleted.
 

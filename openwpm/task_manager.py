@@ -452,7 +452,7 @@ class TaskManager:
                 return
 
             # Only now, as the checks above can fail too
-            if outcome.completed:
+            if outcome.completed and outcome.failed_status is None:
                 with self.threadlock:
                     self.failure_count = 0
         except BaseException:  # sys.exit() would end only this thread

@@ -185,17 +185,24 @@ class AssertConfigSetCommand(BaseCommand):
 
 
 def test_dump_profile_command(default_params, task_manager_creator, server):
-    """Test saving the browser profile using a command."""
+    """Crawls that save the profile after every visit keep all their visits"""
     manager_params, browser_params = default_params
     manager_params.num_browsers = 1
-    manager, _ = task_manager_creator((manager_params, browser_params[:1]))
-    cs = CommandSequence(url=server.base)
-    cs.get()
-    tar_path = manager_params.data_directory / "profile.tar.gz"
-    cs.dump_profile(tar_path, True)
-    manager.execute_command_sequence(cs)
+    manager_params.failure_limit = 0
+    manager, db = task_manager_creator((manager_params, browser_params[:1]))
+    results: list[bool] = []
+    tar_paths = [manager_params.data_directory / f"{i}.tar.gz" for i in range(2)]
+    for tar_path in tar_paths:
+        cs = CommandSequence(server.base, blocking=True, callback=results.append)
+        cs.get()
+        cs.dump_profile(tar_path, True)
+        manager.execute_command_sequence(cs)
+        assert tar_path.is_file()
     manager.close()
-    assert tar_path.is_file()
+    assert results == [True, True]
+    assert db_utils.query_db(db, "SELECT * FROM incomplete_visits") == []
+    rows = db_utils.query_db(db, "SELECT DISTINCT command_status FROM crawl_history")
+    assert [tuple(row) for row in rows] == [("ok",)]
 
 
 class WriteProfileCommand(BaseCommand):
