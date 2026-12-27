@@ -160,4 +160,5 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           directory: .
-          fail_ci_if_error: false
+          # Not a required check, so an outage of Codecov doesn't block a merge
+          fail_ci_if_error: ${{ github.event_name == 'merge_group' }}

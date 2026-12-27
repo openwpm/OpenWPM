@@ -63,6 +63,6 @@ jobs:
           build-args: VERSION=${{ steps.version.outputs.version }}
           tags: ${{ steps.prep.outputs.tags }}
       - name: Image digest
-        run: echo "$DIGEST"
+        run: echo "${DIGEST:?}"
         env:
           DIGEST: ${{ steps.docker_build.outputs.digest }}
