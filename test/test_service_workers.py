@@ -3,9 +3,11 @@
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Generator, List, Optional, Set, Tuple
+from typing import Generator, List, Optional, Set, Tuple, Type
 
 import pytest
+from selenium.webdriver.support.expected_conditions import title_is
+from selenium.webdriver.support.ui import WebDriverWait
 
 from openwpm.command_sequence import CommandSequence
 from openwpm.commands.browser_commands import EndServiceWorkersCommand
@@ -26,6 +28,21 @@ class NoWaitSequence(CommandSequence):
             )
             for command, timeout in super().get_commands_with_timeout()
         ]
+
+
+class WaitForWorkerCommand(BaseCommand):
+    def execute(self, webdriver, browser_params, manager_params, extension_socket):
+        WebDriverWait(webdriver, 20).until(title_is("Ready"))
+
+
+def _visit(
+    url: str, sequence_class: Type[CommandSequence] = CommandSequence
+) -> CommandSequence:
+    """Without the wait, the visit can end before its worker has started"""
+    sequence = sequence_class(url)
+    sequence.get()
+    sequence.append_command(WaitForWorkerCommand())
+    return sequence
 
 
 class LateScriptHandler(BaseHTTPRequestHandler):
@@ -90,8 +107,11 @@ def test_worker_ends_with_its_visit(
 ) -> None:
     manager, db = task_manager_creator(params)
     with manager:
-        for page in ("service_worker_beats.html", "simple_a.html") * 2:
-            manager.get(f"{server.base}/{page}")
+        for _ in range(2):
+            manager.execute_command_sequence(
+                _visit(f"{server.base}/service_worker_beats.html")
+            )
+            manager.get(f"{server.base}/simple_a.html")
     assert _visits_with(db, "beat") == {0, 2}
     # The registration stays.
     assert _visits_with(db, "controlled=true") == {2}
@@ -108,8 +128,9 @@ def test_worker_that_is_not_active_ends_with_its_visit(
     manager, db = task_manager_creator(params)
     with manager:
         url = f"{server.base}/service_worker_not_active.html?{state}"
-        for page in (url, f"{server.base}/simple_a.html", url):
-            manager.get(page, sleep=3)
+        manager.execute_command_sequence(_visit(url))
+        manager.get(f"{server.base}/simple_a.html")
+        manager.execute_command_sequence(_visit(url))
     assert _visits_with(db, f"reached={state}") == {0, 2}
     assert _visits_with(db, "not-active") == {0, 2}
     assert _visits_with(db, "registered=true") == registered
@@ -137,8 +158,9 @@ def test_visit_waits_for_unregistered_worker(
 ) -> None:
     manager, db = task_manager_creator(params)
     with manager:
-        for page in ("service_worker_beats.html?unregister", "simple_a.html"):
-            manager.get(f"{server.base}/{page}")
+        url = f"{server.base}/service_worker_beats.html?unregister"
+        manager.execute_command_sequence(_visit(url))
+        manager.get(f"{server.base}/simple_a.html")
     assert _visits_with(db, "beat") == {0}
     assert "s for the service workers of" in params[0].log_path.read_text()
 
@@ -150,9 +172,7 @@ def test_worker_outlasts_the_wait(
     manager, db = task_manager_creator(params)
     with manager:
         url = f"{server.base}/service_worker_beats.html?unregister"
-        sequence = NoWaitSequence(url)
-        sequence.get()
-        manager.execute_command_sequence(sequence)
+        manager.execute_command_sequence(_visit(url, NoWaitSequence))
         manager.get(f"{server.base}/simple_a.html", sleep=3)
     # Until the restart, it has no visit.
     assert _visits_with(db, "beat") - {None} == {0}
