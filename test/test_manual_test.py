@@ -67,7 +67,7 @@ class ManualTest:
         """Waits for the page and the extension, without the help of a webdriver"""
         for _ in range(TIMEOUT):
             if '"GET /test_pages/ HTTP/1.1" 200' in self.output.read_text() and any(
-                self.tmpdir.glob("firefox*/OPENWPM_STARTUP_SUCCESS.txt")
+                self.tmpdir.rglob("OPENWPM_STARTUP_SUCCESS.txt")
             ):
                 return
             with suppress(subprocess.TimeoutExpired):
