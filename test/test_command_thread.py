@@ -66,8 +66,11 @@ class Browser:
         )
         monkeypatch.setattr(BrowserManager, "_start_extension", Mock())
         monkeypatch.setattr("openwpm.browser_manager.time.sleep", Mock())
+        self.sock = Mock()
         self.handle = BrowserManagerHandle(
-            ManagerParamsInternal(), BrowserParamsInternal(browser_id=BrowserId(1))
+            ManagerParamsInternal(),
+            BrowserParamsInternal(browser_id=BrowserId(1)),
+            self.sock,
         )
         # A graceful close waits 30 s for an answer when the process is dead
         monkeypatch.setattr(
@@ -110,7 +113,7 @@ class Browser:
     def crawl_history(self) -> List[Dict[str, Any]]:
         return [
             call.args[2]
-            for call in self.task_manager.sock.store_record.call_args_list
+            for call in self.sock.store_record.call_args_list
             if call.args[0] == "crawl_history"
         ]
 
@@ -136,7 +139,7 @@ def test_command_error_is_recorded(browser: Browser, error: Type[Exception]) -> 
     assert error.__name__ in row["error"]
     assert "the message" in row["error"]
     assert json.loads(row["traceback"])["tb_frame"]["f_code"]["co_name"] == "run_impl"
-    finalize = browser.task_manager.sock.finalize_visit_id
+    finalize = browser.sock.finalize_visit_id
     finalize.assert_called_once_with(success=False, visit_id=7)
     assert browser.task_manager.failure_count == 1
     assert browser.handle.browser_manager is not dead
@@ -182,9 +185,9 @@ def test_browser_restarts_after_unexpected_error(browser: Browser, reset: bool) 
     handle, manager = browser.handle, browser.task_manager
     dead = handle.browser_manager
     # Stores site_visits, then fails on the first crawl_history row
-    manager.sock.store_record.side_effect = [None, ValueError("not serializable")]
+    browser.sock.store_record.side_effect = [None, ValueError("not serializable")]
     browser.run(reset=reset)
-    manager.sock.finalize_visit_id.assert_called_once_with(success=False, visit_id=7)
+    browser.sock.finalize_visit_id.assert_called_once_with(success=False, visit_id=7)
     assert handle.browser_manager is not dead
     assert handle.is_fresh is reset, "only a reset may drop the profile"
     assert not handle.restart_required
@@ -218,7 +221,7 @@ def test_closing_crawl_does_not_restart_the_browser(
 
 def test_memory_limit_does_not_fail_a_finished_visit(browser: Browser) -> None:
     process = browser.handle.browser_manager
-    store_record = browser.task_manager.sock.store_record
+    store_record = browser.sock.store_record
 
     def exceed_limit(table: str, _: VisitId, row: Dict[str, Any]) -> None:
         if row.get("command") == "FinalizeCommand":
@@ -226,7 +229,7 @@ def test_memory_limit_does_not_fail_a_finished_visit(browser: Browser) -> None:
 
     store_record.side_effect = exceed_limit
     browser.run()
-    browser.task_manager.sock.finalize_visit_id.assert_not_called()
+    browser.sock.finalize_visit_id.assert_not_called()
     assert browser.handle.browser_manager is not process
 
 

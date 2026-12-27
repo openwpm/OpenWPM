@@ -60,6 +60,7 @@ def test_startup_failure_is_raised(
     assert not thread.is_alive(), "launch() hangs"
     (error,) = errors
     assert message in error
+    handle.shutdown()
 
 
 def test_task_manager_raises_storage_startup_failure(

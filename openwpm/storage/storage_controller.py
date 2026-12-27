@@ -12,7 +12,8 @@ import traceback
 from asyncio import IncompleteReadError, Task
 from asyncio.base_events import Server
 from collections import defaultdict
-from typing import Any, DefaultDict, Dict, List, NoReturn, Optional, Set, Tuple
+from types import TracebackType
+from typing import Any, DefaultDict, Dict, List, NoReturn, Optional, Set, Tuple, Type
 
 from multiprocess import Queue
 
@@ -45,8 +46,8 @@ INVALID_VISIT_ID = VisitId(-1)
 VISIT_TABLES = {t for t, schema in PQ_SCHEMAS.items() if "visit_id" in schema.names}
 """Tables that keep INVALID_VISIT_ID. The others, i.e. task, crawl and custom
 SQLite tables, may have no visit_id column."""
-# Finalizes and records of one visit arrive on two sockets, the TaskManager's
-# and the extension's, so records or a second finalize can follow the first.
+# Finalizes and records of one visit arrive on two sockets, the storage
+# handle's and the extension's, so records or a second finalize can follow the first.
 # They do so within seconds, so a bounded memory suffices.
 FINALIZED_VISIT_MEMORY = 10_000
 
@@ -604,6 +605,9 @@ class StorageControllerHandle:
     to interact with the StorageController
     """
 
+    sock: DataSocket
+    """Open from launch() to shutdown()"""
+
     def __init__(
         self,
         structured_storage: StructuredStorageProvider,
@@ -624,6 +628,18 @@ class StorageControllerHandle:
             completion_queue=self.completion_queue,
             shutdown_queue=self.shutdown_queue,
         )
+
+    def __enter__(self) -> "StorageControllerHandle":
+        self.launch()
+        return self
+
+    def __exit__(
+        self,
+        exc_type: Optional[Type[BaseException]],
+        exc_val: Optional[BaseException],
+        exc_tb: Optional[TracebackType],
+    ) -> None:
+        self.shutdown()
 
     def get_next_visit_id(self) -> VisitId:
         """Generate visit id as randomly generated positive integer less than 2^53.
@@ -650,10 +666,8 @@ class StorageControllerHandle:
         openwpm_version: str,
         browser_version: str,
     ) -> None:
-        assert self.listener_address is not None
-        sock = DataSocket(self.listener_address, "StorageControllerHandle")
         task_id = random.getrandbits(32)
-        sock.store_record(
+        self.sock.store_record(
             TableName("task"),
             INVALID_VISIT_ID,
             {
@@ -665,7 +679,7 @@ class StorageControllerHandle:
         )
         # Record browser details for each browser
         for browser_param in browser_params:
-            sock.store_record(
+            self.sock.store_record(
                 TableName("crawl"),
                 INVALID_VISIT_ID,
                 {
@@ -674,8 +688,7 @@ class StorageControllerHandle:
                     "browser_params": browser_param.to_json(),
                 },
             )
-        sock.finalize_visit_id(INVALID_VISIT_ID, success=True)
-        sock.close()
+        self.sock.finalize_visit_id(INVALID_VISIT_ID, success=True)
 
     def launch(self) -> None:
         """Starts the storage controller"""
@@ -688,6 +701,7 @@ class StorageControllerHandle:
         self.storage_controller.start()
 
         self.listener_address = self._wait_for_start()
+        self.sock = DataSocket(self.listener_address, "StorageControllerHandle")
 
     def _wait_for_start(self) -> Tuple[str, int]:
         assert isinstance(self.storage_controller, Process)
@@ -726,6 +740,8 @@ class StorageControllerHandle:
         """Let the storage controller process finish, or kill it after
         SHUTDOWN_TIMEOUT. Either way nothing is stored or reported afterwards."""
         assert isinstance(self.storage_controller, Process)
+        if hasattr(self, "sock"):  # Missing if launch() failed
+            self.sock.close()  # The storage controller waits for its clients
         self.logger.debug("Sending the shutdown signal to the Storage Controller...")
         self.shutdown_queue.put(SHUTDOWN_SIGNAL)
         start_time = time.time()

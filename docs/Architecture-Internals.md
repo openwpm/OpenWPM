@@ -107,13 +107,11 @@ unchanged; hardening (auth token / dropping dill on the wire) is tracked in
 `BrowserManagerHandle.execute_command_sequence` (in `openwpm/browser_manager.py`)
 takes a `TaskManager` reference and directly accesses these internal fields:
 
-- `task_manager.sock` — `DataSocket` for recording crawl history
 - `task_manager.failure_status` — `dict`, set on critical errors
 - `task_manager.failure_count` — `int`, incremented on failures
 - `task_manager.threadlock` — `threading.Lock`
 - `task_manager.closing` — `bool`
 - `task_manager.failure_limit` — `int`
-- `task_manager.sock.finalize_visit_id()` — visit lifecycle management
 
 This creates a circular dependency: `TaskManager` imports `BrowserManagerHandle`,
 and `BrowserManagerHandle` uses `TaskManager` (via `TYPE_CHECKING` forward ref).

@@ -27,7 +27,7 @@ from .js_instrumentation import (
     clean_stealth_js_instrumentation_settings,
 )
 from .mp_logger import MPLogger
-from .storage.storage_controller import DataSocket, StorageControllerHandle
+from .storage.storage_controller import StorageControllerHandle
 from .storage.storage_providers import (
     StructuredStorageProvider,
     UnstructuredStorageProvider,
@@ -219,7 +219,11 @@ class TaskManager:
                 self.storage_controller_handle.get_next_browser_id()
             )
             browsers.append(
-                BrowserManagerHandle(self.manager_params, browser_params[i])
+                BrowserManagerHandle(
+                    self.manager_params,
+                    browser_params[i],
+                    self.storage_controller_handle.sock,
+                )
             )
 
         return browsers
@@ -336,11 +340,6 @@ class TaskManager:
         self.manager_params.storage_controller_address = (
             self.storage_controller_handle.listener_address
         )
-        assert self.manager_params.storage_controller_address is not None
-        # open connection to storage controller for saving crawl details
-        self.sock = DataSocket(
-            self.manager_params.storage_controller_address, "TaskManager"
-        )
 
     def _shutdown_manager(
         self, during_init: bool = False, relaxed: bool = True
@@ -384,7 +383,6 @@ class TaskManager:
                     # Raised only once the storage controller has saved its cache
                     error = error or e
 
-            self.sock.close()  # close socket to storage controller
             self.storage_controller_handle.shutdown()
         finally:
             # Otherwise the callback thread keeps the interpreter alive
