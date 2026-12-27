@@ -39,7 +39,7 @@ from .errors import (
     ProfileLoadError,
 )
 from .socket_interface import ClientSocket
-from .storage.storage_controller import DataSocket
+from .storage.storage_controller import DataSocket, VisitState
 from .storage.storage_providers import TableName
 from .types import BrowserId, VisitId
 from .utilities.multiprocess_utils import (
@@ -79,11 +79,12 @@ def describe_exception(exc: BaseException) -> Tuple[str, str]:
 @dataclass(frozen=True)
 class CommandSequenceOutcome:
     completed: bool
-    """whether the visit ended properly; its records are not saved yet"""
+    """whether the visit ended properly and storage has all its records, though a
+    batch may not be written yet"""
     failed_status: Optional[str] = None
     """command_status of the command that failed, which can be one after the end of
-    a completed visit. None if no command failed, also if the memory watchdog
-    ended the visit"""
+    a completed visit, or "storage" if that did not confirm the visit.
+    None if nothing failed, also if the memory watchdog ended the visit"""
     error: Optional[str] = None
     """as in crawl_history"""
     exception: Optional[bytes] = None
@@ -99,7 +100,7 @@ class BrowserManagerHandle:
     :param manager_params: are the TaskManager configuration settings.
     :param browser_params: are per-browser parameter settings (e.g. whether
         this browser is headless, etc.)
-    :param sock: takes the records of the visits.
+    :param sock: takes the records of the visits. No other handle may use it.
     """
 
     def __init__(
@@ -522,16 +523,31 @@ class BrowserManagerHandle:
                     "BROWSER %i: Browser restart required" % self.browser_id
                 )
             elif isinstance(command, FinalizeCommand):
-                outcome = CommandSequenceOutcome(completed=True)
-                self._failed_visit = None  # The extension reports the success
-                if restart_after_visit:
+                state = self.sock.confirm_visit(visit_id, self.browser_id)
+                if state is VisitState.SAVED:
+                    outcome = CommandSequenceOutcome(completed=True)
+                else:
+                    outcome = CommandSequenceOutcome(
+                        completed=False, failed_status="storage", error=state.value
+                    )
+                    self.logger.error(
+                        "BROWSER %i: Visit %i failed: %s",
+                        self.browser_id,
+                        visit_id,
+                        state.value,
+                    )
+                if state in (VisitState.SAVED, VisitState.LOST):
+                    self._failed_visit = None  # Storage knows, the browser is fine
+                if restart_after_visit or self._failed_visit is not None:
                     self.restart_required = True
             elif isinstance(command, (CloseWindowsCommand, EndServiceWorkersCommand)):
                 # The memory watchdog may ask for a restart meanwhile. It waits for
                 # FinalizeCommand, without which the finished visit would fail.
                 continue
 
-            if self.restart_required and not outcome.completed:
+            if not outcome.completed and (
+                self.restart_required or outcome.failed_status
+            ):
                 break
 
         self.logger.info(

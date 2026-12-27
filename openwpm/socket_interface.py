@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import errno
 import json
 import socket
@@ -7,7 +8,7 @@ import threading
 import time
 import traceback
 from queue import Queue
-from typing import Any
+from typing import Any, Tuple
 
 import dill
 
@@ -235,6 +236,33 @@ class ClientSocket:
                 raise RuntimeError("socket connection broken")
             totalsent = totalsent + sent
 
+    def receive(self, timeout: float) -> Any:
+        """Returns the next message from the server, which has to arrive whole"""
+        self.sock.settimeout(max(0.001, timeout))
+        try:
+            length, serialization = struct.unpack(">Lc", self._read(5))
+            return _parse(serialization, self._read(length))
+        finally:
+            self.sock.settimeout(None)
+
+    def _read(self, length: int) -> bytes:
+        data = b""
+        while len(data) < length:
+            chunk = self.sock.recv(length - len(data))
+            if not chunk:
+                raise ConnectionError("The server closed the connection")
+            data += chunk
+        return data
+
+    def close_after_answers(self, timeout: float) -> None:
+        """Closing with a message unread would discard what the server has not read"""
+        with contextlib.suppress(OSError):
+            self.sock.shutdown(socket.SHUT_WR)
+            self.sock.settimeout(timeout)
+            while self.sock.recv(4096):
+                pass
+        self.close()
+
     def close(self):
         self.sock.close()
 
@@ -254,10 +282,17 @@ async def get_message_from_reader(reader: asyncio.StreamReader) -> Any:
     :raises:
       IncompleteReadError: If the underlying socket is closed
     """
-    msg = await reader.readexactly(5)
-    msglen, serialization = struct.unpack(">Lc", msg)
-    msg = await reader.readexactly(msglen)
-    return _parse(serialization, msg)
+    return await read_body(reader, await read_header(reader))
+
+
+async def read_header(reader: asyncio.StreamReader) -> Tuple[int, bytes]:
+    msglen, serialization = struct.unpack(">Lc", await reader.readexactly(5))
+    return msglen, serialization
+
+
+async def read_body(reader: asyncio.StreamReader, header: Tuple[int, bytes]) -> Any:
+    msglen, serialization = header
+    return _parse(serialization, await reader.readexactly(msglen))
 
 
 def _parse(serialization: bytes, msg: bytes) -> Any:

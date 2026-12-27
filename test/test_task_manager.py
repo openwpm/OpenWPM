@@ -2,15 +2,19 @@
 
 from contextlib import nullcontext as does_not_raise
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
 
 from openwpm.command_sequence import CommandSequence
+from openwpm.commands.browser_commands import FinalizeCommand
 from openwpm.commands.types import BaseCommand
 from openwpm.config import ManagerParams
 from openwpm.errors import CommandExecutionError, ConfigError
+from openwpm.storage import storage_controller
 from openwpm.task_manager import TaskManager
+from openwpm.utilities.db_utils import query_db
 from openwpm.utilities.multiprocess_utils import Process
 
 from .conftest import FullConfig, TaskManagerCreator
@@ -101,6 +105,43 @@ def test_assertion_error_propagation(
     with expectation:
         with manager:
             manager.execute_command_sequence(cs)
+
+
+class LostFinalizeCommand(FinalizeCommand):
+    """As if the message did not arrive"""
+
+    def execute(self, *_: Any) -> None:
+        pass
+
+
+class LostFinalizeSequence(CommandSequence):
+    def get_commands_with_timeout(self) -> list[tuple[BaseCommand, int]]:
+        commands = super().get_commands_with_timeout()
+        return [*commands[:-1], (LostFinalizeCommand(), 10)]
+
+
+def test_visit_without_an_end_fails_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+    task_manager_creator: TaskManagerCreator,
+    default_params: FullConfig,
+    server: ServerUrls,
+) -> None:
+    monkeypatch.setattr(storage_controller, "SILENT_CHECK_INTERVAL", 0.5)
+    manager_params, browser_params = default_params
+    manager_params.num_browsers = 1
+    manager, db = task_manager_creator((manager_params, browser_params[:1]))
+    results: list[bool] = []
+    with manager:
+        for sequence_class in (LostFinalizeSequence, CommandSequence):
+            sequence = sequence_class(
+                server.base, blocking=True, callback=results.append
+            )
+            sequence.get()
+            manager.execute_command_sequence(sequence)
+            lost = sequence_class is LostFinalizeSequence
+            assert manager.failure_count == lost
+    assert results == [False, True]
+    assert len(query_db(db, "SELECT * FROM incomplete_visits")) == 1
 
 
 def test_crawl_stops_if_storage_dies(

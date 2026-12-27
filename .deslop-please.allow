@@ -9,6 +9,11 @@ long-file test/test_stealth.py
 time-in-test test.crawler_harness.real_sleep
 time-in-test test.extension.test_request_memory.execute
 time-in-test test.storage.test_arrow_cache.test_arrow_cache
+time-in-test test.storage.test_confirm_visit.store_blob
+time-in-test test.storage.test_confirm_visit.store_record
+time-in-test test.storage.test_confirm_visit.test_answer_waits_for_records_being_stored
+time-in-test test.storage.test_confirm_visit.test_old_connection_of_a_restarted_browser
+time-in-test test.storage.test_confirm_visit.test_sending_browser_is_not_silent
 time-in-test test.storage.test_storage_controller.test_completion_waits_for_late_record_being_stored
 time-in-test test.storage.test_storage_controller.test_idle_flush_is_retried_after_failure
 time-in-test test.storage.test_storage_controller.test_records_after_finalize

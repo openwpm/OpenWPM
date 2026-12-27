@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import contextlib
+import json
 import logging
 import queue
 import random
@@ -13,6 +14,8 @@ import traceback
 from asyncio import IncompleteReadError, Task
 from asyncio.base_events import Server
 from collections import defaultdict
+from dataclasses import dataclass, field
+from enum import Enum
 from types import TracebackType
 from typing import Any, DefaultDict, Dict, List, NoReturn, Optional, Set, Tuple, Type
 
@@ -22,8 +25,13 @@ from openwpm.utilities.multiprocess_utils import Process
 
 from ..config import BrowserParamsInternal, ManagerParamsInternal
 from ..errors import StorageConnectionError
-from ..socket_interface import ClientSocket, get_message_from_reader
-from ..types import VisitId
+from ..socket_interface import (
+    ClientSocket,
+    get_message_from_reader,
+    read_body,
+    read_header,
+)
+from ..types import BrowserId, VisitId
 from .parquet_schema import PQ_SCHEMAS
 from .storage_providers import (
     StructuredStorageProvider,
@@ -35,6 +43,7 @@ RECORD_TYPE_CONTENT = "page_content"
 RECORD_TYPE_META = "meta_information"
 ACTION_TYPE_FINALIZE = "Finalize"
 ACTION_TYPE_INITIALIZE = "Initialize"
+ACTION_TYPE_CONFIRM = "Confirm"
 
 RECORD_TYPE_CREATE = "create_table"
 STATUS_TIMEOUT = 120  # seconds
@@ -42,6 +51,12 @@ SHUTDOWN_SIGNAL = "SHUTDOWN"
 BATCH_COMMIT_TIMEOUT = 30  # commit a batch if no new records for N seconds
 SHUTDOWN_TIMEOUT = 300  # seconds until an unresponsive storage process is killed
 ACCEPT_TIMEOUT = 60  # seconds to accept the clients still waiting at shutdown
+CLOSE_TIMEOUT = 10  # seconds until a client gives up on an answer when closing
+CONFIRM_TIMEOUT = 300  # seconds to wait for the answer whether a visit is saved
+# A browser from which nothing came during so many checks in a row hangs. Counted,
+# as the clock also runs while a slow disk blocks this process.
+SILENT_CHECKS = 3
+SILENT_CHECK_INTERVAL = 5  # seconds
 
 
 STATUS_UPDATE_INTERVAL = 5  # seconds
@@ -57,6 +72,28 @@ FINALIZED_VISIT_MEMORY = 10_000
 # Unpaired surrogates (JSON allows "\ud800"; Python keeps them) cannot be
 # encoded as UTF-8, so a provider would lose the record.
 LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+class VisitState(str, Enum):
+    """The answers to DataSocket.confirm_visit"""
+
+    SAVED = "all its records are written, or in a batch that will be"
+    LOST = "storage lost records, its log says which"
+    DISCONNECTED = "the browser disconnected before the end of the visit"
+    SILENT = "the extension did not report the end of the visit"
+    UNKNOWN = "storage did not answer in time"
+
+
+@dataclass
+class _Client:
+    writer: asyncio.StreamWriter
+    answers: Set[Task[None]] = field(default_factory=set)
+    """the ones it still waits for"""
+    messages: int = 0
+    busy: bool = False
+    """whether a message of it is being read or processed"""
+    lost_message: bool = False
+    """whether one was unreadable since it last finalized a visit"""
 
 
 class StorageController:
@@ -99,8 +136,12 @@ class StorageController:
         """Contains all information required for update_completion_queue to work
             Tuple structure is: VisitId, optional completion token, success
         """
-        self._finalized_visits: Dict[VisitId, None] = {}
-        """Recently finalized visit_ids, oldest first"""
+        self._finalized_visits: Dict[VisitId, bool] = {}
+        """Recently finalized visit_ids, oldest first, and whether that is done"""
+        self._clients: Dict[str, _Client] = {}
+        """Connected clients by name"""
+        self._confirming: Dict[VisitId, asyncio.Event] = {}
+        """Visits somebody waits for. Set once they are finalized"""
         self._late_flush_tasks: Dict[Task[None], VisitId] = {}
         """Flushes of records that arrived after their visit's finalize"""
         self._orphan_tables: Set[TableName] = set()
@@ -133,19 +174,25 @@ class StorageController:
             await writer.wait_closed()
 
     async def handler(
-        self, reader: asyncio.StreamReader, _: asyncio.StreamWriter
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
         """Created for every new connection to the Server"""
         client_name = await get_message_from_reader(reader)
         self.logger.info(f"Initializing new handler for {client_name}")
+        client = self._clients[client_name] = _Client(writer)
         while reader.exception() is None:
             try:
-                await self._handle_messages(reader)
+                await self._handle_messages(reader, client)
                 break
             except Exception:
                 # Clients do not reconnect, so ending the handler would lose
                 # everything they still send.
+                client.lost_message = True
                 self.logger.error("Lost a message from %s", client_name, exc_info=True)
+        for answer in client.answers:
+            answer.cancel()
+        if self._clients.get(client_name) is client:  # Not a restarted browser
+            del self._clients[client_name]
         if reader.exception() is None:
             self.logger.info(
                 "Terminating handler for %s, because the underlying socket closed",
@@ -157,18 +204,28 @@ class StorageController:
                 "The socket of %s was reset. Its last messages may be lost", client_name
             )
 
-    async def _handle_messages(self, reader: asyncio.StreamReader) -> None:
+    async def _read_message(
+        self, reader: asyncio.StreamReader, client: _Client
+    ) -> Tuple[str, Any]:
+        client.busy = False
+        header = await read_header(reader)
+        client.busy = True  # A large body can take long to read
+        client.messages += 1
+        record = await read_body(reader, header)
+        if len(record) != 2:
+            raise ValueError(f"Query is not the correct length: {record!r}")
+        return record[0], record[1]
+
+    async def _handle_messages(
+        self, reader: asyncio.StreamReader, client: _Client
+    ) -> None:
         while True:
             try:
-                record: Tuple[str, Any] = await get_message_from_reader(reader)
+                record_type, data = await self._read_message(reader, client)
             except (IncompleteReadError, ConnectionError):
                 break
-            if len(record) != 2:
-                self.logger.error("Query is not the correct length %s", repr(record))
-                continue
 
             self._last_record_received = time.time()
-            record_type, data = record
 
             if record_type == RECORD_TYPE_CREATE:
                 raise RuntimeError(f"""{RECORD_TYPE_CREATE} is no longer supported.
@@ -195,15 +252,17 @@ class StorageController:
                 continue
 
             if "visit_id" not in data:
+                client.lost_message = True
                 self.logger.error(
-                    "Skipping record: No visit_id contained in record %r", record
+                    "Skipping record: No visit_id contained in record %r",
+                    (record_type, data),
                 )
                 continue
 
             visit_id = VisitId(data["visit_id"])
 
             if record_type == RECORD_TYPE_META:
-                await self._handle_meta(visit_id, data)
+                await self._handle_meta(visit_id, data, client)
                 continue
 
             table_name = TableName(record_type)
@@ -275,13 +334,17 @@ class StorageController:
             if v == visit_id:
                 self.finalize_tasks[i] = (v, token, success)
 
-    async def _handle_meta(self, visit_id: VisitId, data: Dict[str, Any]) -> None:
+    async def _handle_meta(
+        self, visit_id: VisitId, data: Dict[str, Any], client: Optional[_Client] = None
+    ) -> None:
         """
         Messages for the table RECORD_TYPE_SPECIAL are meta information
         communicated to the storage controller
         Supported message types:
         - finalize: A message sent by the extension to
                     signal that a visit_id is complete.
+        - confirm: Asks whether all records of a visit are stored. The only message
+                   with an answer.
         - initialize: TODO: Start complaining if we receive data for a visit_id
                       before the initialize event happened.
                       See also https://github.com/openwpm/OpenWPM/issues/846
@@ -289,8 +352,19 @@ class StorageController:
         action: str = data["action"]
         if action == ACTION_TYPE_INITIALIZE:
             return
+        elif action == ACTION_TYPE_CONFIRM:
+            assert client is not None
+            # Not awaited: the client may give up and send on
+            answer = asyncio.create_task(
+                self._confirm_visit(visit_id, data["browser_id"], client.writer)
+            )
+            client.answers.add(answer)
+            answer.add_done_callback(client.answers.discard)
         elif action == ACTION_TYPE_FINALIZE:
             success: bool = data["success"]
+            if client is not None and client.lost_message:
+                # A browser has one visit at a time, so it was of this one
+                success = client.lost_message = False
             # No await before the bookkeeping: a concurrent handler must see it.
             if visit_id in self._finalized_visits:
                 self.logger.warning(
@@ -299,7 +373,7 @@ class StorageController:
                     visit_id,
                 )
                 return
-            self._finalized_visits[visit_id] = None
+            self._finalized_visits[visit_id] = False
             if len(self._finalized_visits) > FINALIZED_VISIT_MEMORY:
                 # INVALID_VISIT_ID keeps receiving records for the whole crawl.
                 oldest = next(
@@ -308,8 +382,50 @@ class StorageController:
                 del self._finalized_visits[oldest]
             completion_token = await self.finalize_visit_id(visit_id, success)
             self.finalize_tasks.append((visit_id, completion_token, success))
+            self._finalized_visits[visit_id] = True
+            if visit_id in self._confirming:
+                self._confirming[visit_id].set()
         else:
             raise ValueError("Unexpected action: %s", action)
+
+    async def _confirm_visit(
+        self, visit_id: VisitId, browser_id: BrowserId, writer: asyncio.StreamWriter
+    ) -> None:
+        """Answers once the browser has finalized the visit and all records
+        received by then are stored, or once that cannot happen any more"""
+        finalized = self._confirming[visit_id] = asyncio.Event()
+        try:
+            state = await self._wait_for_visit(visit_id, browser_id, finalized)
+        finally:
+            del self._confirming[visit_id]
+        msg = json.dumps({"visit_id": visit_id, "state": state.name}).encode()
+        writer.write(struct.pack(">Lc", len(msg), b"j") + msg)
+
+    async def _wait_for_visit(
+        self, visit_id: VisitId, browser_id: BrowserId, finalized: asyncio.Event
+    ) -> VisitState:
+        silent_checks = 0
+        while not self._finalized_visits.get(visit_id):
+            browser = self._clients.get(f"Browser-{browser_id}")
+            if visit_id not in self._finalized_visits:
+                if browser is None:
+                    return VisitState.DISCONNECTED
+                if silent_checks == SILENT_CHECKS:
+                    return VisitState.SILENT
+            messages = browser.messages if browser else 0
+            try:
+                async with asyncio.timeout(SILENT_CHECK_INTERVAL):
+                    await finalized.wait()
+            except TimeoutError:
+                if browser and not browser.busy and browser.messages == messages:
+                    silent_checks += 1
+                else:
+                    silent_checks = 0
+        while late := [t for t, v in self._late_flush_tasks.items() if v == visit_id]:
+            await asyncio.wait(late)
+        if visit_id in self._incomplete_visits:
+            return VisitState.LOST
+        return VisitState.SAVED
 
     async def finalize_visit_id(
         self, visit_id: VisitId, success: bool
@@ -332,6 +448,8 @@ class StorageController:
                 "There are no records to be stored for visit_id %d, skipping...",
                 visit_id,
             )
+            if not success:
+                self._incomplete_visits.add(visit_id)
             return None
 
         store_record_tasks = self.store_record_tasks.pop(visit_id)
@@ -579,6 +697,7 @@ class DataSocket:
         self.socket.connect(*listener_address)
         self.logger = logging.getLogger("openwpm")
         self._send_lock = threading.Lock()
+        self._unanswered = 0
         self._send(client_name)
 
     def _send(self, msg: Any) -> None:
@@ -612,8 +731,38 @@ class DataSocket:
             )
         )
 
+    def confirm_visit(self, visit_id: VisitId, browser_id: BrowserId) -> VisitState:
+        """Waits until all records of a visit that browser and this socket have
+        sent are stored. Not for a socket that threads share, and only one
+        question at a time for a visit."""
+        self._unanswered += 1
+        self._send(
+            (
+                RECORD_TYPE_META,
+                {
+                    "action": ACTION_TYPE_CONFIRM,
+                    "visit_id": visit_id,
+                    "browser_id": browser_id,
+                },
+            )
+        )
+        deadline = time.monotonic() + CONFIRM_TIMEOUT
+        while True:
+            try:
+                answer = self.socket.receive(deadline - time.monotonic())
+            except TimeoutError:
+                return VisitState.UNKNOWN
+            except OSError as e:
+                raise StorageConnectionError("The storage controller is gone") from e
+            self._unanswered -= 1
+            if answer["visit_id"] == visit_id:  # Not a late one
+                return VisitState[answer["state"]]
+
     def close(self) -> None:
-        self.socket.close()
+        if self._unanswered:
+            self.socket.close_after_answers(CLOSE_TIMEOUT)
+        else:
+            self.socket.close()
 
 
 class StorageControllerHandle:
