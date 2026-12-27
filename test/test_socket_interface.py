@@ -18,14 +18,17 @@ The Python ``ClientSocket`` is a separate, genuinely UTF-8-clean path (it
 encodes real ``str`` objects), exercised by the first two tests below.
 """
 
+import errno
 import json
 import socket
 import struct
+import threading
+from queue import Queue
 from typing import Any
 
 import pytest
 
-from openwpm.socket_interface import ClientSocket, ServerSocket
+from openwpm.socket_interface import END, ClientSocket, ServerSocket
 
 pytestmark = pytest.mark.pyonly
 
@@ -227,3 +230,52 @@ def test_drain_serves_many_waiting_clients() -> None:
     server.start_accepting()
     assert server.drain(20)
     assert sorted(server.messages()) == [[i] for i in range(100)]
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_drain_reports_clients_that_were_not_accepted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def accept(self: socket.socket) -> None:
+        raise OSError(errno.EMFILE, "Too many open files")
+
+    monkeypatch.setattr(socket.socket, "accept", accept)
+    server = ServerSocket()
+    server.start_accepting()
+    client = ClientSocket()
+    client.connect(*server.get_address())
+    client.send("lost")
+    client.close()
+    assert not server.drain(20)
+    assert list(server.messages()) == []
+
+
+def test_drain_reports_a_client_accepted_after_it_gave_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gave_up = threading.Event()
+    client, connection = socket.socketpair()
+    connections = [connection]
+    put = Queue.put
+
+    def accept(self: socket.socket) -> tuple[socket.socket, str]:
+        gave_up.wait()
+        if not connections:
+            raise OSError(errno.EBADF, "Bad file descriptor")
+        return connections.pop(), "late client"
+
+    def accept_and_put(self: Queue[Any], item: Any) -> None:
+        if item is END:  # drain() has listed the threads, but not returned
+            gave_up.set()
+            accept_thread.join(20)
+        put(self, item)
+
+    monkeypatch.setattr(socket.socket, "accept", accept)
+    monkeypatch.setattr(Queue, "put", accept_and_put)
+    server = ServerSocket(name="late")
+    server.start_accepting()
+    [accept_thread] = [t for t in threading.enumerate() if t.name.endswith("-late")]
+    with client:
+        complete = server.drain(0.1)
+        assert not connections and not accept_thread.is_alive()
+        assert not complete
