@@ -250,7 +250,6 @@ async def test_records_between_visits_are_kept(
         # Stored during the crawl, not only at shutdown.
         await asyncio.gather(*controller._late_flush_tasks)
         assert INVALID_VISIT_ID not in controller.store_record_tasks
-    controller._shutdown_flag = True
     await controller.shutdown(asyncio.create_task(controller.update_completion_queue()))
 
     problems = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
@@ -349,7 +348,6 @@ async def test_bad_record_does_not_abort_shutdown(
         pending,
         {"browser_id": 1, "visit_id": pending, **bad_data},
     )
-    controller._shutdown_flag = True
     await controller.shutdown(asyncio.create_task(controller.update_completion_queue()))
 
     history = pq.read_table(tmp_path / "crawl_history")
@@ -410,7 +408,6 @@ async def test_shutdown_waits_for_late_flush(tmp_path: Path) -> None:
     await asyncio.sleep(0)
     assert visit_id not in controller.store_record_tasks
 
-    controller._shutdown_flag = True
     asyncio.get_running_loop().call_later(0.5, resume.set)
     completion_queue_task = asyncio.create_task(controller.update_completion_queue())
     await asyncio.wait_for(controller.shutdown(completion_queue_task), timeout=20)
@@ -487,7 +484,6 @@ async def test_completion_waits_for_late_record_being_stored(tmp_path: Path) -> 
     assert [v for v, _, _ in controller.finalize_tasks] == [visit_id]
 
     resume.set()
-    controller._shutdown_flag = True
     await asyncio.wait_for(controller.shutdown(completion_queue_task), timeout=20)
     assert controller.completion_queue.get(timeout=5) == (visit_id, True)
     commands = pq.read_table(tmp_path / "crawl_history")["command"].to_pylist()
@@ -782,3 +778,82 @@ async def test_rolled_back_commit_keeps_the_incomplete_entry(tmp_path: Path) -> 
         saved = con.execute("SELECT visit_id, request_id FROM callstacks")
         assert sorted(saved) == [(1, 2), (2, 1)]
         assert list(con.execute("SELECT * FROM incomplete_visits")) == [(2,)]
+
+
+@pytest.mark.pyonly
+def test_shutdown_is_quick(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(storage_controller, "SHUTDOWN_TIMEOUT", 4)
+    handle = StorageControllerHandle(LocalArrowProvider(tmp_path), None)
+    handle.launch()
+    assert handle.listener_address is not None
+    sock = DataSocket(handle.listener_address, "Test")
+    row = {"browser_id": 1}
+    sock.store_record(TableName("crawl_history"), VisitId(1), {**row})
+    sock.finalize_visit_id(VisitId(1), True)
+    sock.store_record(TableName("crawl_history"), VisitId(2), {**row})
+    sock.close()
+    handle.shutdown()
+    assert isinstance(handle.storage_controller, Process)
+    assert handle.storage_controller.exitcode == 0
+    assert handle.get_new_completed_visits() == [(1, True), (2, False)]
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+async def test_clients_waiting_at_shutdown_are_served(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    provider = LocalArrowProvider(tmp_path)
+    controller = StorageController(provider, None, Queue(), Queue(), Queue())
+
+    async def should_shutdown() -> None:
+        # Without an await, so the server cannot accept the client before it ends
+        sock = DataSocket(controller.status_queue.get(timeout=5), "Test")
+        sock.store_record(TableName("crawl_history"), VisitId(1), {"browser_id": 1})
+        sock.finalize_visit_id(VisitId(1), True)
+        sock.close()
+
+    monkeypatch.setattr(controller, "should_shutdown", should_shutdown)
+    await asyncio.wait_for(controller._run(), timeout=20)
+    assert pq.read_table(tmp_path / "crawl_history").num_rows == 1
+    assert controller.completion_queue.get(timeout=5) == (1, True)
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+async def test_saved_visit_is_reported_if_the_last_flush_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    provider = SQLiteStorageProvider(tmp_path / "crawl-data.sqlite")
+    await provider.init()
+    controller = StorageController(provider, None, Queue(), Queue(), Queue())
+    row = {"browser_id": 1, "visit_id": 1}
+    await controller.store_record(TableName("crawl_history"), VisitId(1), row)
+    await controller._handle_meta(VisitId(1), FINALIZE)
+
+    async def flush_cache() -> None:
+        raise sqlite3.OperationalError("database or disk is full")
+
+    async def pause_between_reports() -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(provider, "flush_cache", flush_cache)
+    with pytest.raises(sqlite3.OperationalError):
+        await controller.shutdown(asyncio.create_task(pause_between_reports()))
+    provider.db.close()
+    assert controller.completion_queue.get(timeout=5) == (1, True)
+
+
+@pytest.mark.pyonly
+def test_interrupt_ends_the_storage_process(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(storage_controller, "STATUS_UPDATE_INTERVAL", 0.1)
+    handle = StorageControllerHandle(LocalArrowProvider(tmp_path), None)
+    handle.launch()
+    handle.get_status()  # From here on it waits for the shutdown signal
+    process = handle.storage_controller
+    assert isinstance(process, Process)
+    process.interrupt()
+    process.join(20)
+    assert process.exitcode == 1

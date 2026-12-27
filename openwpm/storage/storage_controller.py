@@ -5,6 +5,8 @@ import queue
 import random
 import re
 import socket
+import struct
+import threading
 import time
 import traceback
 from asyncio import IncompleteReadError, Task
@@ -84,7 +86,6 @@ class StorageController:
         self.status_queue = status_queue
         self.completion_queue = completion_queue
         self.shutdown_queue = shutdown_queue
-        self._shutdown_flag = False
         self.logger = logging.getLogger("openwpm")
         self.store_record_tasks: DefaultDict[VisitId, list[Task[None]]] = defaultdict(
             list
@@ -384,9 +385,10 @@ class StorageController:
 
     async def shutdown(self, completion_queue_task: Task[None]) -> None:
         self.logger.info("Entering self.shutdown")
-        self._shutdown_flag = True
         completion_tokens = {}
         await asyncio.gather(*self._late_flush_tasks)
+        # What is saved stays saved, even if the steps below fail
+        self._report_completed_visits()
         visit_ids = list(self.store_record_tasks.keys())
         for visit_id in visit_ids:
             # Even if the token is None, we still want to put the visit_id
@@ -396,7 +398,11 @@ class StorageController:
             )
 
         await self.structured_storage.flush_cache()
-        await completion_queue_task
+        completion_queue_task.cancel()
+        pending = [token for _, token, _ in self.finalize_tasks if token]
+        if pending:
+            await asyncio.wait(pending)
+        self._report_completed_visits()
         for visit_id, token in completion_tokens.items():
             if token:
                 await token
@@ -412,10 +418,30 @@ class StorageController:
     async def should_shutdown(self) -> None:
         """Returns when we should shut down"""
 
-        while self.shutdown_queue.empty():
-            await asyncio.sleep(STATUS_UPDATE_INTERVAL)
-        self.shutdown_queue.get()
+        loop = asyncio.get_running_loop()
+        received = asyncio.Event()
+
+        def wait() -> None:
+            self.shutdown_queue.get()
+            loop.call_soon_threadsafe(received.set)
+
+        # Unlike an executor's thread, a daemon does not block the exit on Ctrl-C
+        threading.Thread(target=wait, daemon=True).start()
+        await received.wait()
         self.logger.info("Received shutdown signal!")
+
+    async def _accept_waiting_clients(self, address: Tuple[str, int]) -> None:
+        """Closing the server drops clients that it has not accepted yet. They are
+        accepted in order, so once it has served this one, none are left."""
+        try:
+            reader, writer = await asyncio.open_connection(*address)
+            name = b"StorageController"
+            writer.write(struct.pack(">Lc", len(name), b"u") + name)
+            writer.write_eof()
+            await reader.read()
+            writer.close()
+        except OSError:
+            self.logger.error("Clients may have been dropped", exc_info=True)
 
     async def save_batch_if_past_timeout(self) -> NoReturn:
         """Save the current batch of records if no new data has been received.
@@ -455,23 +481,27 @@ class StorageController:
                 continue
             self._last_record_received = None
 
-    async def update_completion_queue(self) -> None:
+    def _report_completed_visits(self) -> None:
         """All completed finalize_visit_id tasks get put into the completion_queue here"""
-        while not (self._shutdown_flag and len(self.finalize_tasks) == 0):
-            # This list is needed because iterating over a list and changing it at the same time
-            # is forbidden
-            new_finalize_tasks: List[Tuple[VisitId, Optional[Task[None]], bool]] = []
-            # Their tokens are about to be replaced, see _flush_late_records
-            late_visits = set(self._late_flush_tasks.values())
-            for visit_id, token, success in self.finalize_tasks:
-                if visit_id not in late_visits and (
-                    not token or token.done()
-                ):  # Either way all data for the visit_id was saved out
-                    saved = visit_id not in self._incomplete_visits
-                    self.completion_queue.put((visit_id, success and saved))
-                else:
-                    new_finalize_tasks.append((visit_id, token, success))
-            self.finalize_tasks = new_finalize_tasks
+        # This list is needed because iterating over a list and changing it at the same time
+        # is forbidden
+        new_finalize_tasks: List[Tuple[VisitId, Optional[Task[None]], bool]] = []
+        # Their tokens are about to be replaced, see _flush_late_records
+        late_visits = set(self._late_flush_tasks.values())
+        for visit_id, token, success in self.finalize_tasks:
+            if visit_id not in late_visits and (
+                not token or token.done()
+            ):  # Either way all data for the visit_id was saved out
+                saved = visit_id not in self._incomplete_visits
+                self.completion_queue.put((visit_id, success and saved))
+            else:
+                new_finalize_tasks.append((visit_id, token, success))
+        self.finalize_tasks = new_finalize_tasks
+
+    async def update_completion_queue(self) -> NoReturn:
+        """This coroutine gets cancelled by shutdown, which reports the rest"""
+        while True:
+            self._report_completed_visits()
             await asyncio.sleep(5)
 
     async def _start(self) -> Server:
@@ -489,7 +519,8 @@ class StorageController:
             # As text, since not every exception can be unpickled
             self.status_queue.put(traceback.format_exc())
             raise
-        self.status_queue.put(server.sockets[0].getsockname())
+        address = server.sockets[0].getsockname()
+        self.status_queue.put(address)
         # The manager reads statuses only when it submits commands. Unread ones
         # must not keep this process from exiting.
         self.status_queue.cancel_join_thread()
@@ -505,6 +536,7 @@ class StorageController:
         )
         # Blocks until we should shut down
         await self.should_shutdown()
+        await self._accept_waiting_clients(address)
         self.logger.info("Closing Server")
         server.close()
         self.logger.info("Closed Server")
