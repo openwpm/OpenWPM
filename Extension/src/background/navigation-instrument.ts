@@ -1,4 +1,4 @@
-import { DataReceiver, logRejection } from "../lib/data-receiver";
+import { DataReceiver, trackHandler } from "../lib/data-receiver";
 import { incrementedEventOrdinal } from "../lib/extension-session-event-ordinal";
 import { extensionSessionUuid } from "../lib/extension-session-uuid";
 import { PendingNavigation } from "../lib/pending-navigation";
@@ -72,7 +72,7 @@ export class NavigationInstrument {
       pendingNavigation.resolveOnBeforeNavigateEventNavigation(navigation);
     };
     browser.webNavigation.onBeforeNavigate.addListener((details) =>
-      logRejection(
+      trackHandler(
         this.dataReceiver,
         "onBeforeNavigate",
         onBeforeNavigate(details),
@@ -121,7 +121,7 @@ export class NavigationInstrument {
       this.dataReceiver.saveRecord("navigations", navigation, visitId);
     };
     browser.webNavigation.onCommitted.addListener((details) =>
-      logRejection(this.dataReceiver, "onCommitted", onCommitted(details)),
+      trackHandler(this.dataReceiver, "onCommitted", onCommitted(details)),
     );
   }
 
