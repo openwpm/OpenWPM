@@ -1270,6 +1270,29 @@ def test_cache_hits_recorded(
     assert _http_cached_redirects(server) == observed_redirects
 
 
+def test_file_page_has_no_origin(
+    http_params: HttpParams,
+    task_manager_creator: TaskManagerCreator,
+    server: ServerUrls,
+    tmp_path: Path,
+) -> None:
+    page = tmp_path / "page.html"
+    page.write_text(f"<img src='{server.base}/shared/test_image.png'>")
+    manager_params, browser_params = http_params()
+    manager_params.num_browsers = 1
+    manager, db = task_manager_creator((manager_params, browser_params[:1]))
+    manager.get(page.as_uri())
+    manager.close()
+
+    rows = db_utils.query_db(
+        db,
+        "SELECT triggering_origin, loading_origin, loading_href FROM http_requests "
+        "WHERE url LIKE '%/shared/test_image.png'",
+        as_tuple=True,
+    )
+    assert rows == [(None, None, page.as_uri())]
+
+
 class FilenamesIntoFormCommand(BaseCommand):
     def __init__(self, img_file_path: str, css_file_path: str) -> None:
         self.img_file_path = img_file_path

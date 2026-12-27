@@ -48,6 +48,12 @@ const allTypes: ResourceType[] = [
 
 export { allTypes };
 
+/** Undefined if the origin is opaque, as that of a file: page. */
+const namedOrigin = (url: string) => {
+  const { origin } = new URL(url);
+  return origin === "null" ? undefined : escapeString(origin);
+};
+
 export class HttpInstrument {
   private readonly dataReceiver: typeof import("../loggingdb");
   private responseBodyListeners = new Map<string, ResponseBodyListener>();
@@ -309,14 +315,12 @@ export class HttpInstrument {
 
     // Grab the triggering and loading Principals
     if (details.originUrl) {
-      update.triggering_origin = escapeString(
-        new URL(details.originUrl).origin,
-      );
+      update.triggering_origin = namedOrigin(details.originUrl);
     }
     // The loadingDocument is the document the element resides, regardless of
     // how the load was triggered.
     if (details.documentUrl) {
-      update.loading_origin = escapeString(new URL(details.documentUrl).origin);
+      update.loading_origin = namedOrigin(details.documentUrl);
       update.loading_href = escapeString(details.documentUrl);
     }
 
