@@ -1,22 +1,27 @@
 import atexit
+import logging
 import shutil
 import subprocess
-import tempfile
-from os.path import dirname, join, realpath
+import sys
 from pathlib import Path
+from queue import SimpleQueue
 
 import click
 import IPython
-from selenium import webdriver
-from selenium.webdriver.firefox.firefox_binary import FirefoxBinary
-from selenium.webdriver.firefox.options import Options
+from selenium.webdriver import Firefox
+from selenium.webdriver.support.ui import WebDriverWait
 
 from openwpm import js_instrumentation as jsi
-from openwpm.config import BrowserParams
-from openwpm.deploy_browsers import configure_firefox
+from openwpm.config import (
+    BrowserParamsInternal,
+    ManagerParamsInternal,
+    validate_browser_params,
+)
+from openwpm.deploy_browsers.deploy_firefox import deploy_firefox
+from openwpm.types import BrowserId
 from openwpm.utilities.platform_utils import get_firefox_binary_path
 
-from .conftest import xpi
+from .conftest import EXTENSION_DIR, xpi
 from .utilities import start_server
 
 # import commonly used modules and utilities so they can be easily accessed
@@ -26,59 +31,44 @@ import domain_utils as du  # noqa: F401 isort:skip
 from selenium.common.exceptions import *  # noqa: F403 isort:skip
 from selenium.webdriver.common.keys import Keys  # noqa: F401 isort:skip
 
-OPENWPM_LOG_PREFIX = "console.log: openwpm: "
-INSERT_PREFIX = "Array"
-BASE_DIR = dirname(dirname(realpath(__file__)))
-EXT_PATH = join(BASE_DIR, "Extension")
+EXTENSION_ID = "openwpm@mozilla.org"
 
 
-class Logger:
-    def __init__(self):
-        return
-
-    def info(self, message):
-        print(message)
-
-    def debug(self, message):
-        print(message)
-
-    def error(self, message):
-        print(message)
-
-    def critical(self, message):
-        print(message)
-
-
-class bcolors:
-    HEADER = "\033[95m"
-    OKBLUE = "\033[94m"
-    OKGREEN = "\033[92m"
-    WARNING = "\033[93m"
-    FAIL = "\033[91m"
-    ENDC = "\033[0m"
-    BOLD = "\033[1m"
-    UNDERLINE = "\033[4m"
-
-
-def get_command_output(command, cwd=None):
-    popen = subprocess.Popen(
-        command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=cwd
+def get_browser_params(
+    load_browser_params: bool, browser_params_file: str | None
+) -> BrowserParamsInternal:
+    if browser_params_file is not None:
+        params = BrowserParamsInternal.from_json(Path(browser_params_file).read_text())
+    elif load_browser_params:
+        params = BrowserParamsInternal()
+    else:
+        params = BrowserParamsInternal(
+            http_instrument=True, js_instrument=True, navigation_instrument=True
+        )
+    validate_browser_params(params)
+    # Without socket addresses, the extension writes the records of browser 0
+    # to the browser console.
+    params.browser_id = BrowserId(0)
+    params.cleaned_js_instrument_settings = jsi.clean_js_instrumentation_settings(
+        params.js_instrument_settings
     )
-    assert popen.stdout is not None
-    return iter(popen.stdout.readline, b"")
-
-
-def colorize(line):
-    if INSERT_PREFIX in line:  # print long DB insert lines in blue
-        line = line.replace(INSERT_PREFIX, bcolors.OKBLUE + INSERT_PREFIX)
-    if OPENWPM_LOG_PREFIX in line:
-        line = line.replace(OPENWPM_LOG_PREFIX, OPENWPM_LOG_PREFIX + bcolors.OKGREEN)
-    return line
+    if (
+        params.stealth_js_instrument
+        and params.stealth_js_instrument_settings is not None
+    ):
+        params.cleaned_stealth_js_instrument_settings = (
+            jsi.clean_stealth_js_instrumentation_settings(
+                params.stealth_js_instrument_settings
+            )
+        )
+    return params
 
 
 def start_webdriver(
-    with_extension=True, load_browser_params=True, browser_params_file=None
-):
+    with_extension: bool = True,
+    load_browser_params: bool = True,
+    browser_params_file: str | None = None,
+) -> Firefox:
     """Open a webdriver instance and a server for the test pages
 
     This is meant to be imported and run manually from a python or
@@ -90,91 +80,66 @@ def start_webdriver(
     with_extension : boolean
         Set to True to also load OpenWPM extension instrumentation
     load_browser_params : boolean
-        Set to True to load browser_params
+        Set to True to load the default params from
+        openwpm/config.py::BrowserParams instead of also enabling the
+        HTTP, JavaScript and navigation instruments
     browser_params_file : string
-        Specify the browser_params.json to load.
-        If None, default params from openwpm/config.py::BrowserParams will be loaded.
+        Specify the browser_params.json to load instead.
 
     Returns
     -------
     webdriver
         A selenium webdriver instance.
     """
-    firefox_binary_path = get_firefox_binary_path()
-
-    fb = FirefoxBinary(firefox_path=firefox_binary_path)
-    server, thread, urls = start_server()
-
-    def register_cleanup(driver):
-        driver.get(urls.base)
-
-        def cleanup_server():
-            print("Cleanup before shutdown...")
-            server.shutdown()
-            thread.join()
-            print("...server shutdown")
-            driver.quit()
-            print("...webdriver closed")
-            shutil.rmtree(driver.capabilities["moz:profile"], ignore_errors=True)
-            print("...browser profile removed")
-
-        atexit.register(cleanup_server)
-        return driver
-
-    browser_profile_path = Path(tempfile.mkdtemp(prefix="firefox_profile_"))
-    fo = Options()
-    fo.add_argument("-profile")
-    fo.add_argument(str(browser_profile_path))
-
     if with_extension:
-        # TODO: Restore preference for log level in a way that works in Fx 57+
-        # fp.set_preference("extensions.@openwpm.sdk.console.logLevel", "all")
-        configure_firefox.optimize_prefs(fo)
-
-    driver = webdriver.Firefox(firefox_binary=fb, options=fo)
-    if load_browser_params is True:
-        # There's probably more we could do here
-        # to set more preferences and better emulate
-        # what happens in TaskManager. But this lets
-        # us pass some basic things.
-
-        browser_params = BrowserParams()
-        if browser_params_file is not None:
-            with open(browser_params_file, "r") as f:
-                browser_params.from_json(f.read())
-        js_request = browser_params.js_instrument_settings
-        js_request_as_string = jsi.clean_js_instrumentation_settings(js_request)
-        browser_params.js_instrument_settings = js_request_as_string
-
-        with open(browser_profile_path / "browser_params.json", "w") as f:
-            f.write(browser_params.to_json())
-
-    if with_extension:
-        # add openwpm extension to profile
         xpi()
-        ext_xpi = join(EXT_PATH, "dist", "openwpm-1.0.zip")
-        driver.install_addon(ext_xpi, temporary=True)
-
-    return register_cleanup(driver)
-
-
-def start_webext():
-    firefox_binary_path = get_firefox_binary_path()
     server, thread, urls = start_server()
-    cmd_webext_run = f"""
-    npm start -- \
-            --start-url '{urls.base}' \
-            --firefox '{firefox_binary_path}'
-    """
-    try:
-        # http://stackoverflow.com/a/4417735/3104416
-        for line in get_command_output(cmd_webext_run, cwd=EXT_PATH):
-            print(colorize(line.decode("utf-8")), bcolors.ENDC, end=" ")
-    except KeyboardInterrupt:
-        print("Keyboard Interrupt detected, shutting down...")
+    driver, profile_path, display = deploy_firefox(
+        SimpleQueue(),
+        get_browser_params(load_browser_params, browser_params_file),
+        ManagerParamsInternal(testing=True),
+        crash_recovery=False,
+    )
+
+    def cleanup() -> None:
+        print("Cleanup before shutdown...")
+        driver.quit()
+        if display is not None:
+            display.stop()
+        print("...webdriver closed")
+        shutil.rmtree(profile_path, ignore_errors=True)
+        print("...browser profile removed")
+        server.shutdown()
+        thread.join()
+        print("...server shutdown")
+
+    atexit.register(cleanup)
+
+    started = profile_path / "OPENWPM_STARTUP_SUCCESS.txt"
+    WebDriverWait(driver, 30).until(
+        lambda _: started.exists(), "The extension did not start"
+    )
+    if not with_extension:
+        driver.uninstall_addon(EXTENSION_ID)
+    driver.get(urls.base)
+    return driver
+
+
+def start_webext() -> None:
+    server, thread, urls = start_server()
+    command = ["npm", "start", "--"]
+    command += ["--start-url", urls.base, "--firefox", get_firefox_binary_path()]
+    with subprocess.Popen(command, cwd=EXTENSION_DIR) as web_ext:
+        try:
+            exit_code = web_ext.wait()
+        except KeyboardInterrupt:
+            print("Keyboard Interrupt detected, shutting down...")
+            web_ext.wait()  # Ctrl+C reached it too, and it closes the browser
+            exit_code = 0
     print("\nClosing server thread...")
     server.shutdown()
     thread.join()
+    sys.exit(exit_code)
 
 
 @click.command()
@@ -188,27 +153,35 @@ def start_webext():
 @click.option(
     "--no-extension",
     help="""
-    Use this to prevent the openwpm webextension being loaded.
+    Remove the openwpm webextension before the first page is loaded.
+    It must have been built.
     Only applies if --selenium is being used.""",
     is_flag=True,
     default=False,
 )
 @click.option(
     "--browser-params",
-    help="""Set flag to load browser_params.""",
+    help="""
+    Load the default params from openwpm/config.py::BrowserParams
+    instead of also enabling the HTTP, JavaScript and navigation
+    instruments. Only applies if --selenium is being used.""",
     is_flag=True,
     default=False,
 )
 @click.option(
     "--browser-params-file",
     help="""
-    Specify a browser_params.json file. If none provided and
-    --browser-params is enabled the default params from
-    openwpm/config.py::BrowserParams will be loaded. Pass an
-    absolute path or a path relative to the test directory.""",
+    Load this browser_params.json instead. Pass an absolute path or a
+    path relative to the test directory.""",
 )
-def main(selenium, no_extension, browser_params, browser_params_file):
+def main(
+    selenium: bool,
+    no_extension: bool,
+    browser_params: bool,
+    browser_params_file: str | None,
+) -> None:
     if selenium:
+        logging.basicConfig(level=logging.INFO)
         driver = start_webdriver(  # noqa: F841
             with_extension=not no_extension,
             load_browser_params=browser_params,
@@ -219,8 +192,9 @@ def main(selenium, no_extension, browser_params, browser_params_file):
             "  * Interact with the webdriver instance using `driver`\n"
             "  * The webdriver and server will close automatically\n"
             "  * Use `exit` to quit the ipython shell\n"
+            "  * Ctrl+C while a command runs also ends the browser\n"
         )
-        logger = Logger()  # noqa: F841
+        logger = logging.getLogger("openwpm")  # noqa: F841
         IPython.embed()
     else:
         start_webext()

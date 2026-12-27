@@ -11,7 +11,11 @@ const defaultConfig = {
     firefox: process.env.FIREFOX_BINARY || "firefoxdeveloperedition",
     browserConsole: true,
     startUrl: ["about:debugging"],
-    pref: ["extensions.experiments.enabled=true"],
+    pref: [
+      "extensions.experiments.enabled=true",
+      // Needed by the experiment APIs, see openwpm/deploy_browsers/deploy_firefox.py
+      "security.allow_unsafe_subscript_loads=true",
+    ],
   },
 };
 
