@@ -3,14 +3,14 @@
 Python is the measurement-framework core (`openwpm/`, `test/`, `scripts/`, `demo.py`). It runs in a **conda** environment — not a venv/poetry.
 
 #### Environment (conda) — read this first
-- The project runs in the conda env **`openwpm`**. Run tools and tests through it: `conda run -n openwpm <cmd>` (e.g. `conda run -n openwpm pytest`, `conda run -n openwpm mypy openwpm`).
+- The project runs in the conda env **`openwpm`**. Run tools and tests through it: `conda run -n openwpm <cmd>` (e.g. `conda run -n openwpm pytest`, `conda run -n openwpm python demo.py`).
 - **Never mutate the env ad-hoc** — no stray `pip install` / `conda install` into `openwpm`. Dependencies are declared in `environment.yaml` (pinned) and `scripts/environment-unpinned-dev.yaml` (unpinned dev inputs).
 - **Do NOT hand-edit `environment.yaml`.** Change the unpinned dev file, then regenerate the pins with `scripts/repin.sh`.
 - First-time setup is `./install.sh` (creates the env, installs the pinned Firefox, builds the extension).
 
 #### Code Style
 - Follow PEP 8; type-hint function signatures.
-- Format with **black** + **isort**; type-check with **mypy**. Run these via `pre-commit` (prefer the project's `pre-commit run --all-files`, not individual formatters). Fix type/lint findings at the root — never silence them.
+- Format, lint and type-check with `pre-commit run --all-files`, not with individual tools. List the hooks: `grep -- '- id:' .pre-commit-config.yaml`. Fix type/lint findings at the root — never silence them.
 - Prefer `pathlib.Path` over `os.path`; use context managers (`with`) for files and sockets.
 
 #### Error Handling

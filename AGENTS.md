@@ -33,11 +33,9 @@ pytest -m slow    # Slow tests
 
 **Python:**
 ```bash
-pre-commit run --all-files  # Run all hooks
-black .                      # Format Python
-isort .                      # Sort imports
-pre-commit run ruff-check --all-files  # Lint
-mypy openwpm                 # Type checking
+pre-commit run --all-files         # Run all hooks (tracked files only)
+pre-commit run <id> --all-files    # Run one hook
+grep -- '- id:' .pre-commit-config.yaml  # List the hook ids
 ```
 
 **Extension (from Extension/ directory):**
