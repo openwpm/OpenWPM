@@ -130,7 +130,7 @@ The paper's §7 mitigations, adapted from CanvasBlocker:
    members of a navigated-away document, across processes too) keep their
    attribution. A record from a window global the parent never saw is
    attributed to the claimed tab only if the sending process hosts a document
-   in it, and to no tab otherwise. A record whose window global belongs to
+   in it, or did when the tab closed, and to no tab otherwise. A record whose window global belongs to
    another process (only an instrument bug or a compromised content process
    produces one) is dropped.
 7. **Every realm, from its creation.** A ``JSWindowActor`` observing

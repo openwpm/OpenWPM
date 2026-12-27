@@ -1375,10 +1375,17 @@ class TestStealthClosedTab:
         assert top_level_url.endswith("?closed_popup")
         assert rows[f"after_{realm}"] == before
 
-    def test_unknown_tab_is_null(self, rows: Dict[str, Tuple]) -> None:
-        """A realm whose first record arrives after its tab closed."""
-        window_id, tab_id, _, top_level_url = rows["after_silent"]
-        assert (window_id, tab_id, top_level_url) == (None, None, None)
+    @pytest.mark.parametrize("label", ["pagehide", "after_silent"])
+    def test_first_record_while_or_after_closing(
+        self, rows: Dict[str, Tuple], label: str
+    ) -> None:
+        window_id, tab_id, frame_id, top_level_url = rows[label]
+        assert window_id and tab_id
+        assert tab_id != rows["after_popup"][1]
+        assert (frame_id, top_level_url) == (0, "about:blank")
+        frame = rows[f"{label}_frame"]
+        assert frame[2] != 0
+        assert frame[:2] + frame[3:] == (window_id, tab_id, top_level_url)
 
 
 @pytest.mark.usefixtures("xpi", "server")
