@@ -7,6 +7,7 @@ import {
 import {
   StealthJSInstrumentSettings,
   LogSettings,
+  PropertiesToInstrument,
   SettingsObjects,
 } from "../types/stealth_js_instrument_settings";
 import { getHost } from "./host";
@@ -30,7 +31,26 @@ const reflectApply = Reflect.apply;
 const functionToString = Function.prototype.toString;
 const objectToString = Object.prototype.toString;
 
-type Invoker = (thisArg: unknown, args: ArrayLike<unknown>) => any;
+type AnyFunction = (...args: unknown[]) => unknown;
+type Invoker = (thisArg: unknown, args: ArrayLike<unknown>) => unknown;
+
+/** The globals of a page. Any of them may be missing or replaced. */
+interface PageGlobals {
+  [name: string]: unknown;
+}
+/** The page's own view of its window, through the waiver. */
+interface WaivedWindow extends PageGlobals {
+  Error: ErrorConstructor;
+  Object: ObjectConstructor;
+}
+/** The window that is instrumented, as an Xray. */
+interface PageWindow extends PageGlobals {
+  Object: ObjectConstructor;
+  document: unknown;
+  isSecureContext: boolean;
+  wrappedJSObject: WaivedWindow;
+}
+type PageObjectAt = (depth: number) => object;
 
 // Accessors of non-existing properties: sandbox functions, not page natives.
 const ownAccessors = new WeakSet<object>();
@@ -45,7 +65,7 @@ const ownAccessors = new WeakSet<object>();
  * unpacked here, so no sandbox object reaches the native.
  */
 // The page's window, through the waiver; set when the realm is instrumented.
-let pageGlobal: any;
+let pageGlobal: WaivedWindow;
 const SANDBOX_ERROR = new Error();
 const PAGE_ERROR_NAMES = [
   "InternalError",
@@ -72,11 +92,11 @@ function toPageError(error: unknown): unknown {
     ) {
       return error;
     }
-    const name = String((error as any).name);
+    const name = String((error as Error).name);
     const Ctor = PAGE_ERROR_NAMES.includes(name)
-      ? pageGlobal[name]
+      ? (pageGlobal[name] as ErrorConstructor)
       : pageGlobal.Error;
-    return new Ctor(String((error as any).message));
+    return new Ctor(String((error as Error).message));
   } catch {
     // Near the stack limit the checks above can fail too; a sandbox error
     // reaches the page as the boundary's own DOMException, never as itself.
@@ -89,11 +109,15 @@ function pinNative(original: unknown): Invoker | undefined {
     return undefined;
   }
   if (ownAccessors.has(original)) {
-    return (thisArg, args) => reflectApply(original as any, thisArg, args);
+    return (thisArg, args) =>
+      reflectApply(original as AnyFunction, thisArg, args);
   }
   const pinned = getHost().pinNative(original);
   return (thisArg, args) =>
-    reflectApply(pinned as any, undefined, [thisArg, ...Array.from(args)]);
+    reflectApply(pinned as AnyFunction, undefined, [
+      thisArg,
+      ...Array.from(args),
+    ]);
 }
 
 // Counter to cap # of calls logged for each script/api combination
@@ -105,7 +129,7 @@ let ordinal = 0;
 // Both are per document, as legacy's live in a script injected into each
 // document: a realm outlives its initial about:blank when the next document
 // reuses its window. Read through Xrays, never waived.
-let realmWindow: any;
+let realmWindow: PageWindow;
 let realmGlobal: unknown;
 let realmDocument: unknown;
 
@@ -617,6 +641,13 @@ function logCall(
   });
 }
 
+/** Members of the object that is `depth` prototypes up from an entry's. */
+interface PropertyGroup {
+  depth: number;
+  propertyNames: string[];
+  object: object;
+}
+
 /**
  * Provides the properties per prototype object.
  *
@@ -629,14 +660,17 @@ function logCall(
 /**
  * Walks ``depth`` steps up the prototype chain of ``subject``.
  */
-function getPrototypeByDepth(subject: any, depth: number): any {
+function getPrototypeByDepth(
+  subject: object | undefined,
+  depth: number,
+): object {
   if (subject === undefined) {
     throw new Error("Can't get property names for undefined");
   }
   if (typeof depth !== "number") {
     throw new Error("Depth " + depth + " is invalid");
   }
-  let proto = subject;
+  let proto: object | null = subject;
   for (let i = 1; i <= depth; i++) {
     proto = Object.getPrototypeOf(proto);
   }
@@ -650,7 +684,10 @@ function getPrototypeByDepth(subject: any, depth: number): any {
  * Traverses the prototype chain to collect properties. Returns an array containing
  * an object with the depth, propertyNames and scanned subject
  */
-function getPropertyNamesPerDepth(subject: any, maxDepth = 0): any {
+function getPropertyNamesPerDepth(
+  subject: object | undefined,
+  maxDepth = 0,
+): PropertyGroup[] {
   if (subject === undefined) {
     throw new Error("Can't get property names for undefined");
   }
@@ -672,7 +709,10 @@ function getPropertyNamesPerDepth(subject: any, maxDepth = 0): any {
 /**
  * Finds a property along the prototype chain
  */
-function findPropertyInChain(subject: any, propertyName: string) {
+function findPropertyInChain(
+  subject: object | null | undefined,
+  propertyName: string,
+) {
   if (subject === undefined) {
     throw new Error("Object must be defined");
   }
@@ -693,8 +733,8 @@ function findPropertyInChain(subject: any, propertyName: string) {
  * Get all keys for properties that shall be overwritten
  */
 function getPropertyKeysToOverwrite(item: SettingsObjects) {
-  const res: any[] = [];
-  (item.logSettings.overwrittenProperties || []).forEach((obj: any) => {
+  const res: string[] = [];
+  (item.logSettings.overwrittenProperties || []).forEach((obj) => {
     res.push(obj.key);
   });
   return res;
@@ -706,10 +746,10 @@ function getPropertyKeysToOverwrite(item: SettingsObjects) {
  * or all properties of a given object (settings.js: propertiesToInstrument is empty)
  */
 function getObjectProperties(
-  context: any,
+  context: PageWindow,
   item: SettingsObjects,
-  pageObjectAt: (depth: number) => any,
-) {
+  pageObjectAt: PageObjectAt,
+): PropertyGroup[] {
   // Normalised below to {depth, propertyNames, object} entries.
   let propertiesToInstrument: any = item.logSettings.propertiesToInstrument;
   const root = getPageObjectInContext(context, item.object);
@@ -730,10 +770,11 @@ function getObjectProperties(
   } else {
     // Copies: the list may be the shared default surface, which must not
     // collect this realm's objects.
-    propertiesToInstrument = propertiesToInstrument.map((propertyList: any) =>
-      typeof propertyList === "string"
-        ? { depth: 0, propertyNames: [propertyList] }
-        : { ...propertyList, propertyNames: [...propertyList.propertyNames] },
+    propertiesToInstrument = propertiesToInstrument.map(
+      (propertyList: PropertiesToInstrument[number]) =>
+        typeof propertyList === "string"
+          ? { depth: 0, propertyNames: [propertyList] }
+          : { ...propertyList, propertyNames: [...propertyList.propertyNames] },
     );
     const excluded = getPropertyKeysToOverwrite(item).concat(
       item.logSettings.excludedProperties,
@@ -744,13 +785,13 @@ function getObjectProperties(
     );
   }
   // The object each depth installs on, which is also what claims are keyed by.
-  propertiesToInstrument.forEach((propertyList: any) => {
+  propertiesToInstrument.forEach((propertyList: PropertyGroup) => {
     propertyList.object = pageObjectAt(propertyList.depth);
   });
   return propertiesToInstrument;
 }
 
-function notify(type: any, content: any) {
+function notify(type: string, content: LogRecord) {
   content.timeStamp = new Date().toISOString();
   getHost().send(type, content);
 }
@@ -776,8 +817,12 @@ function filterPropertiesPerDepth<T>(
  */
 // One page-compartment object per realm receives every `defineAs`; the page
 // never reaches it.
-let exportTarget: any;
-function exportCustomFunction(func: any, context: any, name: any) {
+let exportTarget: object | undefined;
+function exportCustomFunction(
+  func: unknown,
+  context: PageWindow,
+  name: string,
+) {
   exportTarget ??= context.wrappedJSObject.Object.create(null);
   const exportedTry = getHost().exportFunction(func, exportTarget, {
     allowCrossOriginArguments: true,
@@ -794,10 +839,10 @@ function exportCustomFunction(func: any, context: any, name: any) {
  * The accessor literal already declares the native arity (0 or 1).
  */
 function exportAccessor(
-  context: any,
-  accessor: any,
+  context: PageWindow,
+  accessor: unknown,
   functionType: "get" | "set",
-  propertyName: any,
+  propertyName: string,
 ) {
   return exportCustomFunction(
     accessor,
@@ -910,9 +955,9 @@ function instrumentSetObjectProperty(
  */
 function generateGetter(
   identifier: string,
-  descriptor: any,
-  propertyName: any,
-  newValue = undefined,
+  descriptor: PropertyDescriptor,
+  propertyName: string,
+  newValue: unknown = undefined,
   logSettings: LogSettings,
 ) {
   const original = pinNative(descriptor.get)!;
@@ -945,14 +990,14 @@ function generateGetter(
  */
 function generateSetter(
   identifier: string,
-  descriptor: any,
-  propertyName: any,
+  descriptor: PropertyDescriptor,
+  propertyName: string,
   logSettings: LogSettings,
 ) {
   const original = pinNative(descriptor.set)!;
   return Object.getOwnPropertyDescriptor(
     {
-      set [propertyName](value: any) {
+      set [propertyName](value: unknown) {
         try {
           instrumentSetObjectProperty(
             identifier,
@@ -980,8 +1025,12 @@ function isObject(value: unknown): value is object {
  * @param context: the window object that is currently instrumented
  * @param object: the subobject needed
  */
-function getPageObjectInContext(context: any, context_object: any) {
-  const value = context[context_object];
+function getPageObjectInContext(
+  context: PageGlobals,
+  context_object: string,
+): object | undefined {
+  const value = context[context_object] as
+    { prototype?: object } | null | undefined;
   const object = value?.prototype || value;
   // A global may be null or a primitive, such as `origin`.
   return isObject(object) ? object : undefined;
@@ -993,12 +1042,12 @@ function getPageObjectInContext(context: any, context_object: any) {
  * context
  */
 function instrumentGetterSetter(
-  context: any,
-  descriptor: any,
+  context: PageWindow,
+  descriptor: PropertyDescriptor,
   identifier: string,
-  pageObject: any,
-  propertyName: any,
-  newValue = undefined,
+  pageObject: object,
+  propertyName: string,
+  newValue: unknown = undefined,
   logSettings: LogSettings,
 ) {
   // A getter-only property's descriptor still has a `set` key (undefined): only
@@ -1049,12 +1098,12 @@ function instrumentGetterSetter(
  */
 function functionGenerator(
   identifier: string,
-  original: any,
+  original: AnyFunction,
   logSettings: LogSettings,
 ) {
   const invoke = pinNative(original)!;
   /* eslint-disable prefer-rest-params -- the page-visible arity comes from makeArityForwarder; `arguments` forwards the variadic call. */
-  function temp(this: any) {
+  function temp(this: Receiver) {
     try {
       const receiverName = selectReceiver(logSettings.receiverInterfaces, this);
       if (receiverName) {
@@ -1083,7 +1132,7 @@ function functionGenerator(
 /** Throws before touching `f` unless `f` is a constructor. */
 function isConstructor(f: unknown): boolean {
   try {
-    Reflect.construct(String, [], f as any);
+    Reflect.construct(String, [], f as AnyFunction);
     return true;
   } catch {
     return false;
@@ -1146,11 +1195,11 @@ function makeArityForwarder(impl: unknown, arity: number): unknown {
 
 /* Replaces a method with its instrumented forwarder, named after the native. */
 function instrumentFunction(
-  context: any,
-  descriptor: any,
+  context: PageWindow,
+  descriptor: PropertyDescriptor,
   identifier: string,
-  pageObject: any,
-  propertyName: any,
+  pageObject: object,
+  propertyName: string,
   logSettings: LogSettings,
 ) {
   const original = descriptor.value;
@@ -1175,7 +1224,7 @@ function instrumentFunction(
  * names a tracker might probe.
  */
 function makeNonExistingPropertyDescriptor(): PropertyDescriptor {
-  let backingValue: any;
+  let backingValue: unknown;
   const descriptor: PropertyDescriptor = {
     get() {
       return backingValue;
@@ -1198,12 +1247,12 @@ function makeNonExistingPropertyDescriptor(): PropertyDescriptor {
  * @param object: child object that shall be instumented
  */
 function instrument(
-  context: any,
+  context: PageWindow,
   item: SettingsObjects,
-  pageObjectAt: (depth: number) => any,
-  depth: any,
-  propertyName: any,
-  newValue: any = undefined,
+  pageObjectAt: PageObjectAt,
+  depth: number,
+  propertyName: string,
+  newValue: unknown = undefined,
 ): boolean {
   // Replacing a prototype's `constructor` breaks `x.constructor === X`.
   if (propertyName === "constructor") {
@@ -1306,7 +1355,7 @@ const instrumentedProperties = new WeakMap<
 
 /** The entry to wrap the property under, or null if it is already wrapped. */
 function claimProperty(
-  object: any,
+  object: object,
   propertyName: string,
   item: SettingsObjects,
 ): SettingsObjects | null {
@@ -1361,21 +1410,21 @@ function mergeClaim(
 
 /** The page object an entry installs on at each depth, resolved once. */
 function pageObjectsOf(
-  context: any,
+  context: PageWindow,
   item: SettingsObjects,
-): (depth: number) => any {
-  const byDepth = new Map<number, any>();
-  let root: any;
+): PageObjectAt {
+  const byDepth = new Map<number, object>();
+  let root: object | undefined;
   return (depth) => {
     if (!byDepth.has(depth)) {
       root ??= getPageObjectInContext(context.wrappedJSObject, item.object);
       byDepth.set(depth, getPrototypeByDepth(root, depth));
     }
-    return byDepth.get(depth);
+    return byDepth.get(depth)!;
   };
 }
 
-function startInstrument(context: any) {
+function startInstrument(context: PageWindow) {
   pageGlobal = context.wrappedJSObject;
   realmWindow = context;
   realmGlobal = context.Object;
@@ -1396,27 +1445,17 @@ function startInstrument(context: any) {
     let covered = 0;
     // Instrument each Property per object/prototype
     if (propertyCollection.length > 0) {
-      propertyCollection.forEach(
-        ({
-          depth,
-          propertyNames,
-          object,
-        }: {
-          depth: any;
-          propertyNames: any;
-          object: any;
-        }) => {
-          propertyNames.forEach((propertyName: any) => {
-            const claim = claimProperty(object, propertyName, item);
-            if (
-              !claim ||
-              instrument(context, claim, pageObjectAt, depth, propertyName)
-            ) {
-              covered++;
-            }
-          });
-        },
-      );
+      propertyCollection.forEach(({ depth, propertyNames, object }) => {
+        propertyNames.forEach((propertyName) => {
+          const claim = claimProperty(object, propertyName, item);
+          if (
+            !claim ||
+            instrument(context, claim, pageObjectAt, depth, propertyName)
+          ) {
+            covered++;
+          }
+        });
+      });
     }
     // Instrument non-existing properties: names that do not yet exist
     // on the target. instrument() synthesizes a native-looking accessor for any
