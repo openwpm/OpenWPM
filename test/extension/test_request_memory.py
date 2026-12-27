@@ -32,6 +32,9 @@ Map.prototype.set = function (key, value) {
   if (value?.getResponseBody) {
     requests.push([`body listener ${key}`, new WeakRef(value)]);
   }
+  if (value && Object.keys(value).join() === "type,visitId,isOpen") {
+    requests.push([`wait for request ${key}`, new WeakRef(value)]);
+  }
   return set.call(this, key, value);
 };
 setInterval(() => {
@@ -100,7 +103,7 @@ def test_finished_requests_are_released(
     manager.close()
 
     requests = json.loads(report.read_text())
-    for path in (*paths, "body listener"):
+    for path in (*paths, "body listener", "wait for request"):
         assert any(path in url for url, _ in requests), path
     assert [url for url, reachable in requests if reachable] == []
 

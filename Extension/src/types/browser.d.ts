@@ -57,6 +57,20 @@ declare namespace browser.stealthInstrument {
   };
 }
 
+/** Knows which windows of pages are open, also after their tab has closed. */
+declare namespace browser.pageWindows {
+  export function count(endUnusedProcesses: boolean): Promise<{
+    windows: number;
+    processes: number;
+    updateChecks: number;
+    workerSetups: number;
+    newRegistrations: string[];
+  }>;
+  export const onChanged: {
+    addListener(receiver: () => void): void;
+  };
+}
+
 /** Reports every localStorage and sessionStorage change made by a page. */
 declare namespace browser.storageInstrument {
   export interface Text {

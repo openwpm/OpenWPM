@@ -1,0 +1,28 @@
+[
+  {
+    "namespace": "pageWindows",
+    "functions": [
+      {
+        "name": "count",
+        "type": "function",
+        "async": true,
+        "description": "How many windows of pages have opened since onChanged has a listener and are still open, frames included, how many documents still wait for the update check of their service worker, how many service workers are being set up, and which registrations have no worker yet. Once no window is open, it also counts the content processes of pages that are left. A window whose tab has closed is open until its pagehide handlers are done.",
+        "parameters": [
+          {
+            "name": "endUnusedProcesses",
+            "type": "boolean",
+            "description": "End the content processes that no window uses first. Their pagehide handlers and the responses to their beacons are lost."
+          }
+        ]
+      }
+    ],
+    "events": [
+      {
+        "name": "onChanged",
+        "type": "function",
+        "description": "A window has opened or closed.",
+        "parameters": []
+      }
+    ]
+  }
+]

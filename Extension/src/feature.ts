@@ -7,6 +7,7 @@ import { NavigationInstrument } from "./background/navigation-instrument";
 import { WebStorageInstrument } from "./background/web-storage-instrument";
 
 import { OpenRequests } from "./lib/open-requests";
+import { trackPages } from "./lib/settling";
 import * as loggingDB from "./loggingdb";
 import { CallstackInstrument } from "./callstack-instrument";
 import { runEchoMode } from "./echo";
@@ -83,6 +84,10 @@ async function main() {
   if (config.custom_params.pre_instrumentation_code) {
     eval(config.custom_params.pre_instrumentation_code);
   }
+
+  const allRequests = { urls: ["<all_urls>"], types: allTypes };
+  trackPages(allRequests, loggingDB.getVisitId);
+
   if (config.navigation_instrument) {
     loggingDB.logDebug("Navigation instrumentation enabled");
     const navigationInstrument = new NavigationInstrument(loggingDB);
@@ -123,10 +128,7 @@ async function main() {
     );
   }
 
-  const openRequests = new OpenRequests(loggingDB, {
-    urls: ["<all_urls>"],
-    types: allTypes,
-  });
+  const openRequests = new OpenRequests(loggingDB, allRequests);
   const usesRequests = config.http_instrument || config.dns_instrument;
   if (usesRequests) {
     openRequests.trackStarted();
