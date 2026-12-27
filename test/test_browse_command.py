@@ -83,3 +83,12 @@ def test_internal_links(
     webdriver = Mock(**{"find_elements.return_value": [link]})
     links = webdriver_utils.get_intra_links(webdriver, url)
     assert links == ([link] if is_internal else [])
+
+
+@pytest.mark.parametrize("malformed", ["http://[bad/", "//[bad/x", "mailto://[x"])
+def test_malformed_link_is_skipped(malformed: str) -> None:
+    hrefs = [malformed, "https://example.com/about"]
+    elements = [Mock(**{"get_attribute.return_value": href}) for href in hrefs]
+    webdriver = Mock(**{"find_elements.return_value": elements})
+    links = webdriver_utils.get_intra_links(webdriver, "https://example.com/")
+    assert links == elements[1:]

@@ -92,11 +92,13 @@ def get_intra_links(webdriver, url):
             continue
         if href is None:
             continue
-        full_href = urlparse.urljoin(url, href)
-        if not full_href.startswith("http"):
+        try:
+            full_href = urlparse.urljoin(url, href)
+            if full_href.startswith("http") and _site(full_href) == site:
+                links.append(elem)
+        except ValueError:
+            # The browser returns what it cannot parse as it is in the page
             continue
-        if _site(full_href) == site:
-            links.append(elem)
     return links
 
 
