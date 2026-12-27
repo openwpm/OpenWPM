@@ -564,13 +564,19 @@ class DataSocket:
         self.socket = ClientSocket(serialization="dill")
         self.socket.connect(*listener_address)
         self.logger = logging.getLogger("openwpm")
-        self.socket.send(client_name)
+        self._send_lock = threading.Lock()
+        self._send(client_name)
+
+    def _send(self, msg: Any) -> None:
+        # Threads share this socket, and send() may write a message in parts
+        with self._send_lock:
+            self.socket.send(msg)
 
     def store_record(
         self, table_name: TableName, visit_id: VisitId, data: Dict[str, Any]
     ) -> None:
         data["visit_id"] = visit_id
-        self.socket.send(
+        self._send(
             (
                 table_name,
                 data,
@@ -578,7 +584,7 @@ class DataSocket:
         )
 
     def finalize_visit_id(self, visit_id: VisitId, success: bool) -> None:
-        self.socket.send(
+        self._send(
             (
                 RECORD_TYPE_META,
                 {

@@ -6,6 +6,7 @@ import io
 import logging
 import sqlite3
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -857,3 +858,28 @@ def test_interrupt_ends_the_storage_process(
     process.interrupt()
     process.join(20)
     assert process.exitcode == 1
+
+
+@pytest.mark.pyonly
+def test_threads_can_share_a_data_socket(tmp_path: Path) -> None:
+    db = tmp_path / "crawl.sqlite"
+    handle = StorageControllerHandle(SQLiteStorageProvider(db), None)
+    handle.launch()
+    assert handle.listener_address is not None
+    sock = DataSocket(handle.listener_address, "Test")
+
+    def store_visit(visit_id: VisitId) -> None:
+        row = {"browser_id": 1, "arguments": str(visit_id) * 10_000_000}
+        sock.store_record(TableName("crawl_history"), visit_id, row)
+        sock.finalize_visit_id(visit_id, True)
+
+    visit_ids = [VisitId(i) for i in range(1, 9)]
+    with ThreadPoolExecutor(len(visit_ids)) as executor:
+        list(executor.map(store_visit, visit_ids))
+    sock.close()
+    handle.shutdown()
+    assert sorted(handle.get_new_completed_visits()) == [(v, True) for v in visit_ids]
+    rows = db_utils.query_db(db, "SELECT visit_id, arguments FROM crawl_history")
+    assert {v: set(arguments) for v, arguments in rows} == {
+        v: {str(v)} for v in visit_ids
+    }
