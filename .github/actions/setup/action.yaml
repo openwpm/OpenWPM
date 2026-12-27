@@ -6,10 +6,10 @@ runs:
 # All of these steps are just setup
     - name: Setting CONDA_PATH
       shell: bash
-      run: echo "CONDA_PATH=$HOME/conda" >> $GITHUB_ENV
+      run: echo "CONDA_PATH=$HOME/conda" >> $GITHUB_ENV # zizmor: ignore[github-env] a constant of ours
     - name: Setting OPENWPM_CONDA_PATH
       shell: bash
-      run: echo "OPENWPM_CONDA_PATH=$CONDA_PATH/envs/openwpm" >> $GITHUB_ENV
+      run: echo "OPENWPM_CONDA_PATH=$CONDA_PATH/envs/openwpm" >> $GITHUB_ENV # zizmor: ignore[github-env] a constant of ours
     # If the environment.yaml hasn't changed we just reuse the entire conda install
     - id: cache
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -25,7 +25,7 @@ runs:
       run: $GITHUB_WORKSPACE/scripts/install-conda.sh
 
     - shell: bash
-      run: echo "$CONDA_PATH/bin" >> $GITHUB_PATH
+      run: echo "$CONDA_PATH/bin" >> $GITHUB_PATH # zizmor: ignore[github-env] a constant of ours
 
     - id: firefox-cache
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -47,5 +47,5 @@ runs:
         path: firefox-bin
         key: ${{ steps.firefox-cache.outputs.cache-primary-key }}
     - shell: bash
-      run: echo "$OPENWPM_CONDA_PATH/bin" >> $GITHUB_PATH
+      run: echo "$OPENWPM_CONDA_PATH/bin" >> $GITHUB_PATH # zizmor: ignore[github-env] a constant of ours
     # Now we have a working OpenWPM environment
