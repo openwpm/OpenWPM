@@ -613,8 +613,8 @@ function getPrototypeByDepth(subject: any, depth: number): any {
   for (let i = 1; i <= depth; i++) {
     proto = Object.getPrototypeOf(proto);
   }
-  if (proto === undefined) {
-    throw new Error("Prototype was undefined. Too deep iteration?");
+  if (proto === null) {
+    throw new Error("Depth " + depth + " is past the prototype chain");
   }
   return proto;
 }

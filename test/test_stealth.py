@@ -1939,6 +1939,35 @@ class TestStealthConfigurability:
         )
         assert sorted(r[0] for r in rows) == ["get", "set"], rows
 
+    @pytest.mark.parametrize("depth", [2, 3])
+    def test_depth_past_the_prototype_chain_skips_only_its_entry(
+        self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls, depth: int
+    ) -> None:
+        """``Navigator.prototype`` has one prototype, so depth 2 is ``null``."""
+        manager_params, browser_params = _stealth_params(
+            tmp_path_factory.mktemp("config_depth_too_large")
+        )
+        names = [{"depth": depth, "propertyNames": ["platform"]}]
+        browser_params[0].stealth_js_instrument_settings = [
+            {
+                "object": "Navigator",
+                "instrumentedName": "Navigator",
+                "logSettings": _log_settings(propertiesToInstrument=names),
+            },
+            {
+                "object": "Screen",
+                "instrumentedName": "Screen",
+                "logSettings": _log_settings(propertiesToInstrument=["width"]),
+            },
+        ]
+        db_path = _run_page(
+            (manager_params, browser_params), _page_url(server, SCREEN_PAGE)
+        )
+        rows = db_utils.query_db(
+            db_path, "SELECT DISTINCT symbol FROM javascript", as_tuple=True
+        )
+        assert rows == [("Screen.width",)]
+
     def test_overwritten_method_is_refused(
         self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls
     ) -> None:
