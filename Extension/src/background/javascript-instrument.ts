@@ -105,7 +105,6 @@ export class JavascriptInstrument {
     update.script_loc_eval = escapeString(data.scriptLocEval);
     update.call_stack = escapeString(data.callStack);
     update.symbol = escapeString(data.symbol);
-    // Stealth only; null when the receiver's interface could not be read.
     if (data.receiver !== undefined && data.receiver !== null) {
       update.receiver = escapeString(data.receiver);
     }

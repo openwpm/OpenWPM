@@ -825,6 +825,15 @@ class TestPOSTInstrument(OpenWPMTest):
         post_body = self.get_post_request_body_from_db(db)
         assert json.loads(post_body) == self.post_data_json
 
+    def test_body_of_ocsp_request_is_not_recorded(self):
+        db = self.visit("/post_request_ajax.html?format=ocsp")
+        [post] = self.get_post_requests_from_db(db)
+        assert ["Content-Type", "application/ocsp-request"] in json.loads(
+            post["headers"]
+        )
+        assert post["post_body"] is None
+        assert post["post_body_raw"] is None
+
     def test_record_post_data_ajax_no_key_value(self):
         """Test AJAX payloads that are not in the key=value form."""
         post_format = "noKeyValue"
