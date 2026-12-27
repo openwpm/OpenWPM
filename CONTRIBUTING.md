@@ -19,14 +19,15 @@ You can install pre-commit hooks that lint all of your changes by
 running `pre-commit install`.
 
 The mypy hook runs whichever `mypy` is on your `PATH`, so commit with the
-`openwpm` conda env active; otherwise it type-checks against the wrong packages.
+`openwpm` conda env active and up to date (`./install.sh`); otherwise it
+type-checks against the wrong packages.
 
 ## General Hints and Guidelines
 
 ### Avoid failing tests for PRs caused by formatting/linting issues
 
 If you have `pre-commit` running you should pass all linting in the CI as the lints run before every commit.
-If you have chosen not to use pre-commit we recommend you run `black` to fix errors automatically in-place before you submit your PR
+If you have chosen not to use pre-commit we recommend you run `pre-commit run --all-files` to fix formatting errors automatically in-place and list the others before you submit your PR
 
 ### Types Annotations in Python
 
