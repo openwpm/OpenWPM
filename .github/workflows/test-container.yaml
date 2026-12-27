@@ -1,0 +1,47 @@
+name: Container test
+on:
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  # Runs in the merge queue. Skipped on pull requests, which counts as passed
+  container:
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --build-arg VERSION="$GITHUB_SHA" --tag openwpm .
+      - name: Crawl and check the records
+        run: |
+          docker run --rm --interactive --init --shm-size=2g openwpm bash -ec '
+            python demo.py --headless < /dev/null
+            python -
+          ' <<'EOF'
+          from pathlib import Path
+          from openwpm.utilities.db_utils import query_db
+
+          db = Path("datadir/crawl-data.sqlite")
+          for table in ("http_requests", "navigations"):
+              rows = len(query_db(db, f"SELECT * FROM {table}"))
+              print(table, rows)
+              assert rows, f"{table} is empty"
+
+          ok, failed = [], []
+          for row in query_db(db, "SELECT * FROM crawl_history"):
+              print(row["command"], row["arguments"], row["command_status"], row["error"])
+              if row["command_status"] == "ok":
+                  ok.append(row["command"])
+              # Not our failures: a site is down, or blocks the JS instrument, as
+              # princeton.edu sometimes does on runners
+              elif not (
+                  row["command_status"] == "neterror"
+                  or "InstrumentBlockedError" in (row["error"] or "")
+              ):
+                  failed.append(row["command"])
+          assert not failed, failed
+          assert "GetCommand" in ok, "no page was loaded with the JS instrument"
+          EOF
