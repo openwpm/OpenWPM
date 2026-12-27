@@ -17,7 +17,6 @@ skip = ["venv", "Extension", "firefox-bin"]
 
 [tool.ruff]
 target-version = "py314"
-extend-exclude = ["openwpm/utilities/cookie.py"] # vendored
 
 [tool.ruff.lint]
 select = [
@@ -66,7 +65,6 @@ max-complexity = 10
 "openwpm/socket_interface.py" = ["T20"]
 "openwpm/storage/storage_controller.py" = ["ASYNC110", "B904"]
 "openwpm/task_manager.py" = ["B006", "C901", "T20"]
-"openwpm/utilities/build_cookie_table.py" = ["C901", "S307", "T20"]
 "openwpm/utilities/storage_watchdog.py" = ["E722", "T20"]
 "test/extension/test_record_attribution.py" = ["B905"]
 "test/manual_test.py" = ["S602"]
@@ -120,8 +118,6 @@ module = [
     "openwpm.mp_logger",
     "openwpm.socket_interface",
     "openwpm.task_manager",
-    "openwpm.utilities.build_cookie_table",
-    "openwpm.utilities.cookie",
     "openwpm.utilities.platform_utils",
     "openwpm.utilities.rediswq",
 ]
@@ -136,7 +132,6 @@ module = [
     "openwpm.deploy_browsers.selenium_firefox",
     "openwpm.mp_logger",
     "openwpm.socket_interface",
-    "openwpm.utilities.cookie",
     "openwpm.utilities.platform_utils",
     "test.manual_test",
     "test.test_dataclass_validations",
@@ -155,9 +150,9 @@ warn_unreachable = false
 module = "openwpm.js_instrumentation"
 warn_return_any = false
 
-# Neither exists in the environment.
+# Does not exist in the environment.
 [[tool.mypy.overrides]]
-module = ["netlib.*", "selenium.webdriver.firefox.firefox_binary"]
+module = "selenium.webdriver.firefox.firefox_binary"
 ignore_missing_imports = true
 
 [tool.coverage.run]
