@@ -67,6 +67,9 @@ def deploy_firefox(
     # https://github.com/openwpm/OpenWPM/issues/423#issuecomment-521018093
     fo.add_argument("-profile")
     fo.add_argument(str(browser_profile_path))
+    # The default also dismisses an open dialog, but fails the command that
+    # finds it, and with it the visit.
+    fo.unhandled_prompt_behavior = "dismiss"
     # Privileged access to the parent process is requested via a geckodriver
     # command-line flag rather than a Firefox argument here -- see the Service
     # construction below for why.

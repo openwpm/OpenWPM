@@ -16,8 +16,11 @@ from urllib.parse import urlparse
 
 import pytest
 from PIL import Image
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.webdriver.support.ui import WebDriverWait
 
 from openwpm import command_sequence
+from openwpm.commands.types import BaseCommand
 from openwpm.utilities import db_utils
 
 from .conftest import FullConfig, HttpParams, TaskManagerCreator
@@ -140,6 +143,38 @@ def test_get_with_popup_blocking(
     assert len(qry_res) == 2
     assert qry_res[0][0] == url_a
     assert qry_res[1][0] == url_b
+
+
+class OpenDialogsCommand(BaseCommand):
+    def __init__(self, script: str) -> None:
+        self.script = script
+
+    def execute(self, webdriver, browser_params, manager_params, extension_socket):
+        webdriver.execute_script(self.script)
+        WebDriverWait(webdriver, 10).until(EC.alert_is_present())
+
+
+def test_open_dialogs_do_not_fail_the_visit(
+    default_params: FullConfig,
+    task_manager_creator: TaskManagerCreator,
+    server: ServerUrls,
+) -> None:
+    manager_params, browser_params = default_params
+    manager_params.num_browsers = 1
+    browser_params[0].prefs["dom.disable_open_during_load"] = False
+    manager, db = task_manager_creator((manager_params, browser_params[:1]))
+    for script in (
+        "setTimeout(() => { alert(1); confirm(2); prompt(3); })",
+        "for (const w of [open(), open(), window]) w.setTimeout('alert(1)')",
+    ):
+        cs = command_sequence.CommandSequence(_url(server.base, "/simple_a.html"))
+        cs.get()
+        cs.append_command(OpenDialogsCommand(script))
+        manager.execute_command_sequence(cs)
+    manager.close()
+
+    assert not db_utils.any_command_failed(db)
+    assert not db_utils.query_db(db, "SELECT * FROM incomplete_visits")
 
 
 @pytest.mark.parametrize("display_mode", scenarios)
