@@ -1,10 +1,13 @@
 import asyncio
 import base64
+import contextlib
 import fcntl
 import gzip
 import io
 import logging
+import socket
 import sqlite3
+import struct
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -807,6 +810,85 @@ async def test_clients_waiting_at_shutdown_are_served(
     await asyncio.wait_for(controller._run(), timeout=20)
     assert pq.read_table(tmp_path / "crawl_history").num_rows == 1
     assert controller.completion_queue.get(timeout=5) == (1, True)
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+@pytest.mark.parametrize("can_connect", [True, False])
+async def test_shutdown_goes_on_if_no_client_is_accepted(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    can_connect: bool,
+) -> None:
+    monkeypatch.setattr(storage_controller, "ACCEPT_TIMEOUT", 0.1)
+    controller = StorageController(
+        LocalArrowProvider(tmp_path), None, Queue(), Queue(), Queue()
+    )
+    with (
+        socket.create_server(("127.0.0.1", 0), backlog=0) as never_accepts,
+        socket.socket() as waiting_client,
+    ):
+        address = never_accepts.getsockname()
+        if not can_connect:  # Another connection has to wait for this one
+            waiting_client.connect(address)
+        await asyncio.wait_for(controller._accept_waiting_clients(address), 5)
+    assert "Clients may have been dropped" in caplog.text
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message_fails", [False, True])
+async def test_connection_reset_is_logged_once(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    message_fails: bool,
+) -> None:
+    controller = StorageController(
+        LocalArrowProvider(tmp_path), None, Queue(), Queue(), Queue()
+    )
+    connection: List[asyncio.StreamWriter] = []
+    stored = asyncio.Event()
+    ended = asyncio.Event()
+    store_record = controller.store_record
+
+    async def store_and_tell(*args: Any) -> None:
+        await store_record(*args)
+        stored.set()
+        if message_fails:  # After the reset, so nothing reads from the client again
+            with contextlib.suppress(ConnectionError):
+                await connection[0].wait_closed()
+            raise OSError("disk full")
+
+    monkeypatch.setattr(controller, "store_record", store_and_tell)
+
+    async def handle(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        connection.append(writer)
+        try:
+            await controller._handler(reader, writer)
+        finally:
+            ended.set()
+
+    async with await asyncio.start_server(handle, "127.0.0.1") as server:
+        client = DataSocket(server.sockets[0].getsockname(), "Test")
+        client.store_record(TableName("crawl_history"), VisitId(1), {"browser_id": 1})
+        await asyncio.wait_for(stored.wait(), 5)
+        # Closing with a linger time of 0 resets the connection
+        client.socket.sock.setsockopt(
+            socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)
+        )
+        client.close()
+        await asyncio.wait_for(ended.wait(), 5)
+        await asyncio.sleep(0)  # Lets asyncio report what the handler raised
+    problems = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    messages = [r.getMessage() for r in problems]
+    assert messages == ["Lost a message from Test"] * message_fails + [
+        "The socket of Test was reset. Its last messages may be lost"
+    ]
+    assert problems[-1].exc_info is None
 
 
 @pytest.mark.pyonly
