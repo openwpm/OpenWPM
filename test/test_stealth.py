@@ -1968,6 +1968,29 @@ class TestStealthConfigurability:
         )
         assert rows == [("Screen.width",)]
 
+    @pytest.mark.parametrize("name", ["origin", "innerWidth"])
+    def test_entry_for_a_primitive_skips_only_itself(
+        self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls, name: str
+    ) -> None:
+        manager_params, browser_params = _stealth_params(
+            tmp_path_factory.mktemp("config_primitive")
+        )
+        browser_params[0].stealth_js_instrument_settings = [
+            {
+                "object": object_name,
+                "instrumentedName": object_name,
+                "logSettings": _log_settings(propertiesToInstrument=[member]),
+            }
+            for object_name, member in ((name, "toString"), ("Screen", "width"))
+        ]
+        db_path = _run_page(
+            (manager_params, browser_params), _page_url(server, SCREEN_PAGE)
+        )
+        rows = db_utils.query_db(
+            db_path, "SELECT DISTINCT symbol FROM javascript", as_tuple=True
+        )
+        assert rows == [("Screen.width",)]
+
     def test_overwritten_method_is_refused(
         self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls
     ) -> None:
