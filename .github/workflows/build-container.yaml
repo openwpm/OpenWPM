@@ -7,6 +7,12 @@ on:
       - "v*.*.*"
   workflow_dispatch:
 
+# One at a time, or an older build could overwrite `latest`. A newer push
+# replaces a build that is still waiting; tags have their own group
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
