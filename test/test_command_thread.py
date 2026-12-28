@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import signal
+import sqlite3
 import threading
 from functools import partial
 from pathlib import Path
@@ -38,9 +39,16 @@ from openwpm.errors import (
     StorageConnectionError,
 )
 from openwpm.socket_interface import ClientSocket
-from openwpm.storage.storage_controller import VisitState
+from openwpm.storage.sql_provider import SQLiteStorageProvider
+from openwpm.storage.storage_controller import (
+    DataSocket,
+    StorageControllerHandle,
+    VisitState,
+)
+from openwpm.storage.storage_providers import TableName
 from openwpm.task_manager import TaskManager
 from openwpm.types import BrowserId, VisitId
+from openwpm.visit_event import VisitEvent
 from test.utilities import TwoArgumentError
 
 pytestmark = pytest.mark.pyonly
@@ -97,6 +105,14 @@ class ExitingCommand(RaiseCommand):
     def __init__(self, error: Callable[[str, str], Exception]) -> None:
         super().__init__(error)
         self.data = ExitingRepr()
+
+
+class SleepCommand(RaiseCommand):
+    def __init__(self) -> None:
+        pass
+
+    def execute(self, *_: Any) -> None:
+        threading.Event().wait()
 
 
 class OwnFinalizeCommand(FinalizeCommand):
@@ -977,3 +993,196 @@ def test_log_names_only_service_workers_seen(
     with caplog.at_level(logging.INFO, "openwpm"):
         command.execute(webdriver, MagicMock(browser_id=1), MagicMock(), MagicMock())
     assert ("Visit 7 waited" in caplog.text) == bool(workers)
+
+
+def visit_events(browser: Browser) -> List[Dict[str, Any]]:
+    return [
+        call.args[2]
+        for call in browser.sock.store_record.call_args_list
+        if call.args[0] == "visit_events"
+    ]
+
+
+@pytest.mark.parametrize(
+    "case, phase, detail",
+    [
+        ("good", None, None),
+        ("command", "command", "RaiseCommand"),
+        ("timeout", "command", "SleepCommand"),
+        ("launch", "launch", "BrowserConfigError: the message"),
+        ("no_launch", "launch", "BrowserCrashError: Failed to restart the browser"),
+        ("storage", "storage", "SILENT"),
+        ("thread", "task_manager", "TypeError: "),
+    ],
+)
+def test_one_event_per_visit(
+    browser: Browser,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+    phase: Optional[str],
+    detail: Optional[str],
+) -> None:
+    command_sequence = CommandSequence("https://example.com")
+    if case == "command":
+        command_sequence.append_command(RaiseCommand(ValueError), timeout=10)
+    elif case == "timeout":
+        command_sequence.append_command(SleepCommand(), timeout=0)
+    elif case == "launch":
+        browser.handle.restart_required, browser.handle.is_fresh = True, False
+        browser.deploy_error.set()
+    elif case == "no_launch":
+        browser.handle.restart_required, browser.handle.is_fresh = True, False
+        failing = Mock(return_value=False)
+        monkeypatch.setattr(browser.handle, "launch_browser_manager", failing)
+    elif case == "storage":
+        browser.sock.confirm_visit.return_value = VisitState.SILENT
+    elif case == "thread":
+        command_sequence.append_command(UnstorableCommand(ValueError), timeout=10)
+    browser.task_manager._start_thread(browser.handle, command_sequence).join(30)
+
+    (event,) = visit_events(browser)
+    assert (event["visit_id"], event["browser_id"]) == (7, 1)
+    assert event["failure_phase"] == phase
+    assert (detail or "") in (event["failure_detail"] or "")
+    assert event["started_at"].endswith("Z")
+    assert (event["confirm_ms"] is None) == (case not in ("good", "storage"))
+    drained = case in ("command", "timeout", "storage")  # The others skip drain()
+    assert (event["drain_ms"] is not None) == drained
+    assert event["duration_ms"] >= 0
+
+
+def test_event_is_logged_if_storage_is_gone(
+    browser: Browser, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(logging.getLogger("openwpm"), "propagate", True)
+    browser.sock.store_record.side_effect = StorageConnectionError
+    browser.run()
+    assert '"failure_phase": "task_manager"' in caplog.text
+
+
+def test_event_is_logged_if_storage_only_stops_answering(
+    browser: Browser, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(logging.getLogger("openwpm"), "propagate", True)
+    browser.sock.confirm_visit.side_effect = StorageConnectionError
+    browser.run()
+    assert "Visit event may be lost" in caplog.text
+
+
+def test_forced_close_does_not_report_a_lost_event(
+    browser: Browser, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(logging.getLogger("openwpm"), "propagate", True)
+    browser.handle.visit_event = VisitEvent(VisitId(7), BrowserId(1))
+    browser.handle.shutdown_browser(during_init=True, force=True)
+    browser.sock.store_record.side_effect = StorageConnectionError
+    browser.handle.send_visit_event()
+    browser.sock.store_record.assert_called_once()
+    assert "may be lost" not in caplog.text
+
+
+class CommandAfterFinalize(CommandSequence):
+    def get_commands_with_timeout(self) -> List[Tuple[BaseCommand, int]]:
+        commands = super().get_commands_with_timeout()
+        return [*commands, (RaiseCommand(ValueError), 10)]
+
+
+@pytest.mark.parametrize(
+    "case, success",
+    [
+        ("good", True),
+        ("command_after_finalize", True),
+        ("restart_raises_after", True),
+        ("restart_fails_after", True),
+        ("command", False),
+        ("timeout", False),
+        ("critical", False),
+        ("thread", False),
+        ("memory", False),
+        ("launch", False),
+        ("launch_raises", False),
+        ("lost_record", False),
+        ("disconnected", False),
+    ],
+)
+def test_no_failure_phase_exactly_if_the_callback_gets_true(  # noqa: C901
+    browser: Browser,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    case: str,
+    success: bool,
+) -> None:
+    handle = browser.handle
+    db = tmp_path / "crawl.sqlite"
+    storage = StorageControllerHandle(SQLiteStorageProvider(db), None)
+    storage.launch()
+    address = storage.listener_address
+    assert address is not None
+
+    def finalize(command: FinalizeCommand, *_: Any) -> None:
+        """The extension, in the BrowserManager process"""
+        if case == "disconnected":
+            return
+        extension = DataSocket(address, "Extension")
+        assert command.visit_id is not None
+        if case == "lost_record":
+            extension.store_record(TableName("no_table"), command.visit_id, {})
+        extension.finalize_visit_id(command.visit_id, success=True)
+        extension.close()
+
+    monkeypatch.setattr(FinalizeCommand, "execute", finalize)
+    handle.kill_browser_manager()  # The new process has to inherit the patch
+    assert handle.launch_browser_manager()
+    handle.sock = sock = DataSocket(address, "BrowserManagerHandle-1")
+
+    sequence_type = CommandSequence
+    if case == "command_after_finalize":
+        sequence_type = CommandAfterFinalize
+    command_sequence = sequence_type(
+        "https://example.com", reset=case.startswith("restart")
+    )
+    if case == "command":
+        command_sequence.append_command(RaiseCommand(ValueError), timeout=10)
+    elif case == "timeout":
+        command_sequence.append_command(SleepCommand(), timeout=0)
+    elif case == "critical":
+        command_sequence.append_command(
+            RaiseCommand(TwoArgumentConfigError), timeout=10
+        )
+    elif case == "thread":
+        command_sequence.append_command(UnstorableCommand(ValueError), timeout=10)
+    elif case == "memory":
+        store_record = sock.store_record
+
+        def exceed_limit(table: TableName, *args: Any) -> None:
+            handle.restart_required |= table == "crawl_history"
+            store_record(table, *args)
+
+        monkeypatch.setattr(sock, "store_record", exceed_limit)
+    elif case.startswith("launch"):
+        handle.restart_required, handle.is_fresh = True, False
+    if case in ("launch_raises", "restart_raises_after"):
+        browser.deploy_error.set()
+    elif case in ("launch", "restart_fails_after"):
+        monkeypatch.setattr(handle, "launch_browser_manager", Mock(return_value=False))
+    browser.task_manager._start_thread(handle, command_sequence).join(60)
+
+    handle.kill_browser_manager()  # A restarted one has inherited the sockets
+    sock.close()
+    storage.shutdown()
+    assert storage.get_new_completed_visits() == [(7, success)]
+    with sqlite3.connect(db) as con:
+        ((phase,),) = con.execute("SELECT failure_phase FROM visit_events")
+    assert (phase is None) == success
+
+
+def test_failing_event_changes_nothing(
+    browser: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(VisitEvent, "to_record", Mock(side_effect=SystemExit))
+    process = browser.handle.browser_manager
+    browser.run()
+    assert not visit_events(browser)
+    assert browser.task_manager.failure_count == 0
+    assert browser.failure_type() is None
+    assert browser.handle.browser_manager is process

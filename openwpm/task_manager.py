@@ -493,15 +493,19 @@ class TaskManager:
             if outcome.completed and outcome.failed_status is None:
                 with self.threadlock:
                     self.failure_count = 0
-        except StorageConnectionError:
+        except StorageConnectionError as e:
+            browser.fail_visit(e)
             self._report_lost_storage(command_sequence)
-        except BaseException:  # sys.exit() would end only this thread
+        except BaseException as e:  # sys.exit() would end only this thread
+            browser.fail_visit(e)
             self.logger.error(
                 "BROWSER %i: Command thread failed, restarting the browser",
                 browser.browser_id,
                 exc_info=True,
             )
             self._recover_from_error(browser, command_sequence, visit_id)
+        finally:
+            browser.send_visit_event()
 
     def _recover_from_error(
         self,
@@ -517,7 +521,8 @@ class TaskManager:
             restarted = browser.restart_browser_manager(
                 clear_profile=command_sequence.reset
             )
-        except StorageConnectionError:
+        except StorageConnectionError as e:
+            browser.fail_visit(e)
             self._report_lost_storage(command_sequence)
             return
         except BaseException:
