@@ -239,7 +239,7 @@ If the disk is full, a visit may be missing here although its callback got `Fals
 
 How each visit went, one row per visit. Join it to `site_visits` on `visit_id`;
 a visit without a row was cut off, or was crawled by a version without this
-table. Columns that nothing fills yet are NULL.
+table.
 Losing a row does not make its visit incomplete.
 
 `failure_phase` is NULL if storage confirmed the visit. The callback can still

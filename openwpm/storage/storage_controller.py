@@ -105,6 +105,8 @@ class VisitReport:
     lost: Optional[List[str]] = None
     storage_finalize_ms: Optional[int] = None
     """waiting for the visit's records and files to be stored"""
+    unfinished_handlers: Optional[List[str]] = None
+    """events whose handlers still ran when the extension ended the visit"""
 
 
 @dataclass
@@ -116,6 +118,7 @@ class _Received:
     file_bytes: int = 0
     lost: Set[str] = field(default_factory=set)
     finalize_ms: Optional[int] = None
+    unfinished_handlers: List[str] = field(default_factory=list)
 
     def add(self, sent: Optional["_Received"]) -> None:
         """Files carry no visit_id, so they belong to what their client ends next"""
@@ -600,6 +603,7 @@ class StorageController:
                 del self.store_record_tasks[visit_id]
             received = self._take_sent(visit_id, client)
             self._take_from_its_browser(received, client, data["success"])
+            received.unfinished_handlers = data.get("unfinished_handlers", [])
             completion_token = await self.finalize_visit_id(visit_id, success)
             received.finalize_ms = int((time.monotonic() - start) * 1000)
             self.finalize_tasks.append((visit_id, completion_token, success))
@@ -634,6 +638,7 @@ class StorageController:
                 "file_bytes": received.file_bytes,
                 "lost": sorted(received.lost),
                 "storage_finalize_ms": received.finalize_ms,
+                "unfinished_handlers": received.unfinished_handlers,
             }
         ).encode()
         writer.write(struct.pack(">Lc", len(msg), b"j") + msg)

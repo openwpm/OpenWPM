@@ -364,3 +364,12 @@ def test_loss_after_a_finalize_is_reported_on_the_visit_it_fails(
     storage.browser.finalize_visit_id(VisitId(2), True)
     report = storage.sock.confirm_visit(VisitId(2), BROWSER)
     assert (report.state, report.lost) == (VisitState.LOST, ["file"])
+
+
+def test_report_names_the_unfinished_handlers(storage: Storage) -> None:
+    finalize = {"action": "Finalize", "visit_id": VISIT, "success": True}
+    storage.browser.socket.send(
+        ("meta_information", {**finalize, "unfinished_handlers": ["onCompleted"]})
+    )
+    report = storage.sock.confirm_visit(VISIT, BROWSER)
+    assert report.unfinished_handlers == ["onCompleted"]

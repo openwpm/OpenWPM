@@ -15,6 +15,7 @@ interface VisitControlMessage {
   success?: boolean;
   /** Of Settle, returned with its answer. */
   request?: number;
+  unfinished_handlers?: string[];
   /** Of Settle, in ms. */
   timeout?: number;
 }
@@ -84,16 +85,17 @@ const listeningSocketCallback = async (
             `Current visit_id ${newVisitID}, received visit_id ${visitID}.`,
         );
       }
-      const unfinished = await handlersDone(HANDLERS_TIMEOUT);
+      const unfinished = [...new Set(await handlersDone(HANDLERS_TIMEOUT))];
       forgetHandlers();
       if (unfinished.length) {
         logWarn(
           `Handlers still running at the end of visit ${newVisitID}, their ` +
-            `records come late or never: ${[...new Set(unfinished)].join(", ")}`,
+            `records come late or never: ${unfinished.join(", ")}`,
         );
       }
       message.browser_id = crawlID ?? null;
       message.success = true;
+      message.unfinished_handlers = unfinished;
       storageController?.send(JSON.stringify(["meta_information", message]));
       if (visitID === newVisitID) {
         visitID = null;

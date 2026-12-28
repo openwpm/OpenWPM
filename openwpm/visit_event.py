@@ -91,7 +91,7 @@ class VisitEvent:
         report = record.pop("report") or {}
         for column in ("files", "file_bytes", "storage_finalize_ms"):
             record[column] = report.get(column)
-        for column in ("records", "lost"):  # NULL if empty
+        for column in ("records", "lost", "unfinished_handlers"):  # NULL if empty
             value = report.get(column)
             record[column] = json.dumps(value) if value else None
         record["restarts"] = json.dumps(self.restarts) if self.restarts else None

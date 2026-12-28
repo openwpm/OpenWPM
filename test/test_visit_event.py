@@ -22,6 +22,10 @@ from .utilities import ServerUrls
 
 Row = dict[str, Any]
 
+HUNG_LOOKUPS = """
+browser.tabs.get = () => new Promise(() => {});
+"""
+
 
 class KillBrowserCommand(BaseCommand):
     def execute(
@@ -131,3 +135,20 @@ def test_endless_beacon_is_still_open(
     assert event["failure_phase"] is None
     assert json.loads(event["still_open"]) == {"close": {"beacon request": 1}}
     assert event["settle_ms"] >= 7000, "CloseWindowsCommand waits out its limit"
+
+
+def test_hung_handlers_are_unfinished(
+    default_params: FullConfig, xpi: None, server: ServerUrls
+) -> None:
+    default_params[1][0].http_instrument = True
+    default_params[1][0].custom_params["pre_instrumentation_code"] = HUNG_LOOKUPS
+    sequence = CommandSequence(f"{server.base}/simple_a.html")
+    sequence.get()
+    db = _crawl(default_params, [sequence])
+
+    [event] = _events(db)
+    assert set(json.loads(event["unfinished_handlers"])) == {
+        "onBeforeSendHeaders",
+        "onCompleted",
+    }
+    assert "onCompleted handler" in json.loads(event["still_open"])["close"]
