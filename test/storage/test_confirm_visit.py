@@ -107,7 +107,7 @@ def test_visit_is_saved(storage: Storage, tmp_path: Path) -> None:
     storage.browser.finalize_visit_id(VISIT, True)
     # The handle's last row comes after the browser has finalized the visit
     storage.sock.store_record(HISTORY, VISIT, {"browser_id": BROWSER})
-    assert storage.sock.confirm_visit(VISIT, BROWSER) is VisitState.SAVED
+    assert storage.sock.confirm_visit(VISIT, BROWSER).state is VisitState.SAVED
     if (tmp_path / "crawl.sqlite").exists():
         with sqlite3.connect(tmp_path / "crawl.sqlite") as db:
             rows = db.execute("SELECT visit_id FROM crawl_history").fetchall()
@@ -118,7 +118,7 @@ def test_visit_is_saved(storage: Storage, tmp_path: Path) -> None:
 def test_question_before_the_end_of_the_visit(storage: Storage) -> None:
     storage.browser.store_record(HISTORY, VISIT, {"browser_id": BROWSER})
     Timer(0.2, storage.browser.finalize_visit_id, (VISIT, True)).start()
-    assert storage.sock.confirm_visit(VISIT, BROWSER) is VisitState.SAVED
+    assert storage.sock.confirm_visit(VISIT, BROWSER).state is VisitState.SAVED
 
 
 def test_answer_comes_with_the_finalize(
@@ -130,7 +130,7 @@ def test_answer_comes_with_the_finalize(
     for visit_id in map(VisitId, range(1, 11)):
         storage.browser.store_record(HISTORY, visit_id, {"browser_id": BROWSER})
         Timer(0.02, storage.browser.finalize_visit_id, (visit_id, True)).start()
-        states.append(storage.sock.confirm_visit(visit_id, BROWSER))
+        states.append(storage.sock.confirm_visit(visit_id, BROWSER).state)
     assert VisitState.SAVED in states
 
 
@@ -147,7 +147,7 @@ def test_answer_waits_for_records_being_stored(storage: Storage, sender: str) ->
         time.sleep(0.2)
         storage.sock.store_record(HISTORY, VISIT, lost)
     time.sleep(0.2)  # The question comes while the record is being stored
-    assert storage.sock.confirm_visit(VISIT, BROWSER) is VisitState.LOST
+    assert storage.sock.confirm_visit(VISIT, BROWSER).state is VisitState.LOST
 
 
 def test_late_answer_is_not_the_next_one(
@@ -157,11 +157,11 @@ def test_late_answer_is_not_the_next_one(
     storage.browser.finalize_visit_id(VISIT, True)
     with monkeypatch.context() as patch:
         patch.setattr(storage_controller, "CONFIRM_TIMEOUT", 0.05)
-        assert storage.sock.confirm_visit(VISIT, BROWSER) is VisitState.UNKNOWN
+        assert storage.sock.confirm_visit(VISIT, BROWSER).state is VisitState.UNKNOWN
     lost = {"browser_id": BROWSER, "delay": 1, "lose": True}
     storage.browser.store_record(HISTORY, VisitId(2), lost)
     storage.browser.finalize_visit_id(VisitId(2), True)
-    assert storage.sock.confirm_visit(VisitId(2), BROWSER) is VisitState.LOST
+    assert storage.sock.confirm_visit(VisitId(2), BROWSER).state is VisitState.LOST
 
 
 def test_unreadable_message_is_a_lost_record(storage: Storage) -> None:
@@ -175,12 +175,12 @@ def test_unreadable_message_is_a_lost_record(storage: Storage) -> None:
             visit = VisitId(2 * visit_id + i)
             storage.browser.store_record(HISTORY, visit, row)
             storage.browser.finalize_visit_id(visit, True)
-            assert storage.sock.confirm_visit(visit, BROWSER) is state
+            assert storage.sock.confirm_visit(visit, BROWSER).state is state
 
 
 def test_failed_visit_without_records_is_not_saved(storage: Storage) -> None:
     storage.browser.finalize_visit_id(VISIT, False)
-    assert storage.sock.confirm_visit(VISIT, BROWSER) is VisitState.LOST
+    assert storage.sock.confirm_visit(VISIT, BROWSER).state is VisitState.LOST
 
 
 @pytest.mark.parametrize("sender", ["browser", "sock"])
@@ -191,10 +191,10 @@ def test_lost_record(storage: Storage, sender: str) -> None:
     if sender == "browser":
         storage.browser.finalize_visit_id(VisitId(2), True)
         storage.sock.confirm_visit(VisitId(2), BROWSER)
-    assert storage.sock.confirm_visit(VISIT, BROWSER) is VisitState.LOST
+    assert storage.sock.confirm_visit(VISIT, BROWSER).state is VisitState.LOST
     storage.browser.store_record(HISTORY, VisitId(3), {"browser_id": BROWSER})
     storage.browser.finalize_visit_id(VisitId(3), True)
-    assert storage.sock.confirm_visit(VisitId(3), BROWSER) is VisitState.SAVED
+    assert storage.sock.confirm_visit(VisitId(3), BROWSER).state is VisitState.SAVED
 
 
 def test_browser_that_disconnects(
@@ -202,14 +202,14 @@ def test_browser_that_disconnects(
 ) -> None:
     storage.browser.store_record(HISTORY, VISIT, {"browser_id": BROWSER})
     Timer(0.1, storage.browser.close).start()
-    assert storage.sock.confirm_visit(VISIT, BROWSER) is VisitState.DISCONNECTED
+    assert storage.sock.confirm_visit(VISIT, BROWSER).state is VisitState.DISCONNECTED
 
 
 def test_silent_browser(storage: Storage) -> None:
     storage.browser.store_record(HISTORY, VISIT, {"browser_id": BROWSER})
-    assert storage.sock.confirm_visit(VISIT, BROWSER) is VisitState.SILENT
+    assert storage.sock.confirm_visit(VISIT, BROWSER).state is VisitState.SILENT
     storage.sock.finalize_visit_id(VISIT, False)
-    assert storage.sock.confirm_visit(VISIT, BROWSER) is VisitState.LOST
+    assert storage.sock.confirm_visit(VISIT, BROWSER).state is VisitState.LOST
     storage.browser.finalize_visit_id(VISIT, True)  # Too late
     assert storage.shutdown() == [(VISIT, False)]
 
@@ -223,7 +223,7 @@ def test_sending_browser_is_not_silent(storage: Storage) -> None:
 
     with ThreadPoolExecutor(1) as executor:
         executor.submit(send)
-        assert storage.sock.confirm_visit(VISIT, BROWSER) is VisitState.SAVED
+        assert storage.sock.confirm_visit(VISIT, BROWSER).state is VisitState.SAVED
 
 
 @pytest.mark.parametrize("arrives", [True, False])
@@ -241,7 +241,7 @@ def test_message_that_arrives_slowly(
         end = Timer(SLOW + 0.1, storage.browser.finalize_visit_id, (VISIT, True))
         end.start()
     state = VisitState.SAVED if arrives else VisitState.UNKNOWN
-    assert storage.sock.confirm_visit(VISIT, BROWSER) is state
+    assert storage.sock.confirm_visit(VISIT, BROWSER).state is state
 
 
 def test_old_connection_of_a_restarted_browser(storage: Storage) -> None:
@@ -252,7 +252,7 @@ def test_old_connection_of_a_restarted_browser(storage: Storage) -> None:
     old.close()
     time.sleep(0.2)
     Timer(0.2, storage.browser.finalize_visit_id, (VISIT, True)).start()
-    assert storage.sock.confirm_visit(VISIT, BROWSER) is VisitState.SAVED
+    assert storage.sock.confirm_visit(VISIT, BROWSER).state is VisitState.SAVED
 
 
 def test_slow_storage_is_not_a_silent_browser(storage: Storage, tmp_path: Path) -> None:
@@ -260,7 +260,7 @@ def test_slow_storage_is_not_a_silent_browser(storage: Storage, tmp_path: Path) 
     storage.browser._send((RECORD_TYPE_CONTENT, (content, "hash")))
     storage.browser.store_record(HISTORY, VISIT, {"browser_id": BROWSER})
     storage.browser.finalize_visit_id(VISIT, True)
-    assert storage.sock.confirm_visit(VISIT, BROWSER) is VisitState.SAVED
+    assert storage.sock.confirm_visit(VISIT, BROWSER).state is VisitState.SAVED
     assert (tmp_path / "hash.zip").exists()
 
 
@@ -273,7 +273,7 @@ def test_many_browsers_wait_at_once(storage: Storage) -> None:
         row = {"browser_id": i, "arguments": "x" * 1_000_000}
         browsers[i - 2].store_record(HISTORY, VisitId(i), row)
         browsers[i - 2].finalize_visit_id(VisitId(i), i % 2 == 0)
-        return socks[i - 2].confirm_visit(VisitId(i), BrowserId(i))
+        return socks[i - 2].confirm_visit(VisitId(i), BrowserId(i)).state
 
     with ThreadPoolExecutor(len(ids)) as executor:
         states = list(executor.map(visit, ids))
@@ -307,7 +307,7 @@ def test_unanswered_question_loses_nothing(
     """The answer has arrived when the socket closes, but nobody has read it"""
     with monkeypatch.context() as patch:
         patch.setattr(storage_controller, "CONFIRM_TIMEOUT", 0.05)
-        assert storage.sock.confirm_visit(VISIT, BROWSER) is VisitState.UNKNOWN
+        assert storage.sock.confirm_visit(VISIT, BROWSER).state is VisitState.UNKNOWN
     storage.browser.store_record(HISTORY, VISIT, {"browser_id": BROWSER})
     storage.browser.finalize_visit_id(VISIT, True)
     select([storage.sock.socket.sock], [], [], 10)
@@ -316,3 +316,51 @@ def test_unanswered_question_loses_nothing(
         storage.sock.store_record(HISTORY, VisitId(i), row)
         storage.sock.finalize_visit_id(VisitId(i), True)
     assert storage.shutdown() == [(i, True) for i in range(1, 200)]
+
+
+def test_report_counts_what_the_browser_sent(storage: Storage) -> None:
+    for _ in range(2):
+        storage.browser.store_record(HISTORY, VISIT, {"browser_id": BROWSER})
+    content = base64.b64encode(b"body").decode()
+    storage.browser.socket.send((RECORD_TYPE_CONTENT, (content, "hash")))
+    storage.browser.finalize_visit_id(VISIT, True)
+
+    report = storage.sock.confirm_visit(VISIT, BROWSER)
+    assert report.records == {"crawl_history": 2}
+    assert (report.files, report.file_bytes, report.lost) == (1, 4, [])
+    assert report.storage_finalize_ms is not None
+
+
+def test_report_of_a_failed_visit_names_what_was_lost(storage: Storage) -> None:
+    lost = {"browser_id": BROWSER, "lose": True}
+    storage.browser.store_record(HISTORY, VISIT, lost)
+    storage.browser.socket.send((RECORD_TYPE_CONTENT, ("not base64", "hash")))
+    header = struct.pack(">Lc", 1, b"j")
+    storage.browser.socket.sock.sendall(header + b"{")
+    # Storage has read all of the above once it answers the browser
+    storage.sock.finalize_visit_id(VisitId(9), True)
+    storage.browser.confirm_visit(VisitId(9), BrowserId(9))
+    storage.sock.finalize_visit_id(VISIT, False)
+
+    report = storage.sock.confirm_visit(VISIT, BROWSER)
+    assert report.files == 1
+    assert report.lost == ["file", "message", "record:crawl_history"]
+    # Counted for this visit only
+    storage.browser.finalize_visit_id(VisitId(2), True)
+    assert storage.sock.confirm_visit(VisitId(2), BROWSER).files == 0
+
+
+def test_loss_after_a_finalize_is_reported_on_the_visit_it_fails(
+    storage: Storage,
+) -> None:
+    storage.browser.finalize_visit_id(VISIT, True)
+    storage.browser.socket.send((RECORD_TYPE_CONTENT, ("not base64", "hash")))
+    # Storage has read all of the above once it answers the browser
+    storage.sock.finalize_visit_id(VisitId(9), True)
+    storage.browser.confirm_visit(VisitId(9), BrowserId(9))
+
+    report = storage.sock.confirm_visit(VISIT, BROWSER)
+    assert (report.state, report.lost) == (VisitState.SAVED, [])
+    storage.browser.finalize_visit_id(VisitId(2), True)
+    report = storage.sock.confirm_visit(VisitId(2), BROWSER)
+    assert (report.state, report.lost) == (VisitState.LOST, ["file"])

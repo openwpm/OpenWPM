@@ -13,7 +13,7 @@ import time
 import traceback
 from asyncio import IncompleteReadError, Task
 from asyncio.base_events import Server
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from enum import Enum
@@ -92,6 +92,39 @@ class VisitState(str, Enum):
     UNKNOWN = "storage did not answer in time"
 
 
+@dataclass(frozen=True)
+class VisitReport:
+    """The answer to DataSocket.confirm_visit. All but state is None if there was
+    no answer"""
+
+    state: VisitState
+    records: Optional[Dict[str, int]] = None
+    """received, by table"""
+    files: Optional[int] = None
+    file_bytes: Optional[int] = None
+    lost: Optional[List[str]] = None
+    storage_finalize_ms: Optional[int] = None
+    """waiting for the visit's records and files to be stored"""
+
+
+@dataclass
+class _Received:
+    """Of a visit, or from a client since it last finalized one"""
+
+    records: Counter[str] = field(default_factory=Counter)
+    files: int = 0
+    file_bytes: int = 0
+    lost: Set[str] = field(default_factory=set)
+    finalize_ms: Optional[int] = None
+
+    def add(self, sent: Optional["_Received"]) -> None:
+        """Files carry no visit_id, so they belong to what their client ends next"""
+        if sent:
+            self.files += sent.files
+            self.file_bytes += sent.file_bytes
+            self.lost |= sent.lost
+
+
 @dataclass
 class _Upload:
     task: Task[bool]
@@ -107,6 +140,7 @@ class _Upload:
 @dataclass
 class _Client:
     writer: asyncio.StreamWriter
+    name: str = ""
     answers: Set[Task[None]] = field(default_factory=set)
     """the ones it still waits for"""
     messages: int = 0
@@ -171,6 +205,10 @@ class StorageController:
         """Connected clients by name"""
         self._gone: Dict[str, Optional[VisitId]] = {}
         """The visit_id of disconnected clients, by name"""
+        self._visits: DefaultDict[VisitId, _Received] = defaultdict(_Received)
+        """Kept as long as _finalized_visits"""
+        self._unassigned: DefaultDict[str, _Received] = defaultdict(_Received)
+        """By client name, which outlives a disconnect"""
         self._handlers: Set[Task[None]] = set()
         """Of connections. They go on after a reset, e.g. to store a visit"""
         self._confirming: Dict[VisitId, asyncio.Event] = {}
@@ -222,7 +260,7 @@ class StorageController:
         """Created for every new connection to the Server"""
         client_name = await get_message_from_reader(reader)
         self.logger.info(f"Initializing new handler for {client_name}")
-        client = self._clients[client_name] = _Client(writer)
+        client = self._clients[client_name] = _Client(writer, client_name)
         while reader.exception() is None:
             try:
                 await self._handle_messages(reader, client)
@@ -231,6 +269,7 @@ class StorageController:
                 # Clients do not reconnect, so ending the handler would lose
                 # everything they still send.
                 client.lost_message = True
+                self._unassigned[client_name].lost.add("message")
                 self.logger.error("Lost a message from %s", client_name, exc_info=True)
         for answer in client.answers:
             answer.cancel()
@@ -288,12 +327,18 @@ class StorageController:
                     content = base64.b64decode(content)
                 except Exception:
                     self._lost_files.add(content_hash)
-                    raise
+                    sent = self._unassigned[client.name]
+                    sent.files += 1
+                    sent.lost.add("file")
+                    client.lost_message = True
+                    self.logger.error("Lost a file of %s", client.name, exc_info=True)
+                    continue
                 await self._receive_file(content_hash, content, client)
                 continue
 
             if "visit_id" not in data:
                 client.lost_message = True
+                self._unassigned[client.name].lost.add("message")
                 self.logger.error(
                     "Skipping record: No visit_id contained in record %r",
                     (record_type, data),
@@ -331,12 +376,17 @@ class StorageController:
             upload.give_up_at = min(upload.give_up_at, give_up_at)
         client.uploads.add(task)
         client.unsaved_bytes += size
+        # After the wait above: an answer may have taken the entry meanwhile
+        sent = self._unassigned[client.name]
+        sent.files += 1
+        sent.file_bytes += len(content)
 
         def ended(task: Task[bool]) -> None:
             client.uploads.discard(task)
             client.unsaved_bytes -= size
             if not task.result():
                 client.lost_message = True
+                sent.lost.add("file")
 
         task.add_done_callback(ended)
 
@@ -403,6 +453,8 @@ class StorageController:
                     INVALID_VISIT_ID,
                     INVALID_VISIT_ID,
                 )
+        if table_name != VISIT_EVENTS:
+            self._visits[visit_id].records[table_name] += 1
         for key, value in data.items():
             if isinstance(value, str) and not value.isascii():
                 data[key] = LONE_SURROGATE.sub("\ufffd", value)
@@ -474,6 +526,23 @@ class StorageController:
         lost, client.lost_message = client.lost_message, False
         return lost
 
+    def _take_from_its_browser(
+        self, received: _Received, handle: Optional[_Client], success: bool
+    ) -> None:
+        """A handle finalizes a failed visit, and what its browser has sent by then
+        was of it. Running uploads are not awaited: the next visit of the handle
+        would wait with them"""
+        if handle and not success and handle.name.startswith("BrowserManagerHandle-"):
+            browser = handle.name.replace("BrowserManagerHandle-", "Browser-")
+            received.add(self._unassigned.pop(browser, None))
+
+    def _take_sent(self, visit_id: VisitId, client: Optional[_Client]) -> _Received:
+        """Counts what the client sent since its last finalize to this visit"""
+        received = self._visits[visit_id]
+        if client is not None:
+            received.add(self._unassigned.pop(client.name, None))
+        return received
+
     async def _handle_meta(
         self, visit_id: VisitId, data: Dict[str, Any], client: Optional[_Client] = None
     ) -> None:
@@ -510,6 +579,7 @@ class StorageController:
                     visit_id,
                 )
                 await self._has_lost_messages(client)  # Not to blame the next visit
+                self._take_sent(visit_id, client)
                 return
             self._finalized_visits[visit_id] = False
             if len(self._finalized_visits) > FINALIZED_VISIT_MEMORY:
@@ -518,6 +588,8 @@ class StorageController:
                     v for v in self._finalized_visits if v != INVALID_VISIT_ID
                 )
                 del self._finalized_visits[oldest]
+                self._visits.pop(oldest, None)
+            start = time.monotonic()
             # The entry keeps a record that arrives meanwhile from being flushed as
             # a late one, before this finalize has its token
             self.store_record_tasks[visit_id]
@@ -526,7 +598,10 @@ class StorageController:
                 success = False
             if not self.store_record_tasks[visit_id]:
                 del self.store_record_tasks[visit_id]
+            received = self._take_sent(visit_id, client)
+            self._take_from_its_browser(received, client, data["success"])
             completion_token = await self.finalize_visit_id(visit_id, success)
+            received.finalize_ms = int((time.monotonic() - start) * 1000)
             self.finalize_tasks.append((visit_id, completion_token, success))
             self._finalized_visits[visit_id] = True
             if visit_id in self._confirming:
@@ -549,7 +624,18 @@ class StorageController:
             del self._confirming[visit_id]
             if browser:
                 browser.confirm_asked_at = None
-        msg = json.dumps({"visit_id": visit_id, "state": state.name}).encode()
+        received = self._visits[visit_id]
+        msg = json.dumps(
+            {
+                "visit_id": visit_id,
+                "state": state.name,
+                "records": received.records,
+                "files": received.files,
+                "file_bytes": received.file_bytes,
+                "lost": sorted(received.lost),
+                "storage_finalize_ms": received.finalize_ms,
+            }
+        ).encode()
         writer.write(struct.pack(">Lc", len(msg), b"j") + msg)
 
     async def _wait_for_visit(
@@ -618,6 +704,7 @@ class StorageController:
         only_event = all(t.get_name() == VISIT_EVENTS for t in store_record_tasks)
 
         self.logger.info("Awaiting all tasks for visit_id %d", visit_id)
+        received = self._visits[visit_id]
         for task in store_record_tasks:
             try:
                 await task
@@ -625,6 +712,7 @@ class StorageController:
                 # Raising would lose the visit's other records and, during
                 # shutdown, everything still cached.
                 success = success and task.get_name() == VISIT_EVENTS
+                received.lost.add(f"record:{task.get_name()}")
                 self.logger.error(
                     "Lost a record for visit_id %d", visit_id, exc_info=True
                 )
@@ -639,6 +727,7 @@ class StorageController:
                 await self.unstructured_storage.flush_cache()
             except Exception:
                 success = False
+                received.lost.add("files_flush")
                 self.logger.error(
                     "Could not save files that visit_id %d may refer to",
                     visit_id,
@@ -661,6 +750,7 @@ class StorageController:
                 return completion_token
             except Exception:
                 success = False
+                received.lost.add("finalize")
                 self.logger.error("Lost data of visit_id %d", visit_id, exc_info=True)
         return None
 
@@ -929,7 +1019,9 @@ class DataSocket:
             )
         )
 
-    def confirm_visit(self, visit_id: VisitId, browser_id: BrowserId) -> VisitState:
+    def confirm_visit(
+        self, visit_id: VisitId, browser_id: BrowserId, timeout: Optional[float] = None
+    ) -> VisitReport:
         """Waits until all records of a visit that browser and this socket have
         sent are stored. Not for a socket that threads share, and only one
         question at a time for a visit."""
@@ -944,17 +1036,17 @@ class DataSocket:
                 },
             )
         )
-        deadline = time.monotonic() + CONFIRM_TIMEOUT
+        deadline = time.monotonic() + (timeout or CONFIRM_TIMEOUT)
         while True:
             try:
                 answer = self.socket.receive(deadline - time.monotonic())
             except TimeoutError:
-                return VisitState.UNKNOWN
+                return VisitReport(VisitState.UNKNOWN)
             except OSError as e:
                 raise StorageConnectionError("The storage controller is gone") from e
             self._unanswered -= 1
-            if answer["visit_id"] == visit_id:  # Not a late one
-                return VisitState[answer["state"]]
+            if answer.pop("visit_id") == visit_id:  # Not a late one
+                return VisitReport(VisitState[answer.pop("state")], **answer)
 
     def close(self) -> None:
         if self._unanswered:

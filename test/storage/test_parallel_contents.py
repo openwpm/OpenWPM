@@ -18,6 +18,7 @@ from gcsfs.retry import HttpError
 from google.auth.exceptions import RefreshError, TransportError
 from s3fs.errors import translate_boto_error
 
+from openwpm import visit_event
 from openwpm.storage import storage_controller
 from openwpm.storage.cloud_storage import gcp_storage, s3_storage
 from openwpm.storage.cloud_storage.gcp_storage import GcsUnstructuredProvider
@@ -36,11 +37,13 @@ from openwpm.storage.sql_provider import SQLiteStorageProvider
 from openwpm.storage.storage_controller import (
     DataSocket,
     StorageController,
+    VisitReport,
     VisitState,
     _Client,
 )
 from openwpm.storage.storage_providers import TableName
 from openwpm.types import BrowserId, VisitId
+from openwpm.visit_event import VisitEvent
 
 from .test_confirm_visit import Storage as ConfirmStorage
 from .test_slow_write import SlowBatch, SlowWrite
@@ -53,8 +56,8 @@ pytestmark = pytest.mark.pyonly
 
 
 class Contents(LocalGzipProvider):
-    """Files named slow* take a second, lost* fail after one. While the server is
-    away, away* fail"""
+    """Files named slow* take a second, lost* fail after one, flaky* fail once.
+    While the server is away, away* fail"""
 
     async def store_blob(
         self, filename: str, blob: bytes, overwrite: bool = False
@@ -66,6 +69,9 @@ class Contents(LocalGzipProvider):
         if filename.startswith("lost"):
             raise OSError("No space left on device")
         if filename.startswith("away") and (self.storage_path / "is_away").exists():
+            raise ConnectionRefusedError
+        calls = (self.storage_path / "calls").read_text().split()
+        if filename.startswith("flaky") and calls.count(filename) == 1:
             raise ConnectionRefusedError
         await super().store_blob(filename, blob, overwrite)
 
@@ -88,7 +94,7 @@ class Storage(ConfirmStorage):
         browser.finalize_visit_id(VisitId(visit), True)
 
     def confirm(self, visit: int, browser: int = 1) -> VisitState:
-        return self.sock.confirm_visit(VisitId(visit), BrowserId(browser))
+        return self.sock.confirm_visit(VisitId(visit), BrowserId(browser)).state
 
     def has(self, name: str) -> bool:
         return (self.path / f"{name}.zip").exists()
@@ -209,6 +215,91 @@ def test_upload_is_given_up_in_time(
     assert storage.calls() == ["away"] * 2
     storage.second.close()
     storage.shutdown()
+
+
+def test_report_counts_a_repeated_upload_once(storage: Storage) -> None:
+    storage.visit(storage.browser, 1, ["flaky"])
+    report = storage.sock.confirm_visit(VisitId(1), BrowserId(1))
+    assert storage.calls() == ["flaky"] * 2
+    assert (report.files, report.file_bytes, report.lost) == (1, 5, [])
+
+
+def test_report_names_a_file_given_up_after_repetitions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(storage_controller, "UPLOAD_TIMEOUT", 1.5)
+    storage = Storage(tmp_path, monkeypatch)
+    storage.set_away(True)
+    storage.visit(storage.browser, 1, ["away", "away"])
+    report = storage.sock.confirm_visit(VisitId(1), BrowserId(1))
+    assert len(storage.calls()) > 1
+    assert report.state is VisitState.LOST
+    assert (report.files, report.file_bytes) == (2, 8)
+    assert report.lost == ["file", "record:storage_changes"]
+    assert report.storage_finalize_ms >= 900  # type: ignore[operator]
+    storage.second.close()
+    storage.shutdown()
+
+
+@pytest.mark.parametrize("state", [VisitState.LOST, VisitState.DISCONNECTED])
+def test_report_of_a_failed_visit_does_not_wait_for_uploads(
+    storage: Storage, state: VisitState
+) -> None:
+    storage.set_away(True)
+    send_file(storage.browser, "away")
+    # Storage has read the file once it answers the browser
+    storage.sock.finalize_visit_id(VisitId(9), True)
+    storage.browser.confirm_visit(VisitId(9), BrowserId(9))
+    if state is VisitState.LOST:
+        storage.sock.finalize_visit_id(VisitId(1), False)
+    else:
+        storage.browser.socket.send(("crawl_history", {"browser_id": 1, "visit_id": 1}))
+        storage.browser.close()
+    report = storage.sock.confirm_visit(VisitId(1), BrowserId(1), timeout=5)
+    # Its files are counted once the handle has finalized it
+    files = 1 if state is VisitState.LOST else 0
+    assert (report.state, report.files, report.lost) == (state, files, [])
+    storage.set_away(False)
+
+
+def test_event_of_a_failed_visit_gives_up_on_a_hanging_file(
+    storage: Storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(visit_event, "REPORT_TIMEOUT", 0.5)
+    storage.set_away(True)
+    send_file(storage.browser, "away")
+    record(storage.browser, 1, "away")
+    # Storage has read both once it answers the browser
+    storage.sock.finalize_visit_id(VisitId(9), True)
+    storage.browser.confirm_visit(VisitId(9), BrowserId(9))
+    storage.sock.finalize_visit_id(VisitId(1), False)
+    event = VisitEvent(VisitId(1), BrowserId(1))
+    event.finalized_as_failed()
+    event.send(storage.sock, closed_on_purpose=False)
+    assert event.report == VisitReport(VisitState.UNKNOWN)
+    assert event.to_record()["files"] is None
+    storage.set_away(False)
+
+
+def test_late_answer_leaves_the_next_visits_files(storage: Storage) -> None:
+    def read_by_storage(sock: DataSocket) -> None:
+        sock.confirm_visit(VisitId(9), BrowserId(9))
+
+    storage.second.finalize_visit_id(VisitId(9), True)
+    storage.set_away(True)
+    send_file(storage.browser, "away")
+    record(storage.browser, 1, "away")
+    read_by_storage(storage.browser)
+    storage.sock.finalize_visit_id(VisitId(1), False)
+    report = storage.sock.confirm_visit(VisitId(1), BrowserId(1), timeout=0.5)
+    assert report.state is VisitState.UNKNOWN
+
+    send_file(storage.browser, "next")
+    read_by_storage(storage.browser)
+    storage.set_away(False)
+    read_by_storage(storage.sock)  # The late answer is given before this one
+    storage.browser.finalize_visit_id(VisitId(2), True)
+    assert storage.sock.confirm_visit(VisitId(2), BrowserId(1)).files == 1
 
 
 def test_forced_close_ends_the_repetitions(storage: Storage) -> None:

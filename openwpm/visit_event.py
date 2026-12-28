@@ -7,9 +7,13 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from .errors import StorageConnectionError
-from .storage.storage_controller import DataSocket
+from .storage.storage_controller import DataSocket, VisitReport, VisitState
 from .storage.storage_providers import VISIT_EVENTS
 from .types import BrowserId, VisitId
+
+REPORT_TIMEOUT = 5  # seconds; a failed visit must not wait out a stuck storage
+# Answers from before the visit's finalize, so what storage lost is not in them
+EARLY_ANSWERS = (VisitState.SILENT, VisitState.DISCONNECTED)
 
 
 def _now() -> str:
@@ -38,6 +42,9 @@ class VisitEvent:
     saved: bool = False
     """storage confirmed it, so nothing that follows fails it"""
     storage_gone: bool = False
+    report: Optional[VisitReport] = None
+    to_ask: bool = False
+    """whether storage can be asked for a report it has not given"""
 
     def fail(self, phase: str, detail: Optional[str] = None) -> None:
         """The first failure is the cause"""
@@ -64,24 +71,40 @@ class VisitEvent:
             }
         )
 
+    def finalized_as_failed(self) -> None:
+        self.to_ask = True
+
     def drained(self, start: float) -> None:
         self.drain_ms = ms_since(start)
 
     def to_record(self) -> Dict[str, Any]:
         record = asdict(self)
         record["duration_ms"] = ms_since(record.pop("start"))
-        del record["saved"], record["storage_gone"]
+        del record["saved"], record["storage_gone"], record["to_ask"]
+        report = record.pop("report") or {}
+        for column in ("files", "file_bytes", "storage_finalize_ms"):
+            record[column] = report.get(column)
+        for column in ("records", "lost"):  # NULL if empty
+            value = report.get(column)
+            record[column] = json.dumps(value) if value else None
         record["restarts"] = json.dumps(self.restarts) if self.restarts else None
         return record
 
     def send(self, sock: DataSocket, closed_on_purpose: bool) -> None:
-        record = self.to_record()
         try:
-            sock.store_record(VISIT_EVENTS, self.visit_id, record)
+            if self.to_ask and (
+                self.report is None or self.report.state in EARLY_ANSWERS
+            ):
+                report = sock.confirm_visit(
+                    self.visit_id, self.browser_id, REPORT_TIMEOUT
+                )
+                if self.report is None or report.state is not VisitState.UNKNOWN:
+                    self.report = report
+            sock.store_record(VISIT_EVENTS, self.visit_id, self.to_record())
         except StorageConnectionError:
             self.storage_gone = True
         # Also if sent: that succeeds once even though the other end is gone
         if self.storage_gone and not closed_on_purpose:
             logging.getLogger("openwpm").error(
-                "Visit event may be lost: %s", json.dumps(record)
+                "Visit event may be lost: %s", json.dumps(self.to_record())
             )

@@ -246,6 +246,12 @@ Losing a row does not make its visit incomplete.
 differ: it gets `False` if data is lost later, and after `storage` with `UNKNOWN`
 it can get `True`.
 
+`records`, `files`, `file_bytes`, `lost` and `storage_finalize_ms` are NULL if
+storage gave no report: it was gone, or did not answer in time, as for a failed
+visit while its uploads hang. Of a failed visit, `files`, `file_bytes` and `lost`
+are lower bounds: storage does not wait for its browser's uploads, and counts
+what the browser sends later to the next visit.
+
 | Column Name         | Type   | nullable | Description                                                                       |
 | ------------------- | ------ | -------- | --------------------------------------------------------------------------------- |
 | visit_id            | int64  | False    |                                                                                   |
@@ -282,3 +288,6 @@ The `reason` of a restart is one of:
 | `unconfirmed`    | Storage did not confirm the visit                           |
 | `browser_quit`   | A command after the end of the visit needed Firefox to quit |
 | `thread_error`   | The command thread raised                                   |
+
+`lost` can hold `record:<table>`, `file`, `files_flush`, `message` (one from the
+browser was unreadable) and `finalize` (writing the visit's records failed).

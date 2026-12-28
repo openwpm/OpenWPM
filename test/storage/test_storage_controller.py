@@ -1177,3 +1177,20 @@ async def test_stuck_visit_event_holds_nothing_up(
     assert completed.get_nowait() == (1, True)
     release.set()
     await shutdown
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+async def test_report_counts_are_dropped_with_the_visit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(storage_controller, "FINALIZED_VISIT_MEMORY", 1)
+    provider = LocalArrowProvider(tmp_path)
+    await provider.init()
+    controller = StorageController(provider, None, Queue(), Queue(), Queue())
+    for visit_id in (VisitId(1), VisitId(2)):
+        row = {"visit_id": visit_id, "browser_id": 1}
+        await controller.store_record(TableName("callstacks"), visit_id, row)
+        await controller._handle_meta(visit_id, FINALIZE)
+    assert list(controller._visits) == [2]
+    await shut_down(controller, 2)
