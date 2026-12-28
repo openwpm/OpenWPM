@@ -48,6 +48,7 @@ from .utilities.multiprocess_utils import (
     parse_traceback_for_sentry,
 )
 from .utilities.storage_watchdog import profile_size_exceeds_max_size
+from .visit_event import VisitEvent, ms_since
 
 pickling_support.install()
 
@@ -143,6 +144,9 @@ class BrowserManagerHandle:
         self._drained: bool = True
         self._failed_visit: Optional[VisitId] = None
         """visit after which the browser has not been restarted yet"""
+        self.visit_event: Optional[VisitEvent] = None
+        """until send_visit_event"""
+        self._force_closed = False
 
         self.browser_manager: Optional[Process] = None
         """process that controls browser"""
@@ -382,6 +386,7 @@ class BrowserManagerHandle:
             raise RuntimeError("Call restart_if_required after a failed visit")
         self._drained = False
         self._failed_visit = visit_id  # Until it completes
+        event = self.visit_event = VisitEvent(visit_id, self.browser_id)
         self.sock.store_record(
             TableName("site_visits"),
             visit_id,
@@ -393,8 +398,15 @@ class BrowserManagerHandle:
             },
         )
         if self.restart_required:  # Set while the browser was idle
-            if not self.restart_browser_manager():
-                raise BrowserCrashError("Failed to restart the browser")
+            try:
+                restarted = self.restart_browser_manager()
+            except BaseException as e:
+                event.fail_with(e, "launch")
+                raise
+            if not restarted:
+                error = BrowserCrashError("Failed to restart the browser")
+                event.fail_with(error, "launch")
+                raise error
             self._failed_visit = visit_id  # The restart cleared it
         self.is_fresh = False
 
@@ -510,6 +522,7 @@ class BrowserManagerHandle:
                 )
 
             if command_status != "ok" and not blocked:
+                event.fail("command", type(command).__name__)
                 outcome = CommandSequenceOutcome(
                     completed=outcome.completed,
                     failed_status=command_status,
@@ -521,10 +534,14 @@ class BrowserManagerHandle:
                     "BROWSER %i: Browser restart required" % self.browser_id
                 )
             elif isinstance(command, FinalizeCommand):
+                asked_at = time.monotonic()
                 state = self.sock.confirm_visit(visit_id, self.browser_id)
+                event.confirm_ms = ms_since(asked_at)
                 if state is VisitState.SAVED:
+                    event.saved = True
                     outcome = CommandSequenceOutcome(completed=True)
                 else:
+                    event.fail("storage", state.name)
                     outcome = CommandSequenceOutcome(
                         completed=False, failed_status="storage", error=state.value
                     )
@@ -549,6 +566,8 @@ class BrowserManagerHandle:
             ):
                 break
 
+        if not outcome.completed:  # E.g. the memory watchdog ended it
+            event.fail("task_manager")
         self.logger.info(
             "Finished working on CommandSequence with "
             "visit_id %d on browser with id %d",
@@ -561,6 +580,25 @@ class BrowserManagerHandle:
         """Ignored if the visit is finalized already"""
         self.sock.finalize_visit_id(success=False, visit_id=visit_id)
 
+    def fail_visit(self, error: BaseException) -> None:
+        """For the event of the visit, if one runs"""
+        if self.visit_event:
+            self.visit_event.fail_with(error)
+
+    def send_visit_event(self) -> None:
+        """Never raises: the visit and its thread must not depend on it"""
+        event, self.visit_event = self.visit_event, None
+        if event is None:
+            return
+        try:
+            event.send(self.sock, self._force_closed)
+        except BaseException:
+            self.logger.error(
+                "BROWSER %i: Could not send the visit event",
+                self.browser_id,
+                exc_info=True,
+            )
+
     def drain(self) -> None:
         """If the last visit failed, finalizes it and waits for its late records"""
         if self._drained:
@@ -568,11 +606,14 @@ class BrowserManagerHandle:
         assert self._failed_visit is not None
         # Not set yet if execute_command_sequence raised
         self.restart_required = True
+        start = time.monotonic()
         self.finalize_failed_visit(self._failed_visit)
         # Sleep after executing CommandSequence to provide extra time for
         # internal buffers to drain. Stopgap in support of #135
         time.sleep(2)
         self._drained = True
+        if self.visit_event:
+            self.visit_event.drained(start)
 
     def restart_if_required(self, reset: bool = False) -> bool:
         """Restarts the browser after a failure, if it uses too much memory or if its
@@ -671,6 +712,7 @@ class BrowserManagerHandle:
 
     def shutdown_browser(self, during_init: bool, force: bool = False) -> None:
         """Runs the closing tasks for this Browser/BrowserManager"""
+        self._force_closed = force  # Its socket gets closed under the command thread
         # Close BrowserManager process and children
         self.logger.debug("BROWSER %i: Closing browser manager..." % self.browser_id)
         self.close_browser_manager(force=force)

@@ -242,6 +242,10 @@ a visit without a row was cut off, or was crawled by a version without this
 table. Columns that nothing fills yet are NULL.
 Losing a row does not make its visit incomplete.
 
+`failure_phase` is NULL if storage confirmed the visit. The callback can still
+differ: it gets `False` if data is lost later, and after `storage` with `UNKNOWN`
+it can get `True`.
+
 | Column Name         | Type   | nullable | Description                                                                       |
 | ------------------- | ------ | -------- | --------------------------------------------------------------------------------- |
 | visit_id            | int64  | False    |                                                                                   |
@@ -249,7 +253,7 @@ Losing a row does not make its visit incomplete.
 | instance_id         | uint32 | False    | Parquet only                                                                      |
 | started_at          | string |          | UTC, ISO 8601                                                                     |
 | duration_ms         | int64  |          | Including restarts and draining                                                   |
-| failure_phase       | string |          | NULL if the visit was good, else `launch`, `command`, `storage` or `task_manager` |
+| failure_phase       | string |          | NULL if counted good, else `launch`, `command`, `storage` or `task_manager`       |
 | failure_detail      | string |          | Command's class name, storage's answer or the exception                           |
 | confirm_ms          | int64  |          | Time storage took to confirm the visit                                            |
 | drain_ms            | int64  |          | Wait for late records, NULL for confirmed visits                                  |
