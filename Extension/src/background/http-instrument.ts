@@ -452,16 +452,6 @@ export class HttpInstrument {
     const requestMethod = details.method;
     update.method = escapeString(requestMethod);
 
-    // TODO: Refactor to corresponding webext logic or discard
-    // (request headers are not available in http response event listener object,
-    // but the referrer property of the corresponding request could be queried)
-    //
-    // let referrer = "";
-    // if (details.referrer) {
-    //   referrer = details.referrer.spec;
-    // }
-    // update.referrer = escapeString(referrer);
-
     const responseStatus = details.statusCode;
     update.response_status = responseStatus;
 
