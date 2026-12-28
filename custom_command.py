@@ -44,12 +44,12 @@ class LinkCountingCommand(BaseCommand):
         self.logger.info("There are %d links on %s", link_count, current_url)
 
 
-def get_screen_resolution(webdriver: Firefox) -> list[int]:
-    """Returns the screen resolution [width, height] as seen by the page."""
-    resolution: list[int] = webdriver.execute_script(
-        "return [screen.width, screen.height];"
+def get_screen_resolution(webdriver: Firefox) -> tuple[int, int]:
+    """Returns (width, height) of the screen area not taken by taskbars or docks."""
+    width, height = webdriver.execute_script(
+        "return [screen.availWidth, screen.availHeight];"
     )
-    return resolution
+    return int(width), int(height)
 
 
 class SetResolution(BaseCommand):
