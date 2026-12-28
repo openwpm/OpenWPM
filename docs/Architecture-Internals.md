@@ -63,6 +63,11 @@ end of its own, because it carries no visit id.
 
 The files of a visit are stored up to 8 at a time while its records are read. A
 connection with more than 64 MB of files waiting is not read until one is stored.
+If S3 or GCS cannot be reached, a file that failed is tried again for up to 250 s, so that
+its visit is usually `LOST` before it is `UNKNOWN`. With many files, or a server that
+accepts connections and never answers, it can end as `UNKNOWN`. Errors that would come
+again, such as wrong credentials, are not repeated, nor is anything once storage shuts
+down.
 
 While `LevelDbProvider` cannot write, e.g. on a full disk, every visit that ends is
 `LOST`, also one without files.
@@ -116,6 +121,7 @@ unchanged; hardening (auth token / dropping dill on the wire) is tracked in
 | `BrowserManagerHandle.close_browser_manager` | 30s | Browser process exit |
 | `StorageController.STATUS_TIMEOUT` | 120s | Storage status heartbeat, and progress if its queue is full |
 | `StorageController.CONFIRM_TIMEOUT` | 300s | Answer whether a visit is saved |
+| `StorageController.UPLOAD_TIMEOUT` | 250s | Repeating a failed upload of a file |
 | `StorageController.SILENT_CHECK_INTERVAL` | 3 × 5s | Browser that sends nothing at the end of a visit |
 | `StorageController.BATCH_COMMIT_TIMEOUT` | 30s | Flush if idle |
 | `StorageController.STATUS_UPDATE_INTERVAL` | 5s | Status push interval |

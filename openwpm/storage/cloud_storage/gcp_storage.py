@@ -3,13 +3,19 @@ import logging
 from typing import Optional, Set
 
 import pyarrow.parquet as pq
+from aiohttp import ClientConnectorCertificateError, ClientTimeout
 from gcsfs import GCSFileSystem
+from gcsfs.retry import HttpError, is_retriable
+from google.auth.exceptions import GoogleAuthError, TransportError
 from pyarrow.lib import Table
 
 from ..arrow_storage import ArrowProvider
 from ..storage_providers import TableName, UnstructuredStorageProvider
 
-CHUNK_SIZE = 50 * 2**20  # gcsfs's default. A multiple of 256 kB
+CHUNK_SIZE = 2**20  # A multiple of 256 kB
+# Per chunk, as gcsfs has none. So 8 at once need 140 kB/s. Not sock_read, after which
+# gcsfs repeats the request five times
+TIMEOUT = ClientTimeout(total=60, sock_connect=5)
 
 
 class GcsStructuredProvider(ArrowProvider):
@@ -104,7 +110,10 @@ class GcsUnstructuredProvider(UnstructuredStorageProvider):
 
     async def init(self) -> None:
         self.file_system = GCSFileSystem(
-            project=self.project, token=self.token, access="read_write"
+            project=self.project,
+            token=self.token,
+            access="read_write",
+            requests_timeout=TIMEOUT,
         )
 
     async def store_blob(
@@ -126,6 +135,19 @@ class GcsUnstructuredProvider(UnstructuredStorageProvider):
         self.file_system.pipe_file(target_path, blob, chunksize=chunk_size)
 
         self.file_name_cache.add(filename)
+
+    def may_recover(self, error: Exception) -> bool:
+        is_401 = isinstance(error, HttpError) and error.code == 401
+        cause = error.__cause__ if is_401 else error  # gcsfs hides a failed refresh
+        if isinstance(cause, GoogleAuthError):
+            if "CERTIFICATE_VERIFY_FAILED" in str(cause):
+                return False
+            return cause.retryable or isinstance(cause, TransportError)
+        if is_401:
+            return False  # gcsfs has already tried to get a new token
+        if isinstance(error, ClientConnectorCertificateError):
+            return False
+        return is_retriable(error) or isinstance(error, TimeoutError)
 
     async def flush_cache(self) -> None:
         pass

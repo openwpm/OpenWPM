@@ -117,6 +117,11 @@ class UnstructuredStorageProvider(StorageProvider):
         """
         pass
 
+    def may_recover(self, error: Exception) -> bool:
+        """Whether store_blob() may succeed if it is called again some seconds after
+        it raised this error, e.g. because the server was away"""
+        return False
+
     @staticmethod
     def _compress(blob: bytes) -> io.BytesIO:
         """Takes a byte blob and compresses it with gzip

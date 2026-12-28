@@ -15,8 +15,11 @@ time-in-test test.storage.test_confirm_visit.test_answer_waits_for_records_being
 time-in-test test.storage.test_confirm_visit.test_old_connection_of_a_restarted_browser
 time-in-test test.storage.test_confirm_visit.test_sending_browser_is_not_silent
 time-in-test test.storage.test_parallel_contents.store_blob
+time-in-test test.storage.test_parallel_contents.test_forced_close_ends_the_repetitions
 time-in-test test.storage.test_parallel_contents.test_limits
 time-in-test test.storage.test_parallel_contents.test_record_from_another_connection
+time-in-test test.storage.test_parallel_contents.test_records_of_repeated_uploads_do_not_count
+time-in-test test.storage.test_parallel_contents.test_upload_is_repeated_until_the_server_is_back
 time-in-test test.storage.test_parallel_contents.test_visit_is_saved_after_its_files
 time-in-test test.storage.test_slow_commit.execute
 time-in-test test.storage.test_slow_commit.test_cancelled_flush_ends_before_the_next_write
