@@ -7,6 +7,7 @@ import random
 import sys
 import time
 import traceback
+from collections import Counter
 from glob import glob
 from hashlib import md5
 from typing import Callable, List, Optional
@@ -43,11 +44,21 @@ RANDOM_SLEEP_LOW = 1  # low (in sec) for random sleep between page loads
 RANDOM_SLEEP_HIGH = 7  # high (in sec) for random sleep between page loads
 JS_INSTRUMENT_STATUS_TIMEOUT = 10  # seconds
 SETTLE_ANSWER_TIMEOUT = 10  # seconds after the limit given to the extension
+# Seconds after the closing of the pages. Nothing shows whether a running service
+# worker still has work to do.
+SERVICE_WORKER_GRACE = 5
 logger = logging.getLogger("openwpm")
 
-# Returns the origins of the service workers that still run. terminateWorker()
-# returns null, not the promise it documents, so their processes have to show it.
-# Unlike getAllDOMProcesses, requestProcInfo lists a process until it has exited.
+# Returns the origins of the service workers that run. Unlike getAllDOMProcesses,
+# requestProcInfo lists a process until it has exited.
+_LIST_SERVICE_WORKERS = """
+return ChromeUtils.requestProcInfo().then(({ children }) =>
+  children.filter(p => p.type === "webServiceWorker").map(p => p.origin)
+);
+"""
+
+# Returns those that still run. terminateWorker() returns null, not the promise it
+# documents, so their processes have to show it.
 _END_SERVICE_WORKERS = """
 const registrations = Cc["@mozilla.org/serviceworkers/manager;1"]
   .getService(Ci.nsIServiceWorkerManager)
@@ -60,10 +71,7 @@ for (let i = 0; i < registrations.length; i++) {
     registration[`${state}Worker`]?.terminateWorker();
   }
 }
-return ChromeUtils.requestProcInfo().then(({ children }) =>
-  children.filter(p => p.type === "webServiceWorker").map(p => p.origin)
-);
-"""
+""" + _LIST_SERVICE_WORKERS
 
 
 def bot_mitigation(webdriver):
@@ -640,8 +648,57 @@ def _step_logger(
     return log_step
 
 
-class CloseWindowsCommand(BaseCommand):
-    """Closes the pages of a visit, appended to every CommandSequence"""
+def _hides_service_workers(browser_params: BrowserParamsInternal) -> bool:
+    """Without Fission they run unseen in the processes of pages"""
+    return browser_params.prefs.get("fission.autostart") is False
+
+
+class _SettlingCommand(BaseCommand):
+    has_missed_answer = False  # of the extension, at any of its waits
+
+
+def _settle(
+    command: _SettlingCommand,
+    browser_params: BrowserParamsInternal,
+    extension_socket: ClientSocket,
+    limit: float,
+    may_restart: bool = True,
+) -> None:
+    try:
+        still_open = wait_until_settled(extension_socket, command.visit_id, limit)
+    except TimeoutError:
+        # A page can keep the extension this busy. If it is alive, it finalizes the
+        # visit after all that came before.
+        logger.warning(
+            "BROWSER %i: Visit %i goes on without an answer from the extension",
+            command.browser_id,
+            command.visit_id,
+        )
+        command.has_missed_answer = command.restart_browser = True
+        return
+    if still_open:
+        logger.info(
+            "BROWSER %i: Visit %i goes on after %.0f s with something still open: %s",
+            command.browser_id,
+            command.visit_id,
+            limit,
+            dict(Counter(still_open)),
+        )
+    # The next visit could get this process, and a busy one loads no page. Without
+    # Fission, a service worker can be what keeps it. Not or-ed: if the process has
+    # ended by the second wait, no restart is needed.
+    command.restart_browser = command.has_missed_answer or (
+        "content process" in still_open
+        and may_restart
+        and not _hides_service_workers(browser_params)
+    )
+
+
+class CloseWindowsCommand(_SettlingCommand):
+    """Closes the pages of a visit, appended to every CommandSequence
+
+    Waits until they have settled, at most `sleep` seconds after each closing.
+    """
 
     def __init__(self, sleep):
         self.sleep = sleep
@@ -662,16 +719,14 @@ class CloseWindowsCommand(BaseCommand):
         # the pagehide handler it left there, for ever if that is endless.
         set_unused_process_grace(webdriver, browser_params, 1000)
         tab_restart_browser(webdriver, log_step)
-        # This doesn't immediately stop data saving from the current
-        # visit so we sleep briefly before unsetting the visit_id.
-        log_step("sleep")
-        time.sleep(self.sleep)
+        log_step("wait for the pages to settle")
+        self._settle_pages(webdriver, browser_params, extension_socket, log_step)
         log_step("look for late windows")
         if len(webdriver.window_handles) > 1:
             # A pagehide handler opened them after its own window was closed
             close_other_windows(webdriver, log_step)
-            log_step("sleep again")
-            time.sleep(self.sleep)
+            log_step("wait for the late pages to settle")
+            self._settle_pages(webdriver, browser_params, extension_socket, log_step)
             log_step("look for late windows again")
             if len(webdriver.window_handles) > 1:
                 logger.warning(
@@ -683,14 +738,41 @@ class CloseWindowsCommand(BaseCommand):
         log_step("reset process grace")
         set_unused_process_grace(webdriver, browser_params, 0)
 
+    def _settle_pages(
+        self,
+        webdriver: Firefox,
+        browser_params: BrowserParamsInternal,
+        extension_socket: ClientSocket,
+        log_step: Callable[[str], None],
+    ) -> None:
+        closed = time.monotonic()
+        grace = min(SERVICE_WORKER_GRACE, self.sleep)
+        # Sooner, the process of a page has not ended yet.
+        may_restart = self.sleep >= SERVICE_WORKER_GRACE
+        _settle(self, browser_params, extension_socket, self.sleep, may_restart)
+        is_hidden = _hides_service_workers(browser_params)
+        had_workers = False
+        with webdriver.context(webdriver.CONTEXT_CHROME):
+            while time.monotonic() - closed < grace and (
+                is_hidden or webdriver.execute_script(_LIST_SERVICE_WORKERS)
+            ):
+                if not had_workers:
+                    log_step("leave the service workers time")
+                    had_workers = True
+                time.sleep(0.1)
+        if had_workers:
+            log_step("wait for the records of the service workers")
+            limit = max(0, self.sleep - (time.monotonic() - closed))
+            _settle(self, browser_params, extension_socket, limit, may_restart)
 
-class EndServiceWorkersCommand(BaseCommand):
+
+class EndServiceWorkersCommand(_SettlingCommand):
     """Ends the service workers of a visit, appended to every CommandSequence
 
     Registrations stay, except of a worker that is still installing. Firefox
     offers no way to end a worker that was unregistered while it runs, but ends it
     within 60 s of its last event from a window. Without Fission, workers run in
-    the processes of pages, and this neither sees nor waits for them.
+    the processes of pages, and this cannot see whether they have ended.
     """
 
     def __init__(self, timeout: float) -> None:
@@ -710,6 +792,8 @@ class EndServiceWorkersCommand(BaseCommand):
         start = time.monotonic()
         with webdriver.context(webdriver.CONTEXT_CHROME):
             log_step("end service workers")
+            # Before they are ended: they can exit faster than they are listed.
+            had_workers = bool(webdriver.execute_script(_LIST_SERVICE_WORKERS))
             running = webdriver.execute_script(_END_SERVICE_WORKERS)
             logged = None
             while running and time.monotonic() - start < self.timeout:
@@ -720,6 +804,11 @@ class EndServiceWorkersCommand(BaseCommand):
                 # Again, as a message on its way can restart a registered one.
                 running = webdriver.execute_script(_END_SERVICE_WORKERS)
         waited = time.monotonic() - start
+        is_hidden = _hides_service_workers(browser_params)
+        if (had_workers or logged or is_hidden) and not running:
+            # Firefox reports their last requests after they have ended.
+            log_step("wait for the last records of the service workers")
+            _settle(self, browser_params, extension_socket, limit=5)
         if running:
             logger.warning(
                 "BROWSER %i: Service workers of %s still run %.0f s after visit %i",

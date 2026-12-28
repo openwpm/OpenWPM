@@ -84,9 +84,17 @@ The next visit starts at once, so an event that comes late and belongs to no req
 The extension answers `Settle` on the same connection once the closed pages of a visit
 have no window, content process, request, event handler or unfinished service worker
 setup left and nothing has happened for 0.5 s, or when the given limit is over. The
-answer names what is still open. Firefox checks the script of a page's service worker
-1 s after the page has loaded, also if it has closed by then. So a page with an active
-service worker counts until 2 s after its closing.
+answer names what is still open. Processes are counted once all windows are closed.
+Firefox checks the script of a page's service worker 1 s after the page has loaded, also
+if it has closed by then. So a page with an active service worker counts until 2 s after
+its closing.
+Nothing shows whether a running service worker still has work to do, so it is not ended
+before 5 s after the closing. A page with service workers and a request without an end
+waits twice, as `EndServiceWorkersCommand` asks again.
+
+Without an answer the visit goes on, as a busy page can delay it. Whether the visit is
+good depends on `Finalize`, which the extension reads after all that came before. The
+browser restarts afterwards.
 
 ## Socket Wire Protocol and Security
 
@@ -141,10 +149,12 @@ unchanged; hardening (auth token / dropping dill on the wire) is tracked in
 | `_mark_command_sequences_complete` | 1s | Callback thread poll |
 | `BrowserManagerHandle.drain` | 2s | Late records of a failed visit |
 | `HANDLERS_TIMEOUT` in `loggingdb.ts` | 5s | Event handlers of the extension at the end of a visit |
-| `CloseWindowsCommand.execute` | 5s | Extension buffer drain, again after a late window |
-| `CloseWindowsCommand` in a `CommandSequence` | 30s | Closing the windows and the drain |
+| `CloseWindowsCommand.execute` | 7s | Closed pages that do not settle, again after a late window |
+| `SERVICE_WORKER_GRACE` in `browser_commands.py` | 5s | Service workers that run after the closing of their pages; every visit without Fission, which hides them |
+| `SETTLE_ANSWER_TIMEOUT` in `browser_commands.py` | 10s more | Extension that does not answer |
+| `CloseWindowsCommand` in a `CommandSequence` | 60s | Closing the windows and both waits, each without an answer |
 | `EndServiceWorkersCommand.execute` | 65s | Unregistered workers, which Firefox ends within 60s |
-| `EndServiceWorkersCommand` in a `CommandSequence` | 75s | The same, for a browser that hangs |
+| `EndServiceWorkersCommand` in a `CommandSequence` | 85s | The same and 5s for their last records, for a browser that hangs |
 | `FinalizeCommand` in a `CommandSequence` | 30s | Telling the extension |
 | Watchdog | 10s | Check interval |
 | Process watchdog buffer | 300s | Avoid killing fresh browsers |

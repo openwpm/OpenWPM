@@ -119,6 +119,9 @@ class Browser:
             "openwpm.browser_manager.deploy_firefox.deploy_firefox", self.deploy
         )
         monkeypatch.setattr(BrowserManager, "_start_extension", Mock())
+        monkeypatch.setattr(
+            browser_commands, "wait_until_settled", Mock(return_value=[])
+        )
         monkeypatch.setattr("openwpm.browser_manager.time.sleep", Mock())
         self.sock = Mock()
         self.sock.confirm_visit.return_value = VisitState.SAVED
@@ -457,8 +460,9 @@ def test_command_asks_for_a_restart_after_the_visit(
     "command", [CloseWindowsCommand(sleep=0), EndServiceWorkersCommand(timeout=0)]
 )
 def test_what_is_left_of_a_visit_asks_for_a_restart(
-    command: BaseCommand, left: bool
+    command: BaseCommand, left: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(browser_commands, "wait_until_settled", Mock(return_value=[]))
     webdriver = MagicMock(
         current_window_handle="own", window_handles=["own", "left"] if left else ["own"]
     )
@@ -810,12 +814,121 @@ def test_failure_ends_the_wait_for_a_full_queue(
         browser.task_manager.execute_command_sequence(sequence)
 
 
+@pytest.mark.parametrize(
+    "still_open",
+    [
+        [],
+        ["window", "window", "beacon request"],
+        ["window", "window", "beacon request", "content process"],
+    ],
+)
+def test_visit_goes_on_without_pages_that_do_not_settle(
+    still_open: List[str],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(logging.getLogger("openwpm"), "propagate", True)
+    settle = Mock(return_value=still_open)
+    monkeypatch.setattr(browser_commands, "wait_until_settled", settle)
+    webdriver = MagicMock(current_window_handle="a", window_handles=["a"])
+    webdriver.execute_script.return_value = []  # no service workers
+    command = CloseWindowsCommand(sleep=5)
+    command.set_visit_browser_id(VisitId(7), BrowserId(1))
+    extension = MagicMock()
+    with caplog.at_level(logging.INFO, "openwpm"):
+        command.execute(webdriver, MagicMock(browser_id=1), MagicMock(), extension)
+    settle.assert_called_once_with(extension, 7, 5)
+    assert command.restart_browser == ("content process" in still_open)
+    assert ("'window': 2, 'beacon request': 1" in caplog.text) == bool(still_open)
+
+
+def test_service_workers_get_no_more_than_the_given_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(browser_commands, "wait_until_settled", Mock(return_value=[]))
+    webdriver = MagicMock(current_window_handle="a", window_handles=["a"])
+    webdriver.execute_script.return_value = ["https://a.test"]
+    command = CloseWindowsCommand(sleep=0)
+    command.set_visit_browser_id(VisitId(7), BrowserId(1))
+    clock = Mock(monotonic=Mock(side_effect=itertools.count()))
+    monkeypatch.setattr(browser_commands, "time", clock)
+    command.execute(webdriver, MagicMock(browser_id=1), MagicMock(), MagicMock())
+    clock.sleep.assert_not_called()
+
+
+def test_later_answer_does_not_undo_the_restart(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The extension misses the first answer, and a window opens meanwhile."""
+    windows = ["a"]
+
+    def miss_answer(*_: Any) -> List[str]:
+        if settle.call_count > 1:
+            return []
+        windows.append("b")
+        raise TimeoutError
+
+    settle = Mock(side_effect=miss_answer)
+    monkeypatch.setattr(browser_commands, "wait_until_settled", settle)
+    webdriver = MagicMock(
+        current_url="about:blank", current_window_handle="a", window_handles=windows
+    )
+    webdriver.close.side_effect = windows.pop
+    webdriver.execute_script.return_value = []  # no service workers
+    command = CloseWindowsCommand(sleep=7)
+    command.set_visit_browser_id(VisitId(7), BrowserId(1))
+    command.execute(webdriver, MagicMock(browser_id=1), MagicMock(), MagicMock())
+    assert (settle.call_count, windows) == (2, ["a"])
+    assert command.restart_browser
+
+
+@pytest.mark.parametrize(
+    "sleep, workers, waits, restarts",
+    [(0, [], 1, False), (7, [], 1, True), (7, ["https://a.test"], 2, True)],
+)
+def test_process_left_by_a_page_restarts_the_browser(
+    sleep: int,
+    workers: List[str],
+    waits: int,
+    restarts: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Not after a short wait, in which it has no time to end"""
+    clock = Mock(monotonic=Mock(side_effect=itertools.count()))
+    monkeypatch.setattr(browser_commands, "time", clock)
+    settle = Mock(return_value=["content process"])
+    monkeypatch.setattr(browser_commands, "wait_until_settled", settle)
+    webdriver = MagicMock(current_window_handle="a", window_handles=["a"])
+    webdriver.execute_script.return_value = workers
+    command = CloseWindowsCommand(sleep=sleep)
+    command.set_visit_browser_id(VisitId(7), BrowserId(1))
+    command.execute(webdriver, MagicMock(browser_id=1), MagicMock(), MagicMock())
+    assert settle.call_count == waits
+    assert command.restart_browser == restarts
+
+
+@pytest.mark.parametrize("fission", [True, False])
+def test_unseen_service_workers_get_time_for_their_last_records(
+    fission: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settle = Mock(return_value=[])
+    monkeypatch.setattr(browser_commands, "wait_until_settled", settle)
+    webdriver = MagicMock()
+    webdriver.execute_script.return_value = []
+    params = MagicMock(browser_id=1, prefs={"fission.autostart": fission})
+    command = EndServiceWorkersCommand(timeout=65)
+    command.set_visit_browser_id(VisitId(7), BrowserId(1))
+    command.execute(webdriver, params, MagicMock(), MagicMock())
+    assert settle.called != fission
+
+
 def test_log_names_the_service_worker_that_hangs(
     caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(logging.getLogger("openwpm"), "propagate", True)
     webdriver = MagicMock()
-    webdriver.execute_script.side_effect = [["https://a.test"], TimeoutError]
+    workers = ["https://a.test"]
+    webdriver.execute_script.side_effect = [workers, workers, TimeoutError]
     command = EndServiceWorkersCommand(timeout=1)
     command.set_visit_browser_id(VisitId(7), BrowserId(1))
     with caplog.at_level(logging.DEBUG, "openwpm"), pytest.raises(TimeoutError):
@@ -823,6 +936,28 @@ def test_log_names_the_service_worker_that_hangs(
     assert caplog.messages[-1].endswith(
         "wait for service workers of ['https://a.test']"
     )
+
+
+@pytest.mark.parametrize(
+    "before, after", [([], []), (["a"], []), (["a"], ["a"]), ([], ["a"])]
+)
+def test_last_records_of_service_workers_come_before_finalize(
+    before: List[str], after: List[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also of one that exits before it can be seen to still run"""
+    calls = Mock()
+    calls.execute_script.side_effect = [before, after, []]
+    calls.wait_until_settled.return_value = []
+    monkeypatch.setattr(
+        browser_commands, "wait_until_settled", calls.wait_until_settled
+    )
+    webdriver = MagicMock(execute_script=calls.execute_script)
+    command = EndServiceWorkersCommand(timeout=65)
+    command.set_visit_browser_id(VisitId(7), BrowserId(1))
+    command.execute(webdriver, MagicMock(browser_id=1), MagicMock(), MagicMock())
+    settled = [name for name, *_ in calls.mock_calls].count("wait_until_settled")
+    assert settled == bool(before or after)
+    assert not settled or calls.mock_calls[-1][0] == "wait_until_settled"
 
 
 @pytest.mark.parametrize("workers", [[], ["https://a.test"]])
@@ -835,7 +970,8 @@ def test_log_names_only_service_workers_seen(
     clock = MagicMock(monotonic=Mock(side_effect=itertools.count(step=3)))
     monkeypatch.setattr(browser_commands, "time", clock)
     webdriver = MagicMock()
-    webdriver.execute_script.side_effect = [workers, []]
+    webdriver.execute_script.side_effect = [workers, workers, []]
+    monkeypatch.setattr(browser_commands, "wait_until_settled", Mock(return_value=[]))
     command = EndServiceWorkersCommand(timeout=65)
     command.set_visit_browser_id(VisitId(7), BrowserId(1))
     with caplog.at_level(logging.INFO, "openwpm"):

@@ -307,6 +307,13 @@ def test_handler_that_hangs_holds_up_one_visit(
     assert not db_utils.query_db(db, "SELECT * FROM incomplete_visits")
     for page in ("simple_b", "simple_c"):
         assert _rows(db, "http_responses", page), page
+    full_waits = db_utils.query_db(
+        db,
+        "SELECT site_url FROM site_visits NATURAL JOIN crawl_history"
+        " WHERE command = 'CloseWindowsCommand' AND duration > 7000",
+        as_tuple=True,
+    )
+    assert full_waits == [(f"{server.base}/simple_a.html",)]
 
 
 def test_visit_waits_although_an_older_handler_ends(
