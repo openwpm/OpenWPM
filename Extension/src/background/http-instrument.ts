@@ -7,7 +7,7 @@ import { goesToServiceWorker, OpenRequests } from "../lib/open-requests";
 import { PendingRequest } from "../lib/pending-request";
 import { ResponseBodyListener } from "../lib/response-body-listener";
 import { boolToInt, escapeString, escapeUrl } from "../lib/string-utils";
-import { getTab } from "../lib/tabs";
+import { getTab, tabColumns } from "../lib/tabs";
 import { HttpRedirect, HttpRequest, HttpResponse } from "../schema";
 import { WebRequestOnBeforeSendHeadersEventDetails } from "../types/browser-web-request-event-details";
 import ResourceType = browser.webRequest.ResourceType;
@@ -248,12 +248,10 @@ export class HttpInstrument {
 
     const update = {} as HttpRequest;
 
-    update.incognito = tab.incognito;
+    Object.assign(update, tabColumns(tab, details.tabId));
     update.browser_id = crawlID;
     update.extension_session_uuid = extensionSessionUuid;
     update.event_ordinal = eventOrdinal;
-    update.window_id = tab.windowId;
-    update.tab_id = details.tabId;
     update.frame_id = details.frameId;
 
     // requestId is a unique identifier that can be used to link requests and responses
@@ -376,7 +374,7 @@ export class HttpInstrument {
 
     const tab = await getTab(details.tabId);
     const httpRedirect: HttpRedirect = {
-      incognito: tab.incognito,
+      ...tabColumns(tab, details.tabId),
       browser_id: crawlID,
       old_request_url: escapeUrl(details.url),
       old_request_id: details.requestId,
@@ -384,8 +382,6 @@ export class HttpInstrument {
       new_request_id: null, // TODO: File a bug to make redirectRequestId available
       extension_session_uuid: extensionSessionUuid,
       event_ordinal: eventOrdinal,
-      window_id: tab.windowId,
-      tab_id: details.tabId,
       frame_id: details.frameId,
       response_status: responseStatus,
       response_status_text: escapeString(responseStatusText),
@@ -438,12 +434,10 @@ export class HttpInstrument {
 
     const update = {} as HttpResponse;
 
-    update.incognito = tab.incognito;
+    Object.assign(update, tabColumns(tab, details.tabId));
     update.browser_id = crawlID;
     update.extension_session_uuid = extensionSessionUuid;
     update.event_ordinal = eventOrdinal;
-    update.window_id = tab.windowId;
-    update.tab_id = details.tabId;
     update.frame_id = details.frameId;
 
     // requestId is a unique identifier that can be used to link requests and responses

@@ -3,7 +3,7 @@ import { incrementedEventOrdinal } from "../lib/extension-session-event-ordinal"
 import { extensionSessionUuid } from "../lib/extension-session-uuid";
 import { PendingNavigation } from "../lib/pending-navigation";
 import { escapeString, escapeUrl } from "../lib/string-utils";
-import { getTab, getWindow } from "../lib/tabs";
+import { getTab, getWindow, tabColumns } from "../lib/tabs";
 import { Navigation } from "../schema";
 import {
   WebNavigationBaseEventDetails,
@@ -19,11 +19,9 @@ export const transformWebNavigationBaseEventDetailsToOpenWPMSchema = async (
   const window = await getWindow(tab.windowId);
   const navigation: Navigation = {
     browser_id: crawlID,
-    incognito: tab.incognito,
+    ...tabColumns(tab, details.tabId),
     extension_session_uuid: extensionSessionUuid,
     process_id: details.processId,
-    window_id: tab.windowId,
-    tab_id: details.tabId,
     tab_opener_tab_id: tab.openerTabId,
     frame_id: details.frameId,
     window_width: window.width,
