@@ -27,7 +27,11 @@ from .errors import (
     StorageConnectionError,
 )
 from .mp_logger import MPLogger
-from .storage.storage_controller import DataSocket, StorageControllerHandle
+from .storage.storage_controller import (
+    STATUS_TIMEOUT,
+    DataSocket,
+    StorageControllerHandle,
+)
 from .storage.storage_providers import (
     StructuredStorageProvider,
     UnstructuredStorageProvider,
@@ -586,14 +590,23 @@ class TaskManager:
 
         # Block if the storage controller has too many unfinished records
         agg_queue_size = self.storage_controller_handle.get_most_recent_status()
-        if agg_queue_size >= STORAGE_CONTROLLER_JOB_LIMIT:
-            while agg_queue_size >= STORAGE_CONTROLLER_JOB_LIMIT:
-                self.logger.info(
-                    "Blocking command submission until the storage controller "
-                    "is below the max queue size of %d. Current queue "
-                    "length %d. " % (STORAGE_CONTROLLER_JOB_LIMIT, agg_queue_size)
+        deadline = time.monotonic() + STATUS_TIMEOUT
+        while agg_queue_size >= STORAGE_CONTROLLER_JOB_LIMIT:
+            self.logger.info(
+                "Blocking command submission until the storage controller "
+                "is below the max queue size of %d. Current queue "
+                "length %d. " % (STORAGE_CONTROLLER_JOB_LIMIT, agg_queue_size)
+            )
+            previous_size = agg_queue_size
+            agg_queue_size = self.storage_controller_handle.get_status()
+            self._check_failure_status()
+            if agg_queue_size < previous_size:
+                deadline = time.monotonic() + STATUS_TIMEOUT
+            elif time.monotonic() > deadline:  # Its disk hangs
+                raise RuntimeError(
+                    "The storage controller's queue did not get shorter "
+                    "for %d seconds." % STATUS_TIMEOUT
                 )
-                agg_queue_size = self.storage_controller_handle.get_status()
 
         # Distribute command
         if index is None:

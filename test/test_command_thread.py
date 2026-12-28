@@ -15,6 +15,7 @@ from multiprocess import Queue
 from selenium.common.exceptions import WebDriverException
 from selenium.webdriver import Firefox
 
+from openwpm import task_manager
 from openwpm.browser_manager import (
     BrowserManager,
     BrowserManagerHandle,
@@ -754,6 +755,54 @@ def test_log_names_the_step_that_hangs(
         command.execute(webdriver, MagicMock(browser_id=1), MagicMock(), MagicMock())
     assert "close window 2 of 2" in caplog.text
     assert caplog.messages[-1].endswith("open a new tab")
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [[0] * 9, [100] * 9, [-100] * 9, [2000] + [-100] * 28],
+    ids=["hangs", "grows", "drains", "grows, then drains"],
+)
+def test_full_queue_must_get_shorter(
+    browser: Browser, monkeypatch: pytest.MonkeyPatch, steps: List[int]
+) -> None:
+    """As it does not while a commit hangs, though storage goes on answering"""
+    monkeypatch.setattr(task_manager, "STATUS_TIMEOUT", 3)
+    start_length = task_manager.STORAGE_CONTROLLER_JOB_LIMIT + 700
+    lengths = itertools.accumulate(steps, initial=start_length)
+
+    clock = Mock(monotonic=Mock(side_effect=itertools.count()))
+    monkeypatch.setattr(task_manager, "time", clock)
+
+    storage = browser.task_manager.storage_controller_handle
+    monkeypatch.setattr(storage, "get_most_recent_status", lengths.__next__)
+    monkeypatch.setattr(storage, "get_status", lengths.__next__)
+    start = Mock()
+    monkeypatch.setattr(browser.task_manager, "_start_thread", start)
+    sequence = CommandSequence("https://example.com")
+    if steps[-1] < 0:
+        browser.task_manager.execute_command_sequence(sequence)
+        start.assert_called_once()
+    else:
+        with pytest.raises(RuntimeError, match="did not get shorter"):
+            browser.task_manager.execute_command_sequence(sequence)
+
+
+def test_failure_ends_the_wait_for_a_full_queue(
+    browser: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sequence = CommandSequence("https://example.com")
+    storage = browser.task_manager.storage_controller_handle
+    full = Mock(return_value=task_manager.STORAGE_CONTROLLER_JOB_LIMIT)
+    monkeypatch.setattr(storage, "get_most_recent_status", full)
+    monkeypatch.setattr(storage, "get_status", full)
+    monkeypatch.setattr(browser.task_manager, "_shutdown_manager", Mock())
+    monkeypatch.setattr(task_manager, "STATUS_TIMEOUT", 1)
+    browser.task_manager.failure_status = {
+        "ErrorType": "ExceedCommandFailureLimit",
+        "CommandSequence": sequence,
+    }
+    with pytest.raises(CommandExecutionError):
+        browser.task_manager.execute_command_sequence(sequence)
 
 
 def test_log_names_the_service_worker_that_hangs(

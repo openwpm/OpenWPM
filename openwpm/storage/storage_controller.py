@@ -599,6 +599,8 @@ class StorageController:
                 "Saving current records since no new data has "
                 "been written for %d seconds." % diff
             )
+            # Before the flush, during which more records can arrive
+            last_record, self._last_record_received = self._last_record_received, None
             try:
                 await self.structured_storage.flush_cache()
                 if self.unstructured_storage:
@@ -609,9 +611,8 @@ class StorageController:
                     BATCH_COMMIT_TIMEOUT,
                     exc_info=True,
                 )
+                self._last_record_received = self._last_record_received or last_record
                 await asyncio.sleep(BATCH_COMMIT_TIMEOUT)
-                continue
-            self._last_record_received = None
 
     def _report_completed_visits(self) -> None:
         """All completed finalize_visit_id tasks get put into the completion_queue here"""

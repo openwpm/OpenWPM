@@ -446,6 +446,34 @@ async def test_idle_flush_is_retried_after_failure(
 
 @pytest.mark.pyonly
 @pytest.mark.asyncio
+async def test_record_during_an_idle_flush_gets_the_next_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(storage_controller, "BATCH_COMMIT_TIMEOUT", 0.1)
+    second_flush = asyncio.Event()
+
+    class SlowProvider(MemoryArrowProvider):
+        flushes = 0
+
+        async def flush_cache(self, lock: Optional[asyncio.Lock] = None) -> None:
+            self.flushes += 1
+            if self.flushes == 1:
+                controller._last_record_received = long_ago  # One arrives
+            else:
+                second_flush.set()
+
+    long_ago = 1.0
+    controller = StorageController(SlowProvider(), None, Queue(), Queue(), Queue())
+    controller._last_record_received = long_ago
+    idle_flush = asyncio.create_task(controller.save_batch_if_past_timeout())
+    try:
+        await asyncio.wait_for(second_flush.wait(), timeout=5)
+    finally:
+        idle_flush.cancel()
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
 async def test_completion_waits_for_late_record_being_stored(tmp_path: Path) -> None:
     """The first records are already written, so the visit's token is done, but
     a late record that was received is not stored yet."""
@@ -750,7 +778,9 @@ async def test_rolled_back_commit_keeps_the_incomplete_entry(tmp_path: Path) -> 
     provider = SQLiteStorageProvider(db)
     await provider.init()
     provider.db.close()
-    connection = sqlite3.connect(db, factory=FullDiskConnection)
+    connection = sqlite3.connect(
+        db, factory=FullDiskConnection, check_same_thread=False
+    )
     provider.db, provider.cur = connection, connection.cursor()
     controller = StorageController(provider, None, Queue(), Queue(), Queue())
 
