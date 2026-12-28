@@ -25,6 +25,7 @@ from openwpm.storage.in_memory_storage import (
     MemoryArrowProvider,
     MemoryStructuredProvider,
 )
+from openwpm.storage.leveldb import LevelDbProvider
 from openwpm.storage.local_storage import LocalArrowProvider, LocalGzipProvider
 from openwpm.storage.sql_provider import SQLiteStorageProvider
 from openwpm.storage.storage_controller import (
@@ -547,6 +548,51 @@ async def test_visit_that_lost_a_record_is_incomplete(
         incomplete = table["visit_id"].to_pylist()
     assert sorted(incomplete) == [2, 3, 4]
     assert "Lost 1 record for table no_schema" in caplog.text
+
+
+@pytest.mark.pyonly
+@pytest.mark.parametrize("provider_name", ["sqlite", "arrow"])
+def test_files_are_saved_before_their_visit_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider_name: str
+) -> None:
+    class FlakyProvider(LevelDbProvider):
+        async def flush_cache(self) -> None:
+            if any(key == b"bad" for key in self.pending):
+                raise OSError("No space left on device")
+            await super().flush_cache()
+            self.pending.clear()
+
+        async def store_blob(
+            self, filename: str, blob: bytes, overwrite: bool = False
+        ) -> None:
+            self.pending.append(filename.encode())
+            await super().store_blob(filename, blob, overwrite)
+
+        pending: List[bytes] = []
+
+    monkeypatch.setattr(arrow_storage, "CACHE_SIZE", 0)
+    provider: StructuredStorageProvider = (
+        SQLiteStorageProvider(tmp_path / "crawl.sqlite")
+        if provider_name == "sqlite"
+        else LocalArrowProvider(tmp_path)
+    )
+    content = tmp_path / "content.ldb"
+    handle = StorageControllerHandle(provider, FlakyProvider(content))
+    handle.launch()
+    for visit_id, content_hash in enumerate(("good", "bad"), start=1):
+        blob = base64.b64encode(content_hash.encode()).decode()
+        handle.sock.socket.send(("page_content", (blob, content_hash)))
+        row = {"browser_id": 1, **COOKIE_CHANGE, "new_value_hash": content_hash}
+        handle.sock.store_record(TableName("storage_changes"), VisitId(visit_id), row)
+        handle.sock.finalize_visit_id(VisitId(visit_id), True)
+    completed = [handle.completion_queue.get(timeout=20) for _ in range(2)]
+    # Nothing can be made up for at the shutdown
+    process = handle.storage_controller
+    assert isinstance(process, Process)
+    process.kill()
+    process.join()
+    assert completed == [(1, True), (2, False)]
+    assert [key for key, _ in db_utils.get_content(content)] == [b"good"]
 
 
 @pytest.mark.pyonly

@@ -49,7 +49,7 @@ visit is saved:
 
 | Answer | When | Consequence |
 |---|---|---|
-| `SAVED` | The extension has finalized the visit, and all records received so far are written (SQLite) or in the batch (Parquet, S3, GCS) | The visit counts |
+| `SAVED` | The extension has finalized the visit, and all records received so far are written (SQLite) or in the batch (Parquet, S3, GCS). The files they refer to are written | The visit counts |
 | `LOST` | The same, but a record or file was lost, or a message of the browser was unreadable. The log has the cause | The visit fails and its later commands, e.g. `dump_profile`, are skipped. The browser goes on |
 | `DISCONNECTED` | The browser's connection closed before that, noticed within 5 s | The visit fails, the browser restarts |
 | `SILENT` | Nothing came from the browser for 15 s, and nothing of it is being read or stored | The same |
@@ -60,6 +60,9 @@ visit is saved:
 can still report success if the visit's end arrives after `SILENT` or `UNKNOWN`.
 A file that cannot be stored fails the browser's next visit if it arrives after the
 end of its own, because it carries no visit id.
+
+While `LevelDbProvider` cannot write, e.g. on a full disk, every visit that ends is
+`LOST`, also one without files.
 
 `SAVED` does not cover what arrives later (a handler still running in the extension, the
 `crawl_history` row of a `dump_profile` after the visit) or on a connection that a custom

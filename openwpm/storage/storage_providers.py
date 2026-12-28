@@ -102,7 +102,10 @@ class UnstructuredStorageProvider(StorageProvider):
         blob: bytes,
         overwrite: bool = False,
     ) -> None:
-        """Stores the given bytes under the provided filename"""
+        """Stores the given bytes under the provided filename, at the latest when
+        flush_cache() is called, which happens before a visit is reported as saved.
+        If flush_cache() raises, it is called again and has to write the same files.
+        """
         pass
 
     @staticmethod

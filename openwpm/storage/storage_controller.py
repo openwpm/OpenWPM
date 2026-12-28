@@ -471,6 +471,18 @@ class StorageController:
             "Awaited all tasks for visit_id %d while finalizing", visit_id
         )
 
+        if self.unstructured_storage:
+            # Before the records, as those can be saved, and reported, at once
+            try:
+                await self.unstructured_storage.flush_cache()
+            except Exception:
+                success = False
+                self.logger.error(
+                    "Could not save files that visit_id %d may refer to",
+                    visit_id,
+                    exc_info=True,
+                )
+
         # A failed attempt still keeps what it could convert. The second returns
         # the token for that.
         for _ in range(2):

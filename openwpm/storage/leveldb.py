@@ -30,6 +30,7 @@ class LevelDbProvider(UnstructuredStorageProvider):
         """Write out content batch to LevelDB database"""
         self.content_batch.write()
         self.content_batch = self.ldb.write_batch()
+        self._ldb_counter = 0
 
     async def shutdown(self) -> None:
         self.ldb.close()
@@ -48,4 +49,3 @@ class LevelDbProvider(UnstructuredStorageProvider):
 
         if self._ldb_counter >= LDB_BATCH_SIZE:
             await self.flush_cache()
-            self._ldb_counter = 0
