@@ -11,9 +11,11 @@ function getPageScriptAsString(
 ): string {
   // The JS Instrument Requests are setup and validated python side
   // including setting defaults for logSettings. See JSInstrumentation.py
-  const pageScriptString = `
+  // The block keeps these names off the page's global scope. A function would add
+  // a frame to the recorded call stacks.
+  const pageScriptString = `{
 // Start of js-instruments.
-${getInstrumentJS}
+const getInstrumentJS = ${getInstrumentJS};
 // End of js-instruments.
 
 // Start of custom instrumentRequests.
@@ -23,6 +25,7 @@ const jsInstrumentationSettings = ${JSON.stringify(jsInstrumentationSettings)};
 // Start of anonymous function from javascript-instrument-page-scope.ts
 (${pageScript}(getInstrumentJS, jsInstrumentationSettings));
 // End.
+}
   `;
   return pageScriptString;
 }

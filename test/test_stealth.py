@@ -499,16 +499,16 @@ def _run_page(params: Tuple[ManagerParams, List[BrowserParams]], url: str) -> Pa
 # ``docs/developers/Stealth-Requirements.rst``.
 #
 # ``legacy_detectable``: True where a recorded legacy run trips the vector, so
-# ``test_legacy_detectable`` asserts it as a control; None where legacy's result
-# depends on the environment or configuration, or legacy does not touch the
-# probed member, so only the stealth direction is asserted. Never False.
+# ``test_legacy_detectable`` asserts it as a control; None where legacy passes,
+# its result depends on the environment or configuration, or it does not touch
+# the probed member, so only the stealth direction is asserted. Never False.
 # --------------------------------------------------------------------------- #
 class DetectabilityRequirement(typing.NamedTuple):
     """One D* detection vector: id, self-report key, and legacy control flag.
 
     ``legacy_detectable`` is intentionally ``Optional[bool]`` (three-state, see
     the block comment above): ``True`` asserts a legacy control, ``None`` skips
-    it as environment-dependent. It is never ``False``.
+    it. It is never ``False``.
     """
 
     req_id: str
@@ -522,7 +522,7 @@ DETECTABILITY_REQUIREMENTS: List[DetectabilityRequirement] = [
     DetectabilityRequirement("D2-native-fn-storage", "storage_functions_native", True),
     DetectabilityRequirement("D2-native-fn-rtc", "rtc_native", True),
     DetectabilityRequirement("D3-native-getter-navigator", "navigator_native", None),
-    DetectabilityRequirement("D4-no-global-leaks", "no_global_leaks", True),
+    DetectabilityRequirement("D4-no-global-leaks", "no_global_leaks", None),
     DetectabilityRequirement("D5-constructors-present", "constructors_present", True),
     DetectabilityRequirement("D6-bind-integrity", "bind_integrity", None),
     DetectabilityRequirement("D7-clean-error-stacks", "clean_error_stacks", None),
@@ -553,10 +553,9 @@ DETECTABILITY_REQUIREMENTS: List[DetectabilityRequirement] = [
     # (getPrototypeByDepth / getPropertyNamesPerDepth / findPropertyInChain on
     # Object.prototype, getPropertyDescriptor on Object) live in the
     # instrument's sandbox compartment, NOT on the page's Object. A page probing
-    # its own Object must not observe them. Legacy defines
-    # Object.getPropertyDescriptor on the page's Object (lib/js-instruments.ts).
+    # its own Object must not observe them.
     DetectabilityRequirement(
-        "D9-no-instrument-helpers", "no_instrument_helpers_leaked", True
+        "D9-no-instrument-helpers", "no_instrument_helpers_leaked", None
     ),
     # D10: the members a page-scope layer would hook to learn of new frames
     # (appendChild, document.write, window.open, the iframe contentWindow
@@ -651,6 +650,22 @@ class TestStealthDetectability:
         )
         assert results, "no legacy detection results collected"
         return results
+
+    def test_detectors_report_planted_tells(
+        self, tmp_path: Path, server: ServerUrls
+    ) -> None:
+        """For the detectors that no instrument trips."""
+        results = _collect_detection(
+            _uninstrumented_params(tmp_path),
+            _page_url(server, DETECTION_PAGE) + "?plant",
+        )
+        for key in (
+            "no_global_leaks",
+            "no_instrument_helpers_leaked",
+            "function_arity_native",
+        ):
+            assert results[key] is False, key
+            assert key + "_error" not in results, key
 
     @pytest.mark.parametrize(
         "req_id,key",

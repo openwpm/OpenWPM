@@ -137,11 +137,6 @@ browser only if legacy's detectability is confined to the properties it wraps,
 and it is not. Legacy is detectable whatever it instruments (issue
 `#1187 <https://github.com/openwpm/OpenWPM/issues/1187>`_):
 
-- ``Object.getPropertyDescriptor`` and ``Object.getPropertyNames`` are assigned
-  onto the page's ``Object`` before any settings are read and never removed
-  (``Extension/src/lib/js-instruments.ts``). Neither exists in a real browser,
-  so one ``typeof`` check identifies OpenWPM even with an empty configuration.
-  PR `#1191 <https://github.com/openwpm/OpenWPM/pull/1191>`_ removes them.
 - A ``<script>`` element carrying ``data-event-id`` and ``data-testing`` is
   injected as the first child of ``<html>`` at ``document_start`` and removed.
   Randomising the event id hides the value, not the structure, and a page

@@ -341,6 +341,12 @@
         }
     }
 
+    // The tells of an instrument, to prove that the detectors report them.
+    if (location.search === "?plant") {
+        window.getInstrumentJS = Object.getPropertyDescriptor = () => {};
+        HTMLCanvasElement.prototype.toDataURL = function (type) {}; // native length 0
+    }
+
     safeRun("webdriver_flag", testWebdriverFlag);
     safeRun("canvas_functions_native", testCanvasFunctionsNative);
     safeRun("storage_functions_native", testStorageFunctionsNative);
