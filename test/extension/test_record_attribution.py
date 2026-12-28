@@ -282,8 +282,13 @@ def test_rows_survive_closed_tab(
         default_params,
         """
         const get = browser.tabs.get;
+        let visited;
         browser.tabs.get = async (tabId) => {
-          await new Promise((resolve) => setTimeout(resolve, 3000));
+          visited ??= tabId;
+          while (tabId === visited) {
+            await get(tabId); // Throws once the tab has closed
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
           return get(tabId);
         };
         """,
