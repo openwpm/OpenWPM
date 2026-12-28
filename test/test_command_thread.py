@@ -1271,7 +1271,9 @@ def test_event_names_the_restarts(
 
 @pytest.mark.parametrize("failed", [False, True])
 def test_event_holds_the_report_of_storage(browser: Browser, failed: bool) -> None:
-    report = VisitReport(VisitState.LOST, {"javascript": 3}, 1, 4, ["file"], 5)
+    report = VisitReport(
+        VisitState.LOST, {"javascript": 3}, 1, 4, ["file"], 5, ["onCompleted"]
+    )
     browser.sock.confirm_visit.return_value = report
     browser.run(*[RaiseCommand(ValueError)] if failed else [])
 
@@ -1282,6 +1284,7 @@ def test_event_holds_the_report_of_storage(browser: Browser, failed: bool) -> No
     assert (event["files"], event["file_bytes"]) == (1, 4)
     assert json.loads(event["lost"]) == ["file"]
     assert event["storage_finalize_ms"] == 5
+    assert json.loads(event["unfinished_handlers"]) == ["onCompleted"]
     assert (event["confirm_ms"] is None) == failed
 
 
