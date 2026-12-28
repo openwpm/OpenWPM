@@ -172,28 +172,29 @@ def deploy_firefox(
     geckodriver_path = subprocess.check_output(
         "which geckodriver", encoding="utf-8", shell=True
     ).strip()
-    driver = webdriver.Firefox(
-        options=fo,
-        service=Service(
-            executable_path=geckodriver_path,
-            log_output=open(webdriver_interceptor.fifo, "w"),
-            # Allow WebDriver to access the parent process and privileged Gecko
-            # APIs (e.g. switching to the chrome context). Firefox 138+ gates
-            # this behind an explicit launch flag; without it commands such as
-            # reading preferences via the chrome context fail with "System
-            # access is required".
-            # https://firefox-source-docs.mozilla.org/remote/Security.html
-            #
-            # This must be a geckodriver command-line flag. Passing Firefox's
-            # -remote-allow-system-access through capabilities instead is
-            # rejected by geckodriver 0.37.1+ ("Argument
-            # --remote-allow-system-access can't be set via capabilities"),
-            # because a remote client granting itself system access would be a
-            # privilege escalation. Only the process launching geckodriver may
-            # opt in, which is exactly what we are doing here.
-            service_args=["--allow-system-access"],
-        ),
-    )
+    with webdriver_interceptor.log_output as log_output:
+        driver = webdriver.Firefox(
+            options=fo,
+            service=Service(
+                executable_path=geckodriver_path,
+                log_output=log_output,
+                # Allow WebDriver to access the parent process and privileged Gecko
+                # APIs (e.g. switching to the chrome context). Firefox 138+ gates
+                # this behind an explicit launch flag; without it commands such as
+                # reading preferences via the chrome context fail with "System
+                # access is required".
+                # https://firefox-source-docs.mozilla.org/remote/Security.html
+                #
+                # This must be a geckodriver command-line flag. Passing Firefox's
+                # -remote-allow-system-access through capabilities instead is
+                # rejected by geckodriver 0.37.1+ ("Argument
+                # --remote-allow-system-access can't be set via capabilities"),
+                # because a remote client granting itself system access would be a
+                # privilege escalation. Only the process launching geckodriver may
+                # opt in, which is exactly what we are doing here.
+                service_args=["--allow-system-access"],
+            ),
+        )
 
     # Install extension
     driver.install_addon(str(EXTENSION_PATH), temporary=True)

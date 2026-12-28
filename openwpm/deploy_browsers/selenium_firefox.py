@@ -51,28 +51,26 @@ class FirefoxLogInterceptor(threading.Thread):
             name=f"log-interceptor-{browser_id}",
         )
         self.browser_id = browser_id
-        self.fifo = mktempfifo(suffix=".log", prefix="owpm_driver_")
         self.daemon = True
         self.logger = logging.getLogger("openwpm")
-        assert self.fifo is not None
+        fifo = mktempfifo(suffix=".log", prefix="owpm_driver_")
+        # Both ends are opened here, so that even the lines of a writer which is
+        # gone before the thread runs are read, and the name can go at once.
+        reader = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)  # don't wait for a writer
+        # For the Selenium Service; close it once geckodriver runs. O_RDWR:
+        # geckodriver inherits a read end with it, so that writing never fails with
+        # EPIPE, on which it panics. Its exit still means EOF.
+        self.log_output = open(os.open(fifo, os.O_RDWR), "w")  # noqa: SIM115
+        os.set_blocking(reader, True)
+        self._reader = open(reader, "rt", errors="replace")  # noqa: SIM115
+        os.unlink(fifo)
 
     def run(self) -> None:
-        # We might not ever get EOF on the FIFO, so instead we delete
-        # it after we receive the first line (which means the other
-        # end has actually opened it).
-        assert self.fifo is not None
         try:
-            with open(self.fifo, "rt") as f:
+            with self._reader as f:
                 for line in f:
                     self.logger.debug(
                         "BROWSER %i: driver: %s" % (self.browser_id, line.strip())
                     )
-                    if self.fifo is not None:
-                        os.unlink(self.fifo)
-                        self.fifo = None
         except Exception:
             self.logger.error("Error in LogInterceptor", exc_info=True)
-        finally:
-            if self.fifo is not None:
-                os.unlink(self.fifo)
-                self.fifo = None
