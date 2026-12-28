@@ -58,6 +58,8 @@ visit is saved:
 "Fails" means that the visit counts towards `failure_limit`. The callback of a
 `CommandSequence` comes from the StorageController, once the batch is written. It
 can still report success if the visit's end arrives after `SILENT` or `UNKNOWN`.
+A file that cannot be stored fails the browser's next visit if it arrives after the
+end of its own, because it carries no visit id.
 
 `SAVED` does not cover what arrives later (a handler still running in the extension, the
 `crawl_history` row of a `dump_profile` after the visit) or on a connection that a custom
