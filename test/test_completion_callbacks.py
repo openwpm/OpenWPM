@@ -116,7 +116,9 @@ def test_storage_is_killed_after_timeout(
     monkeypatch.setattr(storage_controller, "SHUTDOWN_TIMEOUT", 10)
 
     class StuckProvider(LocalArrowProvider):
-        async def write_table(self, table_name: TableName, table: Table) -> None:
+        async def write_table(
+            self, table_name: TableName, table: Table, basename_template: str
+        ) -> None:
             time.sleep(1000)
 
     crawl = Crawl(StuckProvider(tmp_path))

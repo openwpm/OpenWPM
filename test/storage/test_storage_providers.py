@@ -1,18 +1,33 @@
 import asyncio
+import gc
+import io
+import os
 import sqlite3
+import threading
 from functools import partial
 from pathlib import Path
-from typing import Any, Callable, Coroutine
+from typing import Any, Callable, Coroutine, Dict, List, Tuple
 
+import gcsfs.core
+import pyarrow.dataset as ds
+import pyarrow.parquet as pq
 import pytest
+from fsspec.implementations.local import LocalFileOpener, LocalFileSystem
 from fsspec.implementations.memory import MemoryFileSystem
 from multiprocess import Process
 from pandas import DataFrame
 from pyarrow.parquet import ParquetDataset
 
 from openwpm.storage import arrow_storage
-from openwpm.storage.cloud_storage.gcp_storage import GcsUnstructuredProvider
-from openwpm.storage.cloud_storage.s3_storage import S3UnstructuredProvider
+from openwpm.storage.arrow_storage import ArrowProvider
+from openwpm.storage.cloud_storage.gcp_storage import (
+    GcsStructuredProvider,
+    GcsUnstructuredProvider,
+)
+from openwpm.storage.cloud_storage.s3_storage import (
+    S3StructuredProvider,
+    S3UnstructuredProvider,
+)
 from openwpm.storage.in_memory_storage import (
     MemoryArrowProvider,
     MemoryStructuredProvider,
@@ -188,6 +203,114 @@ async def test_cloud_providers_upload_a_blob_once(
     assert uploads == ["bucket/blobs/hash"]
     assert file_system.cat("bucket/blobs/hash") == b"value"
     file_system.rm("bucket", recursive=True)
+
+
+class CloudFileSystem(LocalFileSystem):
+    """Pyarrow would replace a LocalFileSystem by its own"""
+
+
+@pytest.mark.pyonly
+@pytest.mark.parametrize("cloud", ["s3", "gcs"])
+@pytest.mark.asyncio
+async def test_lost_answer_duplicates_no_rows(
+    cloud: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider: S3StructuredProvider | GcsStructuredProvider
+    if cloud == "s3":
+        provider = S3StructuredProvider(str(tmp_path), "crawl")
+    else:
+        provider = GcsStructuredProvider("project", str(tmp_path), "crawl")
+    store = LocalFileOpener.commit
+    contents = []
+
+    def store_and_lose_answer(file: LocalFileOpener) -> None:
+        store(file)
+        contents.append(Path(file.path).read_bytes())
+        if len(contents) == 1:
+            raise OSError("Connection reset by peer")
+
+    monkeypatch.setattr(LocalFileOpener, "commit", store_and_lose_answer)
+    await ArrowProvider.init(provider)
+    provider.file_system = CloudFileSystem(auto_mkdir=True, skip_instance_cache=True)
+    table = TableName("crawl_history")
+
+    async def finalize(visit_id: VisitId) -> asyncio.Task[None]:
+        row = {"visit_id": visit_id, "browser_id": 1}
+        await provider.store_record(table, visit_id, row)
+        return await provider.finalize_visit_id(visit_id)
+
+    tokens = [await finalize(VisitId(1))]
+    with pytest.raises(OSError, match="Connection reset"):
+        await provider.flush_cache()
+    tokens.append(await finalize(VisitId(2)))
+    await provider.flush_cache()
+    await asyncio.wait_for(asyncio.gather(*tokens), timeout=5)
+
+    rows = ds.dataset(tmp_path / "crawl" / "visits" / table).to_table()
+    assert sorted(rows["visit_id"].to_pylist()) == [1, 2]
+    # Then it does not matter which of the complete uploads the server applies last
+    assert contents[0] == contents[1]
+
+
+class FakeGCS(gcsfs.core.GCSFileSystem):
+    """Only the server is fake. One request fails."""
+
+    def __init__(self, failure: str) -> None:
+        super().__init__(token="anon", skip_instance_cache=True)
+        self.failure = failure
+        self.uploads: List[bytes] = []
+        self.objects: Dict[str, bytes] = {}
+
+    async def _request(
+        self, method: str, path: str, *_: Any, headers: Any = None, **kwargs: Any
+    ) -> Tuple[int, Dict[str, str], None, bytes]:
+        if method == "GET":
+            raise FileNotFoundError(path)
+        if method == "DELETE" or path == "b":  # Discard an upload, create a bucket
+            return 200, {}, None, b"{}"
+        if kwargs.get("uploadType") == "resumable":
+            self.uploads.append(b"")
+            location = f"{kwargs['json']['name']}#{len(self.uploads) - 1}"
+            return 200, {"Location": location}, None, b""
+        name, upload = path.split("#")
+        is_last = not headers["Content-Range"].endswith("/*")
+        if self.failure == "chunk refused" and not is_last:
+            self.failure = ""
+            raise OSError("Connection reset by peer")
+        self.uploads[int(upload)] += bytes(kwargs["data"] or b"")
+        content = self.uploads[int(upload)]
+        if not is_last:
+            return 308, {"Range": f"bytes=0-{len(content) - 1}"}, None, b""
+        self.objects[name] = content
+        if self.failure == "last answer lost":
+            self.failure = ""
+            raise OSError("Connection reset by peer")
+        return 200, {}, None, b"{}"
+
+
+@pytest.mark.pyonly
+@pytest.mark.parametrize("failure", ["chunk refused", "last answer lost"])
+@pytest.mark.asyncio
+async def test_failed_gcs_upload_does_not_replace_the_retry(failure: str) -> None:
+    provider = GcsStructuredProvider("project", "bucket", "crawl")
+    await ArrowProvider.init(provider)
+    provider.file_system = file_system = FakeGCS(failure)
+    for _ in range(14):  # 7 MB compressed, gcsfs starts to upload at 5
+        value = os.urandom(500_000).hex()
+        row = {"visit_id": 1, "browser_id": 1, "time_stamp": "", "value": value}
+        await provider.store_record(TableName("javascript"), VisitId(1), row)
+    await provider.finalize_visit_id(VisitId(1))
+    with pytest.raises(OSError, match="Connection reset"):
+        await provider.flush_cache()
+    await provider.flush_cache()
+
+    gc.collect()
+    # gcsfs closes collected files in a thread
+    closed = threading.Event()
+    gcsfs.core._start_deferred_close_worker().put(closed.set)
+    assert closed.wait(20)
+    (stored,) = file_system.objects.values()
+    assert pq.read_table(io.BytesIO(stored)).num_rows == 14
 
 
 @pytest.mark.asyncio
