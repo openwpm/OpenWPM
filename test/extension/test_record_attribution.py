@@ -358,3 +358,32 @@ def test_popup_navigations_have_a_parent_frame_id(
         if row["tab_id"] == popup["tab_id"]
     ]
     assert rows == [("about:blank", -1, True), (popup["url"], -1, False)]
+
+
+def test_navigation_ordinals_are_taken_at_the_events(
+    default_params: FullConfig,
+    task_manager_creator: TaskManagerCreator,
+    server: ServerUrls,
+) -> None:
+    """The tab is looked up only after the page has loaded."""
+    params = _config(
+        default_params,
+        """
+        const get = browser.tabs.get.bind(browser.tabs);
+        browser.tabs.get = async (tabId) => {
+          await new Promise((resolve) => setTimeout(resolve, 800));
+          return get(tabId);
+        };
+        """,
+    )
+    manager, db = task_manager_creator(params)
+    manager.get(f"{server.base}/http_test_page.html", sleep=4)
+    manager.close()
+
+    [navigation] = _rows(db, "navigations", "http_test_page.html")
+    [response] = _rows(db, "http_responses", "http_test_page.html")
+    images = _rows(db, "http_responses", "shared/test_image.png")
+    assert images
+    assert navigation["before_navigate_event_ordinal"] < response["event_ordinal"]
+    for image in images:
+        assert navigation["committed_event_ordinal"] < image["event_ordinal"]
