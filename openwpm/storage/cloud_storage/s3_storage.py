@@ -90,12 +90,8 @@ class S3UnstructuredProvider(UnstructuredStorageProvider):
         ):
             self.logger.info("Not saving out file %s as it already exists", filename)
             return
-        self.file_system.start_transaction()
 
-        with self.file_system.open(target_path, mode="wb") as f:
-            f.write(blob)
-
-        self.file_system.end_transaction()
+        self.file_system.pipe_file(target_path, blob)
 
         self.file_name_cache.add(filename)
 

@@ -8,6 +8,8 @@ from pyarrow.lib import Table
 from ..arrow_storage import ArrowProvider
 from ..storage_providers import TableName, UnstructuredStorageProvider
 
+CHUNK_SIZE = 50 * 2**20  # gcsfs's default. A multiple of 256 kB
+
 
 class GcsStructuredProvider(ArrowProvider):
     """This class allows you to upload Parquet files to GCS.
@@ -105,8 +107,10 @@ class GcsUnstructuredProvider(UnstructuredStorageProvider):
             self.logger.info("Not saving out file %s as it already exists", filename)
             return
 
-        with self.file_system.open(target_path, mode="wb") as f:
-            f.write(blob)
+        # gcsfs puts data smaller than a chunk between "--==0==" lines. A page with
+        # such a line in its content would be stored truncated.
+        chunk_size = min(len(blob) or 1, CHUNK_SIZE)
+        self.file_system.pipe_file(target_path, blob, chunksize=chunk_size)
 
         self.file_name_cache.add(filename)
 
