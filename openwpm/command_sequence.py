@@ -210,7 +210,7 @@ class CommandSequence:
         ):
             after_visit.append(commands.pop())
         # Each window can take 2 s to close, see set_unused_process_grace.
-        commands.append((CloseWindowsCommand(sleep=5), 30))
-        commands.append((EndServiceWorkersCommand(timeout=65), 75))
+        commands.append((CloseWindowsCommand(sleep=7), 60))
+        commands.append((EndServiceWorkersCommand(timeout=65), 85))
         commands.append((FinalizeCommand(), 30))
         return commands + after_visit

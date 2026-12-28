@@ -104,18 +104,19 @@ def test_answer_waits_for_handlers(
 
 
 # Notes the tables of the records sent after the extension has said that nothing
-# is open any more.
+# is open any more, or has finalized the visit.
 WATCH_LATE_RECORDS = """
 const { sendData } = browser.sockets;
-let late = [];
+const late = [];
 let settled = false;
 browser.sockets.sendData = (id, data, json) => {
   const message = json ? JSON.parse(data) : null;
   if (message?.action === "Settled") {
     settled = message.open.length === 0;
-    late = [];
-    browser.profileDirIO.writeFile("late.json", "[]");
-  } else if (settled && !["EXT", "meta_information"].includes(message?.[0])) {
+    browser.profileDirIO.writeFile("late.json", JSON.stringify(late));
+  } else if (message?.[0] === "meta_information") {
+    settled = message[1].action === "Finalize";
+  } else if (settled && message?.[0] !== "EXT") {
     late.push(message[0]);
     browser.profileDirIO.writeFile("late.json", JSON.stringify(late));
   }
@@ -224,6 +225,31 @@ SCRIPTS = {
         addEventListener("activate", (event) =>
           event.waitUntil(pause().then(() => fetch("/set-up"))),
         );""",
+    "/retry": "const go = () => fetch('/').catch(() => {}).then(go); go();",
+    "/embed-retry": """
+        const frame = document.createElement("iframe");
+        frame.src = `http://ads.test:${location.port}/retry`;
+        document.body.append(frame);""",
+    "/embed": """
+        const frame = document.createElement("iframe");
+        frame.src = `http://ads.test:${location.port}/`;
+        document.body.append(frame);""",
+    # Loads until the worker runs
+    "/busy-worker": """
+        document.write("<img src='/after-beat'>");
+        navigator.serviceWorker.register("/busy-worker.js");""",
+    "/busy-worker.js": "setInterval(() => fetch('/beat'), 50);",
+    "/batching-worker": """
+        navigator.serviceWorker.register("/batching-worker.js");
+        navigator.serviceWorker.ready.then(({ active }) =>
+          addEventListener("pagehide", () => active.postMessage("")),
+        );""",
+    "/batching-worker.js": """
+        const pause = () => new Promise((resolve) => setTimeout(resolve, 2000));
+        addEventListener("message", (event) => {
+          event.waitUntil(pause().then(() => fetch("/batch")));
+          pause().then(() => fetch("/timer"));
+        });""",
     "/mail-link": """
         const frame = document.createElement("iframe");
         frame.src = "/mail";
@@ -253,6 +279,7 @@ WAITS = {"/answer": 0.3, "/quick-hop": 0.3, "/hop": 2, "/slow": 2, "/slow.js": 4
 class PageHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     stopped: threading.Event
+    beat: threading.Event
 
     def do_GET(self) -> None:
         path, _, query = self.path.partition("?")
@@ -264,6 +291,10 @@ class PageHandler(BaseHTTPRequestHandler):
         if path == "/silent":
             self.stopped.wait()
             return
+        if path == "/beat":
+            self.beat.set()
+        if path == "/after-beat":
+            self.beat.wait(30)
         self.stopped.wait(WAITS.get(path, 0))
         if path in ("/hop", "/quick-hop", "/mail"):
             target = "mailto:a@localhost"
@@ -302,6 +333,7 @@ class PageHandler(BaseHTTPRequestHandler):
 @pytest.fixture
 def pages() -> Generator[str, None, None]:
     PageHandler.stopped = threading.Event()
+    PageHandler.beat = threading.Event()
     with ThreadingHTTPServer(("localhost", 0), PageHandler) as httpd:
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         yield f"http://localhost:{httpd.server_port}"
@@ -560,6 +592,177 @@ def test_window_opened_while_closing_is_open(
 ) -> None:
     _, still_open, _ = _visit(default_params, [f"{pages}/{page}"], limit=5)
     assert still_open == [["window"]]
+
+
+def test_visits_end_with_all_their_records_and_no_others(
+    default_params: FullConfig, task_manager_creator: TaskManagerCreator, pages: str
+) -> None:
+    manager_params, browser_params = _config(default_params, WATCH_LATE_RECORDS)
+    browser_params[0].dns_instrument = True
+    browser_params[0].navigation_instrument = True
+    browser_params[0].storage_instrument = True
+    browser_params[0].stealth_js_instrument = True
+    manager, db = task_manager_creator((manager_params, browser_params))
+    report = manager_params.data_directory / "late.json"
+    # Not the origin of a service worker, whose registration stays.
+    empty_page = f"{pages.replace('localhost', '127.0.0.1')}/?empty"
+    busy = [
+        "frame",
+        "slow-keepalive",
+        "silent-beacon",
+        "cancelled",
+        "workers",
+        "busy-worker",
+        "popup",
+    ]
+    with manager:
+        for page in busy:
+            manager.get(f"{pages}/{page}", sleep=3)
+            manager.get(empty_page, sleep=1)
+        sequence = CommandSequence(empty_page)
+        sequence.get()
+        sequence.append_command(LateRecordsCommand(report))
+        manager.execute_command_sequence(sequence)
+
+    assert not db_utils.query_db(db, "SELECT * FROM incomplete_visits")
+    assert json.loads(report.read_text()) == []
+    assert _count(
+        db,
+        "http_requests NATURAL JOIN site_visits"
+        " WHERE url LIKE '%/beat' AND site_url LIKE '%/busy-worker'",
+    )
+    empty = f"SELECT visit_id FROM site_visits WHERE site_url = '{empty_page}'"
+    for table in ("http_requests", "http_responses"):
+        assert db_utils.query_db(
+            db,
+            f"SELECT DISTINCT url FROM {table} WHERE visit_id IN ({empty})"
+            " AND url NOT LIKE '%/favicon.ico'",
+            as_tuple=True,
+        ) == [(empty_page,)]
+    for table in ("http_requests", "http_responses", "javascript", "storage_changes"):
+        assert _count(db, f"{table} WHERE visit_id = -1") == 0, table
+    assert _count(db, "storage_changes") == 400
+    assert _count(db, "http_responses WHERE url LIKE '%/slow'") == 1
+    [(slowest,)] = db_utils.query_db(
+        db,
+        "SELECT MAX(duration) FROM crawl_history WHERE command = 'CloseWindowsCommand'"
+        f" AND visit_id IN ({empty})",
+        as_tuple=True,
+    )
+    assert slowest < 5000
+
+
+def test_script_without_an_end_does_not_reach_the_next_visit(
+    default_params: FullConfig, task_manager_creator: TaskManagerCreator, pages: str
+) -> None:
+    """The frames of both sites belong to the same process."""
+    manager_params, browser_params = _config(default_params, "")
+    browser_params[0].stealth_js_instrument = True
+    browser_params[0].prefs["network.dns.localDomains"] = "a.test,b.test,ads.test"
+    manager, db = task_manager_creator((manager_params, browser_params))
+    with manager:
+        for _ in range(2):
+            manager.get(f"{pages.replace('localhost', 'a.test')}/embed-retry", sleep=3)
+            manager.get(f"{pages.replace('localhost', 'b.test')}/embed", sleep=0)
+    assert not db_utils.any_command_failed(db)
+    assert not db_utils.query_db(db, "SELECT * FROM incomplete_visits")
+    assert (
+        _count(
+            db,
+            "http_responses NATURAL JOIN site_visits"
+            " WHERE url LIKE 'http://ads.test:%/' AND site_url LIKE '%/embed'",
+        )
+        == 2
+    )
+
+
+def test_service_worker_goes_on_after_its_page(
+    default_params: FullConfig, task_manager_creator: TaskManagerCreator, pages: str
+) -> None:
+    """What it does later is lost if it is ended as soon as the page has settled."""
+    manager, db = task_manager_creator(_config(default_params, ""))
+    with manager:
+        manager.get(f"{pages}/batching-worker", sleep=3)
+        manager.get(f"{pages}/", sleep=0)
+    for path in ("batch", "timer"):
+        assert (
+            _count(
+                db,
+                "http_responses NATURAL JOIN site_visits"
+                f" WHERE url LIKE '%/{path}' AND site_url LIKE '%/batching-worker'",
+            )
+            == 1
+        ), path
+
+
+@pytest.mark.parametrize("fission", [True, False])
+def test_only_without_fission_all_visits_wait_for_service_workers(
+    default_params: FullConfig,
+    task_manager_creator: TaskManagerCreator,
+    pages: str,
+    fission: bool,
+) -> None:
+    manager_params, browser_params = _config(default_params, "")
+    browser_params[0].prefs["fission.autostart"] = fission
+    manager, db = task_manager_creator((manager_params, browser_params))
+    with manager:
+        manager.get(f"{pages}/", sleep=0)
+    [(duration,)] = db_utils.query_db(
+        db,
+        "SELECT duration FROM crawl_history WHERE command = 'CloseWindowsCommand'",
+        as_tuple=True,
+    )
+    assert (duration > 5000) != fission
+
+
+@pytest.mark.parametrize("fission", [True, False])
+def test_process_that_is_left_restarts_the_browser(
+    default_params: FullConfig,
+    task_manager_creator: TaskManagerCreator,
+    pages: str,
+    fission: bool,
+) -> None:
+    """No page is known to leave one with Fission, so the count is faked."""
+    code = """
+const { count } = browser.pageWindows;
+browser.pageWindows.count = async (end) => ({ ...(await count(end)), processes: 1 });
+"""
+    manager_params, browser_params = _config(default_params, code)
+    browser_params[0].prefs["fission.autostart"] = fission
+    manager, db = task_manager_creator((manager_params, browser_params))
+    with manager:
+        manager.get(f"{pages}/", sleep=0)
+        manager.get(f"{pages}/", sleep=0)
+    log = manager_params.log_path.read_text()
+    assert ("restart initiated" in log) == fission
+    assert not db_utils.any_command_failed(db)
+    assert not db_utils.query_db(db, "SELECT * FROM incomplete_visits")
+
+
+def test_visit_goes_on_without_an_answer(
+    default_params: FullConfig, task_manager_creator: TaskManagerCreator, pages: str
+) -> None:
+    code = """
+const { count } = browser.pageWindows;
+let isFirst = true;
+browser.pageWindows.count = async (end) => {
+  if (isFirst) {
+    isFirst = false;
+    await new Promise((resolve) => setTimeout(resolve, 18000)); // Too late
+  }
+  return count(end);
+};
+"""
+    params = _config(default_params, code)
+    manager, db = task_manager_creator(params)
+    with manager:
+        manager.get(f"{pages}/")
+        manager.get(f"{pages}/")
+    log = params[0].log_path.read_text()
+    assert "goes on without an answer" in log
+    assert "restart initiated" in log
+    assert not db_utils.any_command_failed(db)
+    assert not db_utils.query_db(db, "SELECT * FROM incomplete_visits")
 
 
 @pytest.mark.pyonly
