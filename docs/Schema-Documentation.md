@@ -291,3 +291,7 @@ The `reason` of a restart is one of:
 
 `lost` can hold `record:<table>`, `file`, `files_flush`, `message` (one from the
 browser was unreadable) and `finalize` (writing the visit's records failed).
+
+`still_open` can hold `close`, which counts what the extension still waited for
+after the last wait, by kind, and `service_workers`, the sites whose workers
+still ran. A command that timed out or was killed reports neither.

@@ -37,6 +37,8 @@ class VisitEvent:
     failure_detail: Optional[str] = None
     confirm_ms: Optional[int] = None
     drain_ms: Optional[int] = None
+    settle_ms: Optional[int] = None
+    still_open: Dict[str, Any] = field(default_factory=dict)
     restarts: List[Dict[str, Any]] = field(default_factory=list)
     start: float = field(default_factory=time.monotonic)
     saved: bool = False
@@ -74,6 +76,11 @@ class VisitEvent:
     def finalized_as_failed(self) -> None:
         self.to_ask = True
 
+    def add_command_data(self, data: Dict[str, Any]) -> None:
+        if "settle_ms" in data:
+            self.settle_ms = (self.settle_ms or 0) + data["settle_ms"]
+        self.still_open.update(data.get("still_open", {}))
+
     def drained(self, start: float) -> None:
         self.drain_ms = ms_since(start)
 
@@ -88,6 +95,8 @@ class VisitEvent:
             value = report.get(column)
             record[column] = json.dumps(value) if value else None
         record["restarts"] = json.dumps(self.restarts) if self.restarts else None
+        still_open = {k: v for k, v in self.still_open.items() if v}
+        record["still_open"] = json.dumps(still_open) if still_open else None
         return record
 
     def send(self, sock: DataSocket, closed_on_purpose: bool) -> None:

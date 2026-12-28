@@ -22,6 +22,7 @@ from openwpm.browser_manager import (
     BrowserManager,
     BrowserManagerHandle,
     CommandSequenceOutcome,
+    _command_data,
 )
 from openwpm.command_sequence import CommandSequence
 from openwpm.commands import browser_commands
@@ -495,6 +496,11 @@ def test_what_is_left_of_a_visit_asks_for_a_restart(
     command.set_visit_browser_id(VisitId(7), BrowserId(1))
     command.execute(webdriver, MagicMock(browser_id=1), MagicMock(), MagicMock())
     assert command.restart_browser is left
+    still_open = (command._event_data or {}).get("still_open", {})
+    workers = isinstance(command, EndServiceWorkersCommand) and left
+    assert still_open.get("service_workers") == (
+        ["https://a.test"] if workers else None
+    )
 
 
 class FakeDumpCommand(DumpProfileCommand):
@@ -901,9 +907,25 @@ def test_later_answer_does_not_undo_the_restart(
     webdriver.execute_script.return_value = []  # no service workers
     command = CloseWindowsCommand(sleep=7)
     command.set_visit_browser_id(VisitId(7), BrowserId(1))
+    clock = Mock(monotonic=Mock(side_effect=itertools.count()))
+    monkeypatch.setattr(browser_commands, "time", clock)
     command.execute(webdriver, MagicMock(browser_id=1), MagicMock(), MagicMock())
     assert (settle.call_count, windows) == (2, ["a"])
     assert command.restart_browser
+    # One tick each, the missed answer included
+    assert command._event_data and command._event_data["settle_ms"] == 2000
+
+
+def test_missed_answer_drops_what_an_earlier_wait_found(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settle = Mock(side_effect=[["window"], TimeoutError])
+    monkeypatch.setattr(browser_commands, "wait_until_settled", settle)
+    command = CloseWindowsCommand(sleep=7)
+    command.set_visit_browser_id(VisitId(7), BrowserId(1))
+    for _ in range(2):
+        browser_commands._settle(command, BrowserParamsInternal(), MagicMock(), 5)
+    assert command._event_data and command._event_data["still_open"] == {"close": {}}
 
 
 @pytest.mark.parametrize(
@@ -1295,3 +1317,44 @@ def test_event_does_not_wait_for_a_stuck_storage(
         event.send(sock, closed_on_purpose=False)
         store_record.assert_called_once()
         sock.socket.close()
+
+
+class ReportThenFail(RaiseCommand):
+    def execute(self, *args: Any) -> None:
+        self._event_data = {"settle_ms": 10_000}
+        super().execute(*args)
+
+
+@pytest.mark.parametrize("still_open", [[], ["window", "request", "request"]])
+def test_event_holds_what_the_commands_saw(
+    browser: Browser, monkeypatch: pytest.MonkeyPatch, still_open: List[str]
+) -> None:
+    monkeypatch.setattr(
+        browser_commands, "wait_until_settled", Mock(return_value=still_open)
+    )
+    browser.handle.kill_browser_manager()  # The new process has to inherit the patch
+    assert browser.handle.launch_browser_manager()
+    browser.run(ReportThenFail(InstrumentBlockedError))
+
+    (event,) = visit_events(browser)
+    assert event["settle_ms"] >= 10_000, "of a failed and of a closing command"
+    expected = {"close": {"window": 1, "request": 2}} if still_open else None
+    assert json.loads(event["still_open"] or "null") == expected
+    arguments = [json.loads(row["arguments"]) for row in browser.crawl_history()]
+    assert sum("_event_data" in a for a in arguments) == 0
+
+
+@pytest.mark.parametrize(
+    "data, sent",
+    [
+        (None, None),
+        ({"settle_ms": 5, "own": 1}, {"settle_ms": 5}),
+        ({"still_open": "x"}, None),
+        ({"settle_ms": "soon"}, None),
+        ({"still_open": {"close": object()}}, None),
+    ],
+)
+def test_wrong_event_data_is_dropped(data: Any, sent: Any) -> None:
+    command = RaiseCommand(ValueError)
+    command._event_data = data
+    assert _command_data(command) == sent

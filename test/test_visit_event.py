@@ -17,6 +17,7 @@ from openwpm.task_manager import TaskManager
 from openwpm.utilities import db_utils
 
 from .conftest import FullConfig
+from .test_visit_end import pages  # noqa: F401
 from .utilities import ServerUrls
 
 Row = dict[str, Any]
@@ -116,3 +117,17 @@ def test_killed_browser(
     assert records == _rows_per_table(db, failed["visit_id"])
     assert records["http_requests"]
     assert good["failure_phase"] is None and good["restarts"] is None
+
+
+def test_endless_beacon_is_still_open(
+    default_params: FullConfig, xpi: None, pages: str  # noqa: F811
+) -> None:
+    default_params[1][0].http_instrument = True
+    sequence = CommandSequence(f"{pages}/silent-beacon")
+    sequence.get()
+    db = _crawl(default_params, [sequence])
+
+    [event] = _events(db)
+    assert event["failure_phase"] is None
+    assert json.loads(event["still_open"]) == {"close": {"beacon request": 1}}
+    assert event["settle_ms"] >= 7000, "CloseWindowsCommand waits out its limit"
