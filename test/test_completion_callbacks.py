@@ -45,6 +45,7 @@ class Crawl:
         self.process = handle.storage_controller
 
         self.manager = manager = TaskManager.__new__(TaskManager)
+        manager.tracing = None
         manager.closing = False
         manager._storage_closed = threading.Event()
         manager._lost_visits = 0
@@ -245,3 +246,41 @@ def test_close_from_callback_is_refused(tmp_path: Path) -> None:
     assert errors == ["Cannot close the TaskManager from a callback"]
     crawl.close()
     assert crawl.process.exitcode == 0
+
+
+def test_tracing_is_closed_if_the_storage_controller_cannot_be_shut_down(
+    tmp_path: Path,
+) -> None:
+    crawl = Crawl(SQLiteStorageProvider(tmp_path / "crawl-data.sqlite"))
+    crawl.manager.tracing = Mock()
+    handle = crawl.manager.storage_controller_handle
+    shutdown = handle.shutdown
+    handle.shutdown = Mock(  # type: ignore[method-assign]
+        side_effect=RuntimeError("the message")
+    )
+    try:
+        with pytest.raises(RuntimeError, match="the message"):
+            crawl.manager.close()
+        crawl.manager.tracing.close.assert_called_once_with()
+    finally:
+        shutdown()
+        crawl.manager.callback_thread.join(40)
+    assert not crawl.manager.callback_thread.is_alive()
+    assert crawl.process.exitcode == 0
+
+
+def test_tracing_is_closed_if_the_storage_controller_does_not_start(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(
+        StorageControllerHandle,
+        "launch",
+        Mock(side_effect=RuntimeError("the message")),
+    )
+    manager = TaskManager.__new__(TaskManager)
+    manager.tracing = tracing = Mock()
+    manager.logging_server = Mock()
+    provider = SQLiteStorageProvider(tmp_path / "crawl-data.sqlite")
+    with pytest.raises(RuntimeError, match="the message"):
+        manager._launch_storage_controller(provider, None)
+    tracing.close.assert_called_once_with()

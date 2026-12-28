@@ -1,6 +1,6 @@
-"""OpenTelemetry spans for a local collector.
+"""OpenTelemetry spans of visits and their commands, for a local collector.
 
-OpenTelemetry is imported lazily, as it is installed only where somebody wants
+Only the TaskManager's process exports. OpenTelemetry is imported lazily, as it is installed only where somebody wants
 traces.
 """
 
@@ -8,10 +8,12 @@ import logging
 import os
 import queue
 import threading
+import time
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Dict, Optional, Sequence
 
 from ..errors import ConfigError
+from ..types import BrowserId, VisitId
 
 TIMEOUT = 2  # seconds for an export
 CLOSE_TIMEOUT = 2  # seconds to send what is left
@@ -184,6 +186,96 @@ class Tracing:
         self.provider.add_span_processor(SimpleSpanProcessor(processed))
         self.tracer = self.provider.get_tracer("openwpm")
 
+    def visit(self, visit_id: VisitId, browser_id: BrowserId, url: str) -> "VisitTrace":
+        return VisitTrace(self.tracer, visit_id, browser_id, url)
+
     def close(self) -> None:
         """Waits at most CLOSE_TIMEOUT for the spans not sent yet"""
         self._exporter.shutdown()
+
+
+class VisitTrace:
+    """The span of a command sequence, and those of its commands and restarts"""
+
+    def __init__(
+        self, tracer: Any, visit_id: VisitId, browser_id: BrowserId, url: str
+    ) -> None:
+        from opentelemetry.context import Context
+        from opentelemetry.trace import set_span_in_context
+
+        self._tracer = tracer
+        self._ids = {"openwpm.visit_id": visit_id, "openwpm.browser_id": browser_id}
+        # An empty context: not the child of the application's current span
+        self._span = tracer.start_span(
+            "visit", context=Context(), attributes={**self._ids, "url.full": url}
+        )
+        self._context = set_span_in_context(self._span, Context())
+        self._command: Optional[Any] = None
+        self._error: Optional[str] = None
+        """of the last command that did not succeed"""
+
+    def start_command(self, name: str) -> None:
+        self._command = self._tracer.start_span(
+            name, context=self._context, attributes=self._ids
+        )
+
+    def end_command(
+        self, status: Optional[str] = None, error: Optional[str] = None
+    ) -> None:
+        """Without a status the command did not get to its end"""
+        from opentelemetry.trace import StatusCode
+
+        span, self._command = self._command, None
+        if span is None:
+            return
+        if error is not None:
+            error = error.strip()
+        if status is not None:
+            span.set_attribute("openwpm.command_status", status)
+        if status != "ok":
+            self._error = error
+            span.set_status(StatusCode.ERROR, error)
+        span.end()
+
+    def restart(self, restart: Dict[str, Any]) -> None:
+        """<restart> is the entry of visit_events.restarts that has just ended"""
+        from opentelemetry.trace import StatusCode
+
+        end = time.time_ns()
+        span = self._tracer.start_span(
+            "restart",
+            context=self._context,
+            start_time=end - restart["ms"] * 1_000_000,
+            attributes={
+                **self._ids,
+                # The span has its own duration
+                **{f"openwpm.{k}": v for k, v in restart.items() if k != "ms"},
+            },
+        )
+        if not restart["ok"]:
+            span.set_status(StatusCode.ERROR)
+        span.end(end)
+
+    def end(self, event: Dict[str, Any]) -> None:
+        """<event> is the visit_events row"""
+        from opentelemetry.trace import StatusCode
+
+        self.end_command()
+        self._span.set_attributes(
+            {
+                f"openwpm.{k}": v
+                for k, v in event.items()
+                # The span has its own times
+                if v is not None and k not in ("started_at", "duration_ms")
+            }
+        )
+        phase = event.get("failure_phase")
+        if phase is not None:
+            # For a command the detail is only its name
+            text = self._error if phase == "command" else event.get("failure_detail")
+            if text is not None:
+                text = text.strip()
+            self._span.set_status(
+                StatusCode.ERROR, ": ".join(filter(None, [phase, text]))
+            )
+        self._span.end()

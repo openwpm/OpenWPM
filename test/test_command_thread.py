@@ -157,6 +157,7 @@ class Browser:
         )
         self.task_manager = manager = TaskManager.__new__(TaskManager)
         manager.closing = False
+        manager.tracing = None
         manager.failure_count = 0
         manager.failure_limit = 5
         manager.failure_status = None

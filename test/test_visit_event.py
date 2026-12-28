@@ -17,6 +17,11 @@ from openwpm.task_manager import TaskManager
 from openwpm.utilities import db_utils
 
 from .conftest import FullConfig
+from .test_tracing import (  # noqa: F401
+    Collector,
+    attributes,
+    collector,
+)
 from .test_visit_end import pages  # noqa: F401
 from .utilities import ServerUrls
 
@@ -99,6 +104,27 @@ def test_good_visit(default_params: FullConfig, xpi: None, server: ServerUrls) -
     assert event["lost"] is None
     assert event["duration_ms"] >= event["storage_finalize_ms"]
     assert event["confirm_ms"] is not None and event["drain_ms"] is None
+
+
+def test_traced_visit(
+    default_params: FullConfig,
+    xpi: None,
+    server: ServerUrls,
+    collector: Collector,  # noqa: F811
+) -> None:
+    default_params[0].tracing = True
+    sequence = CommandSequence(f"{server.base}/simple_a.html")
+    sequence.get()
+    db = _crawl(default_params, [sequence])
+
+    [event] = _events(db)
+    assert event["failure_phase"] is None
+    query = "SELECT command, command_status, arguments FROM crawl_history"
+    history = db_utils.query_db(db, query)
+    assert {row["command_status"] for row in history} == {"ok"}
+    *commands, visit = collector.spans()
+    assert [s.name for s in commands] == [row["command"] for row in history]
+    assert attributes(visit)["openwpm.visit_id"] == event["visit_id"]
 
 
 def test_killed_browser(
