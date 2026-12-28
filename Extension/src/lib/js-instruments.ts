@@ -86,12 +86,54 @@ export interface InstrumentFailure {
   blocked: boolean;
 }
 
+/**
+ * Gives wrappers the native `length` and `name`, which the page sees as 0 and ""
+ * otherwise. Not part of getInstrumentJS, as call stacks record its line numbers
+ * and those of the code below it.
+ */
+export function getKeep() {
+  // The page can replace these later.
+  const { defineProperty, getOwnPropertyDescriptor, setPrototypeOf } = Object;
+  type Kept = { length?: PropertyDescriptor; name?: PropertyDescriptor };
+  const kept = new WeakMap<object, Kept>();
+  const get = kept.get.bind(kept);
+  const set = kept.set.bind(kept);
+
+  function read(func: object, key: keyof Kept) {
+    const descriptor = getOwnPropertyDescriptor(func, key);
+    // Without a prototype, as the page can add e.g. Object.prototype.get.
+    return descriptor && setPrototypeOf(descriptor, null);
+  }
+
+  // Reads at install time: at a get, a page's Proxy would see it.
+  function keep<T>(value: T): T {
+    if (typeof value === "function") {
+      set(value, { length: read(value, "length"), name: read(value, "name") });
+    }
+    return value;
+  }
+
+  keep.copyTo = function <T extends object>(func: object, wrapper: T) {
+    const saved = get(func);
+    // Nothing is saved for the page's own functions. Reading off a stand-in
+    // would reach the page's Object.prototype.
+    if (!saved) return wrapper;
+    if (saved.length) defineProperty(wrapper, "length", saved.length);
+    if (saved.name) defineProperty(wrapper, "name", saved.name);
+    return wrapper;
+  };
+  return keep;
+}
+
+type Keep = ReturnType<typeof getKeep>;
+
 /** Type of {@link getInstrumentJS}, used by the stringified page script. */
 export type GetInstrumentJS = typeof getInstrumentJS;
 
 export function getInstrumentJS(
   eventId: string,
   sendMessagesToLogger: SendMessagesToLogger,
+  keep: Keep,
 ) {
   /*
    * Instrumentation helpers
@@ -521,7 +563,7 @@ export function getInstrumentJS(
     func: any,
     logSettings: LogSettings,
   ) {
-    return function (this: unknown) {
+    return keep.copyTo(func, function (this: unknown) {
       const callContext = getOriginatingScriptContext(logSettings.logCallStack);
       logCall(
         objectName + "." + methodName,
@@ -531,7 +573,7 @@ export function getInstrumentJS(
       );
       // eslint-disable-next-line prefer-rest-params
       return func.apply(this, arguments);
-    };
+    });
   }
 
   // Log properties of prototypes and objects
@@ -588,7 +630,7 @@ export function getInstrumentJS(
     // Instrument data or accessor property descriptors
     const originalGetter = propDesc ? propDesc.get : undefinedPropDesc.get;
     const originalSetter = propDesc ? propDesc.set : undefinedPropDesc.set;
-    let originalValue = propDesc ? propDesc.value : undefinedPropValue;
+    let originalValue = keep(propDesc ? propDesc.value : undefinedPropValue);
 
     // We overwrite both data and accessor properties as an instrumented
     // accessor property

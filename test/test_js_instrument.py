@@ -184,6 +184,24 @@ class TestJSInstrumentByPython(OpenWPMJSTest):
         )
 
 
+class TestJSInstrumentFunctionNameAndLength(OpenWPMJSTest):
+    """The wrapper of a native function has its ``name`` and ``length``, and
+    getting a wrapper runs none of the page's code."""
+
+    JS_INSTRUMENT_SETTINGS = [{"window": ["name", "fetch"]}]
+
+    def test_name_and_length(self):
+        db = self.visit("/js_instrument/function_name_and_length.html")
+        rows = db_utils.get_javascript_entries(db, all_columns=True)
+        assert [(r["symbol"], r["operation"]) for r in rows] == [
+            ("window.fetch", "set"),
+            ("window.fetch", "set"),
+            ("window.fetch", "call"),
+            ("window.name", "set"),
+        ]
+        assert rows[-1]["value"] == "fetch,1,own,0"
+
+
 class TestJSInstrumentMockWindowProperty(OpenWPMJSTest):
     # ``[stealth]`` is SKIPPED for this class -- see the note on
     # ``OpenWPMJSTest.STEALTH_UNSUPPORTED_REASON``.

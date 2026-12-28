@@ -499,16 +499,16 @@ def _run_page(params: Tuple[ManagerParams, List[BrowserParams]], url: str) -> Pa
 # ``docs/developers/Stealth-Requirements.rst``.
 #
 # ``legacy_detectable``: True where a recorded legacy run trips the vector, so
-# ``test_legacy_detectable`` asserts it as a control; None where legacy's result
-# depends on the environment or configuration, or legacy does not touch the
-# probed member, so only the stealth direction is asserted. Never False.
+# ``test_legacy_detectable`` asserts it as a control; None where legacy passes,
+# its result depends on the environment or configuration, or it does not touch
+# the probed member, so only the stealth direction is asserted. Never False.
 # --------------------------------------------------------------------------- #
 class DetectabilityRequirement(typing.NamedTuple):
     """One D* detection vector: id, self-report key, and legacy control flag.
 
     ``legacy_detectable`` is intentionally ``Optional[bool]`` (three-state, see
     the block comment above): ``True`` asserts a legacy control, ``None`` skips
-    it as environment-dependent. It is never ``False``.
+    it. It is never ``False``.
     """
 
     req_id: str
@@ -530,12 +530,11 @@ DETECTABILITY_REQUIREMENTS: List[DetectabilityRequirement] = [
         "D8-no-prototype-pollution", "no_extra_prototype_properties", True
     ),
     # D8b: instrumented functions must report the same arity (.length) as the
-    # native function they replace. The legacy wrapper is `function () {...}`
-    # (arity 0), so e.g. getContext.length becomes 0 where native is 1 — a
-    # fingerprint; legacy_detectable=True. Stealth codegens a forwarder that
+    # native function they replace. Legacy copies the native ``length`` onto its
+    # wrapper. Stealth codegens a forwarder that
     # NATIVELY declares the same number of params, so the exported wrapper's own
     # .length matches native (makeArityForwarder in instrument.ts).
-    DetectabilityRequirement("D8b-native-fn-arity", "function_arity_native", True),
+    DetectabilityRequirement("D8b-native-fn-arity", "function_arity_native", None),
     # D8c: instrumented ACCESSORS must report the same function .name as the
     # native accessor they replace ("get userAgent" / "get name" / ...). A naive
     # computed-accessor wrapper is named the bare property, and exportFunction's

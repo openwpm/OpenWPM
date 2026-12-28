@@ -1,0 +1,27 @@
+<!doctype html>
+<script>
+  let reads = 0;
+  Object.defineProperty(Object.prototype, "get", {
+    configurable: true,
+    get: () => void reads++,
+  });
+  const { name, length } = window.fetch;
+  delete Object.prototype.get;
+  window.fetch = new Proxy(window.fetch, {
+    getOwnPropertyDescriptor(target, key) {
+      window.name; // recorded, if the instrument runs this trap
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+  });
+  window.fetch;
+  window.fetch = () => "own";
+  Object.defineProperty(Object.prototype, "name", {
+    configurable: true,
+    get: () => void reads++,
+  });
+  Object.prototype.length = 1;
+  const own = window.fetch();
+  delete Object.prototype.name;
+  delete Object.prototype.length;
+  window.name = [name, length, own, reads].join();
+</script>
