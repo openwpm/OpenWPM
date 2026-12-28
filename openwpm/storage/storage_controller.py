@@ -109,6 +109,8 @@ class _Client:
     answers: Set[Task[None]] = field(default_factory=set)
     """the ones it still waits for"""
     messages: int = 0
+    visit_id: Optional[VisitId] = None
+    """the unfinalized visit it last sent something of"""
     busy: bool = False
     """whether a message of it is being read or processed"""
     lost_message: bool = False
@@ -166,6 +168,8 @@ class StorageController:
         """Recently finalized visit_ids, oldest first, and whether that is done"""
         self._clients: Dict[str, _Client] = {}
         """Connected clients by name"""
+        self._gone: Dict[str, Optional[VisitId]] = {}
+        """The visit_id of disconnected clients, by name"""
         self._handlers: Set[Task[None]] = set()
         """Of connections. They go on after a reset, e.g. to store a visit"""
         self._confirming: Dict[VisitId, asyncio.Event] = {}
@@ -230,6 +234,7 @@ class StorageController:
             answer.cancel()
         if self._clients.get(client_name) is client:  # Not a restarted browser
             del self._clients[client_name]
+            self._gone[client_name] = client.visit_id
         if reader.exception() is None:
             self.logger.info(
                 "Terminating handler for %s, because the underlying socket closed",
@@ -294,6 +299,9 @@ class StorageController:
                 continue
 
             visit_id = VisitId(data["visit_id"])
+            # Not the late records of an earlier visit
+            if visit_id != INVALID_VISIT_ID and visit_id not in self._finalized_visits:
+                client.visit_id = visit_id
 
             if record_type == RECORD_TYPE_META:
                 await self._handle_meta(visit_id, data, client)
@@ -536,28 +544,31 @@ class StorageController:
     async def _wait_for_visit(
         self, visit_id: VisitId, browser_id: BrowserId, finalized: asyncio.Event
     ) -> VisitState:
+        name = f"Browser-{browser_id}"
         silent_checks = 0
         while not self._finalized_visits.get(visit_id):
-            browser = self._clients.get(f"Browser-{browser_id}")
+            browser = self._clients.get(name)
             if visit_id not in self._finalized_visits:
-                if browser is None:
+                # A new or restarted browser may not be registered yet
+                if browser is None and self._gone.get(name) == visit_id:
                     return VisitState.DISCONNECTED
                 if silent_checks == SILENT_CHECKS:
-                    return VisitState.SILENT
+                    return VisitState.SILENT if browser else VisitState.DISCONNECTED
             messages = browser.messages if browser else 0
             try:
                 async with asyncio.timeout(SILENT_CHECK_INTERVAL):
                     await finalized.wait()
             except TimeoutError:
-                if (
-                    browser
-                    and not browser.busy
-                    and not browser.uploads
-                    and browser.messages == messages
+                current = self._clients.get(name)
+                if current and (
+                    current is not browser
+                    or current.busy
+                    or current.uploads
+                    or current.messages != messages
                 ):
-                    silent_checks += 1
-                else:
                     silent_checks = 0
+                else:
+                    silent_checks += 1
         while late := [t for t, v in self._late_flush_tasks.items() if v == visit_id]:
             await asyncio.wait(late)
         if visit_id in self._incomplete_visits:
