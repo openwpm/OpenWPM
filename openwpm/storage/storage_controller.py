@@ -150,8 +150,8 @@ class StorageController:
         """Hashes of files that could not be stored. The extension may not send
         a file again, so any later record can refer to one."""
         self._incomplete_visits: Set[VisitId] = {INVALID_VISIT_ID}
-        """Visits already marked as incomplete. INVALID_VISIT_ID is in it so that it
-        never gets marked."""
+        """Failed visits, which are not marked as incomplete again. One without any
+        records never gets marked, and neither does INVALID_VISIT_ID."""
         self.structured_storage = structured_storage
         self.unstructured_storage = unstructured_storage
         self._last_record_received: Optional[float] = None
