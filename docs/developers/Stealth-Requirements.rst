@@ -100,7 +100,7 @@ Detectability requirements
    * - **D8b** †
      - Instrumented **functions** report the native **arity** (``.length``)
      - compare ``canvas.getContext.length`` (native ``1``) against the wrapper
-     - wrapper is ``function () {…}``, so ``.length === 0`` ❌
+     - the wrapper gets a copy of the native ``length``
      - ``makeArityForwarder`` codegens a forwarder with the native param count
      - ``function_arity_native``
    * - **D8c** †

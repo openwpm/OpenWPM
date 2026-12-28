@@ -155,9 +155,8 @@ legacy.
 Legacy's detectability ceiling is architectural
 -----------------------------------------------
 
-Most of legacy's tells yield to ordinary engineering. Wrapper arity and name can
-be copied from the native at no capture cost (PR `#1210
-<https://github.com/openwpm/OpenWPM/pull/1210>`_). Prototype pollution is an
+Most of legacy's tells yield to ordinary engineering. Wrapper arity and name are
+copied from the native at no capture cost. Prototype pollution is an
 implementation choice: hooking each inherited member once on its owning
 prototype and attributing by ``this`` removes it, at a data-layout cost
 (:ref:`legacy-detectability`). Frame coverage is more cases, each coverable.
@@ -189,7 +188,7 @@ Open work
   until then the instruments stay mutually exclusive.
 - **Overlap validation:** relax mutual exclusion to an error only for a property
   claimed by both instruments, once the footprint allows it.
-- **Shared base:** extract webdriver hiding and native ``toString``/arity from
+- **Shared base:** extract webdriver hiding and native ``toString`` from
   stealth so a legacy run stops failing the easy checks at no capture cost.
 - **Legacy record channel:** move legacy's delivery off the DOM (e.g.
   ``browser.runtime`` from the content script), so a detectable legacy run is

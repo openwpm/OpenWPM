@@ -11,6 +11,7 @@ import type {
 export function pageScript(
   getInstrumentJS: GetInstrumentJS,
   jsInstrumentationSettings: JSInstrumentRequest[],
+  keep: Parameters<GetInstrumentJS>[2],
 ) {
   // messages the injected script
   const sendMessagesToLogger = (
@@ -27,7 +28,7 @@ export function pageScript(
   const currentScript = document.currentScript as HTMLScriptElement | null;
   const eventId = currentScript?.getAttribute("data-event-id") ?? "";
   const testing = currentScript?.getAttribute("data-testing");
-  const instrumentJS = getInstrumentJS(eventId, sendMessagesToLogger);
+  const instrumentJS = getInstrumentJS(eventId, sendMessagesToLogger, keep);
   let t0 = 0;
   if (testing === "true") {
     console.log("OpenWPM: Currently testing");

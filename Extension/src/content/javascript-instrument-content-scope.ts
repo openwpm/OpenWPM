@@ -1,5 +1,6 @@
 import {
   getInstrumentJS,
+  getKeep,
   InstrumentFailure,
   JSInstrumentRequest,
 } from "../lib/js-instruments";
@@ -23,7 +24,7 @@ const jsInstrumentationSettings = ${JSON.stringify(jsInstrumentationSettings)};
 // End of custom instrumentRequests.
 
 // Start of anonymous function from javascript-instrument-page-scope.ts
-(${pageScript}(getInstrumentJS, jsInstrumentationSettings));
+(${pageScript}(getInstrumentJS, jsInstrumentationSettings, (${getKeep})()));
 // End.
 }
   `;
