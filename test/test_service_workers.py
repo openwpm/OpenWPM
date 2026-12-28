@@ -3,7 +3,7 @@
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Generator, List, Optional, Set, Tuple, Type
+from typing import Dict, Generator, List, Optional, Set, Tuple, Type
 
 import pytest
 from selenium.webdriver.support.expected_conditions import title_is
@@ -48,29 +48,38 @@ def _visit(
 class LateScriptHandler(BaseHTTPRequestHandler):
     """Sends the worker's script only once /second is requested"""
 
-    second_visit: threading.Event
+    ready_after = "fetch('%s').then(() => (document.title = 'Ready'))"
+    bodies = {
+        "/first": "<script>navigator.serviceWorker.register('/worker.js');"
+        f"{ready_after % '/registered'}</script>",
+        "/second": f"<script>{ready_after % '/started'}</script>",
+        "/worker.js": "setInterval(() => fetch('/?beat'), 100)",
+    }
+    # Answered only once the other path has been requested
+    waits_for = {
+        "/registered": "/worker.js",
+        "/worker.js": "/second",
+        "/started": "/?beat",
+    }
+    requested: Dict[str, threading.Event]
+
+    def _requested(self, path: str) -> threading.Event:
+        return self.requested.setdefault(path, threading.Event())
 
     def do_GET(self) -> None:
-        body, content_type = b"", "text/html"
-        if self.path == "/first":
-            body = b"<script>navigator.serviceWorker.register('/worker.js')</script>"
-        elif self.path == "/second":
-            self.second_visit.set()
-        elif self.path == "/worker.js":
-            self.second_visit.wait(60)
-            body, content_type = (
-                b"setInterval(() => fetch('/?beat'), 100)",
-                "text/javascript",
-            )
+        self._requested(self.path).set()
+        if self.path in self.waits_for:
+            self._requested(self.waits_for[self.path]).wait(60)
+        script = self.path == "/worker.js"
         self.send_response(200)
-        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Type", "text/javascript" if script else "text/html")
         self.end_headers()
-        self.wfile.write(body)
+        self.wfile.write(self.bodies.get(self.path, "").encode())
 
 
 @pytest.fixture
 def late_script_server() -> Generator[str, None, None]:
-    LateScriptHandler.second_visit = threading.Event()
+    LateScriptHandler.requested = {}
     with ThreadingHTTPServer(("localhost", 0), LateScriptHandler) as httpd:
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         yield f"http://localhost:{httpd.server_port}"
@@ -148,8 +157,9 @@ def test_worker_with_late_script_ends_with_the_next_visit(
 ) -> None:
     manager, db = task_manager_creator(params)
     with manager:
-        for page in ("first", "second", "third"):
-            manager.get(f"{late_script_server}/{page}", sleep=3)
+        for page in ("first", "second"):
+            manager.execute_command_sequence(_visit(f"{late_script_server}/{page}"))
+        manager.get(f"{late_script_server}/third", sleep=3)
     assert _visits_with(db, "beat") == {1}
 
 
