@@ -644,6 +644,7 @@ class TestJSInstrumentAttribution(OpenWPMJSTest):
             assert row["frame_id"] is not None
             assert row["tab_id"] == pushed["tab_id"]
             assert row["window_id"] == pushed["window_id"]
+            assert row["incognito"] == 0
             assert row["top_level_url"] == url + "?pushed"
 
     def test_records_of_popups_that_close_while_loading(self):
@@ -664,6 +665,32 @@ class TestJSInstrumentAttribution(OpenWPMJSTest):
         for row in rows:
             assert row["frame_id"] is not None
             assert row["top_level_url"] == url + "?pushed"
+
+
+class TestJSInstrumentUnknownTab(OpenWPMJSTest):
+    STEALTH_UNSUPPORTED_REASON = None
+
+    JS_INSTRUMENT_SETTINGS: List[Union[str, dict]] = [{"window": ["name"]}]
+
+    def get_config(self, data_dir):
+        manager_params, browser_params = super().get_config(data_dir)
+        browser_params[0].custom_params["pre_instrumentation_code"] = """
+            const wrap = (event, wrapper) => {
+              const addListener = event.addListener.bind(event);
+              event.addListener = (listener) => addListener(wrapper(listener));
+            };
+            wrap(browser.runtime.onMessage, (listener) => (message, { url }) =>
+              listener(message, { url }));
+            wrap(browser.stealthInstrument.onRecord, (listener) => (record) =>
+              listener({ ...record, sender: { ...record.sender, tab: null } }));
+            """
+        return manager_params, browser_params
+
+    def test_unknown_columns_are_null(self):
+        [row] = self._js_rows(self.visit("/js_instrument/lone_surrogate.html"))
+        assert row["tab_id"] is None
+        assert row["window_id"] is None
+        assert row["incognito"] is None
 
 
 class TestJSInstrumentLoneSurrogate(OpenWPMJSTest):

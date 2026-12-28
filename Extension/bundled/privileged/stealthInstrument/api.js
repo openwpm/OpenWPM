@@ -135,7 +135,7 @@ function attributeUnknown(data, senderPid) {
       .getAllBrowsingContextsInSubtree()
       .some((each) => each.currentWindowGlobal?.osPid === senderPid)
   ) {
-    return { pid: senderPid, tabId: 0, frameId: 0 };
+    return { pid: senderPid, tabId: 0, frameId: null };
   }
   return {
     pid: senderPid,
@@ -156,7 +156,7 @@ function attributeUnknown(data, senderPid) {
  * being called.
  */
 function resolveSender(data, senderPid, extension) {
-  const sender = { tab: null, frameId: 0, url: data.documentUrl };
+  const sender = { tab: null, frameId: null, url: data.documentUrl };
   try {
     let attribution = attributions.get(data.innerWindowId);
     if (!attribution) {

@@ -409,6 +409,41 @@ class CallFromFilenameOnlyScript(BaseCommand):
         time.sleep(2)
 
 
+class CallInForgottenWindow(BaseCommand):
+    """Call ``toDataURL`` in the page while the parent process does not know its
+    window and tab, as for a late record of a window that is gone."""
+
+    FORGET = """
+        const { WebNavigationFrames } = ChromeUtils.importESModule(
+            "resource://gre/modules/WebNavigationFrames.sys.mjs");
+        const { BrowsingContext, WindowGlobalParent } =
+            Cu.getGlobalForObject(WebNavigationFrames);
+        BrowsingContext.get = () => null;
+        WindowGlobalParent.getByInnerWindowId = () => null;
+    """
+
+    CALL = """
+        const script = document.createElement("script");
+        script.textContent = "document.createElement('canvas').toDataURL()";
+        document.head.append(script);
+    """
+
+    def __repr__(self) -> str:
+        return "CallInForgottenWindow"
+
+    def execute(
+        self,
+        webdriver: Firefox,
+        browser_params: BrowserParams,
+        manager_params: ManagerParamsInternal,
+        extension_socket: ClientSocket,
+    ) -> None:
+        with webdriver.context(webdriver.CONTEXT_CHROME):
+            webdriver.execute_script(self.FORGET)
+        webdriver.execute_script(self.CALL)
+        time.sleep(1)
+
+
 def _collect_results(
     params: Tuple[ManagerParams, List[BrowserParams]],
     url: str,
@@ -1390,6 +1425,25 @@ class TestStealthClosedTab:
 
 
 @pytest.mark.usefixtures("xpi", "server")
+def test_stealth_columns_of_an_unknown_window_are_null(
+    tmp_path: Path, server: ServerUrls
+) -> None:
+    db_path = tmp_path / "crawl-data.sqlite"
+    with TaskManager(
+        *_stealth_params(tmp_path), SQLiteStorageProvider(db_path), None
+    ) as manager:
+        # Without records of its own, by which the window would be known
+        cs = CommandSequence(_page_url(server, "/recursive_iframes/child1b.html"))
+        cs.get()
+        cs.append_command(CallInForgottenWindow())
+        manager.execute_command_sequence(cs)
+    assert db_utils.query_db(
+        db_path,
+        "SELECT symbol, frame_id, tab_id, window_id, incognito FROM javascript",
+        as_tuple=True,
+    ) == [("HTMLCanvasElement.toDataURL", None, None, None, None)]
+
+
 class TestStealthBrowserPages:
     """Firefox's own error pages and PDF viewer are not site activity."""
 

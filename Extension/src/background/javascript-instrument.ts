@@ -2,7 +2,8 @@ import MessageSender = browser.runtime.MessageSender;
 import { DataReceiver } from "../lib/data-receiver";
 import { incrementedEventOrdinal } from "../lib/extension-session-event-ordinal";
 import { extensionSessionUuid } from "../lib/extension-session-uuid";
-import { boolToInt, escapeString, escapeUrl } from "../lib/string-utils";
+import { escapeString, escapeUrl } from "../lib/string-utils";
+import { tabColumns } from "../lib/tabs";
 import { JavascriptOperation } from "../schema";
 import {
   InstrumentFailure,
@@ -91,12 +92,10 @@ export class JavascriptInstrument {
   ) {
     const tab = sender.tab ?? firstSender?.tab;
     const frameId = sender.frameId ?? firstSender?.frameId;
-    const update = {} as JavascriptOperation;
+    const update = tabColumns(tab) as JavascriptOperation;
     update.extension_session_uuid = extensionSessionUuid;
     update.event_ordinal = incrementedEventOrdinal();
     update.page_scoped_event_ordinal = data.ordinal;
-    update.window_id = tab?.windowId;
-    update.tab_id = tab?.id;
     update.frame_id = frameId;
     update.script_url = escapeUrl(data.scriptUrl);
     update.script_line = escapeString(data.scriptLine);
@@ -111,7 +110,6 @@ export class JavascriptInstrument {
     update.operation = escapeString(data.operation);
     update.value = escapeString(data.value);
     update.time_stamp = data.timeStamp;
-    update.incognito = boolToInt(tab?.incognito ?? false);
 
     // document_url is the current frame's document href
     // top_level_url is the top-level frame's document href
