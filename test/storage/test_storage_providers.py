@@ -1,6 +1,7 @@
 import asyncio
 import gc
 import io
+import json
 import os
 import sqlite3
 import threading
@@ -20,6 +21,7 @@ from pyarrow.parquet import ParquetDataset
 
 from openwpm.storage import arrow_storage
 from openwpm.storage.arrow_storage import ArrowProvider
+from openwpm.storage.cloud_storage import gcp_storage
 from openwpm.storage.cloud_storage.gcp_storage import (
     GcsStructuredProvider,
     GcsUnstructuredProvider,
@@ -192,11 +194,11 @@ async def test_cloud_providers_upload_a_blob_once(
     file_system = MemoryFileSystem()
     uploads = []
 
-    def open_file(path: str, mode: str) -> Any:
+    def pipe_file(path: str, value: bytes, **_: Any) -> None:
         uploads.append(path)
-        return MemoryFileSystem.open(file_system, path, mode=mode)
+        MemoryFileSystem.pipe_file(file_system, path, value)
 
-    monkeypatch.setattr(file_system, "open", open_file)
+    monkeypatch.setattr(file_system, "pipe_file", pipe_file)
     provider.file_system = file_system
     for _ in range(3):
         await provider.store_blob("hash", b"value")
@@ -272,6 +274,11 @@ class FakeGCS(gcsfs.core.GCSFileSystem):
             self.uploads.append(b"")
             location = f"{kwargs['json']['name']}#{len(self.uploads) - 1}"
             return 200, {"Location": location}, None, b""
+        if kwargs.get("uploadType") == "multipart":
+            _, metadata, content, *_ = kwargs["data"].split(b"--==0==")
+            name = json.loads(metadata.split(b"\n\n")[1])["name"]
+            self.objects[name] = content.split(b"\n\n", 1)[1][:-1]
+            return 200, {}, None, b"{}"
         name, upload = path.split("#")
         is_last = not headers["Content-Range"].endswith("/*")
         if self.failure == "chunk refused" and not is_last:
@@ -286,6 +293,23 @@ class FakeGCS(gcsfs.core.GCSFileSystem):
             self.failure = ""
             raise OSError("Connection reset by peer")
         return 200, {}, None, b"{}"
+
+
+@pytest.mark.pyonly
+@pytest.mark.parametrize(
+    "blob",
+    [b"<p>\n--==0==--\n</p>", b"", bytes(2**18), bytes(2**18 + 1)],
+    ids=["gcsfs's boundary", "empty", "one chunk", "two chunks"],
+)
+@pytest.mark.asyncio
+async def test_gcs_stores_contents_unchanged(
+    blob: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gcp_storage, "CHUNK_SIZE", 2**18)
+    provider = GcsUnstructuredProvider("project", "bucket", "blobs")
+    provider.file_system = file_system = FakeGCS("")
+    await provider.store_blob("hash", blob)
+    assert file_system.objects == {"blobs/hash": blob}
 
 
 @pytest.mark.pyonly
