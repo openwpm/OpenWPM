@@ -35,7 +35,7 @@ Map.prototype.set = function (key, value) {
   if (value?.getResponseBody) {
     requests.push([`body listener ${key}`, new WeakRef(value)]);
   }
-  if (value && Object.keys(value).join() === "type,visitId,isOpen") {
+  if (value && Object.keys(value).join() === "pending,type,isOpen") {
     requests.push([`wait for request ${key}`, new WeakRef(value)]);
   }
   return set.call(this, key, value);
