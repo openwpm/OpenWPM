@@ -1169,6 +1169,48 @@ def test_unreadable_body_keeps_response_row(
     assert (f"{server.base}/shared/service_worker.js", "<error>") in rows
 
 
+def test_cut_off_responses_recorded(
+    http_params: HttpParams, xpi: None, server: ServerUrls
+) -> None:
+    """Firefox cancels media and images that are not what they claim to be, and
+    pages cancel fetches, after the response has started"""
+    manager_params, browser_params = http_params()
+    manager_params.num_browsers = 1
+    browser_params[0].save_content = True
+    db = manager_params.data_directory / "crawl-data.sqlite"
+    manager = task_manager.TaskManager(
+        manager_params,
+        [browser_params[0]],
+        SQLiteStorageProvider(db_path=db),
+        LevelDbProvider(db_path=manager_params.data_directory / "content.ldb"),
+    )
+    manager.get(url=f"{server.base}/http_cut_off_responses.html", sleep=5)
+    manager.close()
+
+    rows = db_utils.query_db(
+        db,
+        "SELECT url, response_status, content_hash FROM http_responses "
+        "WHERE url LIKE '%/CHUNKED/%'",
+        as_tuple=True,
+    )
+    url = f"{server.base_nopath}/CHUNKED/?"
+    assert sorted(rows) == [
+        (f"{url}part=not&part=a_video", 200, None),
+        (f"{url}part=stopped&part=fetch", 200, None),
+        (f"{url}status=200&part=not&part=an_image", 200, None),
+        (f"{url}status=404&part=not&part=an_image", 404, None),
+    ]
+    blocked = "http://localhost:1/blocked"
+    assert db_utils.query_db(
+        db,
+        "SELECT new_request_url FROM http_redirects WHERE new_request_url = ?",
+        (blocked,),
+    )
+    assert not db_utils.query_db(
+        db, "SELECT * FROM http_responses WHERE url = ?", (blocked,)
+    )
+
+
 def test_cache_hits_recorded(
     http_params: HttpParams,
     task_manager_creator: TaskManagerCreator,

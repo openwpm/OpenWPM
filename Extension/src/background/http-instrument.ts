@@ -20,7 +20,7 @@ type SaveContentOption = boolean | string;
 /**
  * Note: Different parts of the desired information arrives in different events as per below:
  * request = headers in onBeforeSendHeaders + body in onBeforeRequest
- * response = headers in onCompleted + body via a onBeforeRequest filter
+ * response = headers in onCompleted (onResponseStarted if cut off) + body via a onBeforeRequest filter
  * redirect = original request headers+body, followed by a onBeforeRedirect and then a new set of request headers+body and response headers+body
  * Docs: https://developer.mozilla.org/en-US/docs/User:wbamberg/webRequest.RequestDetails
  */
@@ -77,6 +77,10 @@ const readRequestHeaders = (requestHeaders: HttpHeaders = []) => {
 export class HttpInstrument {
   private readonly dataReceiver: typeof import("../loggingdb");
   private responseBodyListeners = new Map<string, ResponseBodyListener>();
+  private startedResponses = new Map<
+    string,
+    browser.webRequest._OnResponseStartedDetails
+  >();
 
   constructor(
     dataReceiver: typeof import("../loggingdb"),
@@ -157,6 +161,7 @@ export class HttpInstrument {
       if (goesToServiceWorker(details)) {
         this.responseBodyListeners.delete(details.requestId);
       }
+      this.startedResponses.delete(details.requestId);
       trackHandler(
         this.dataReceiver,
         "onBeforeRedirect",
@@ -182,6 +187,7 @@ export class HttpInstrument {
       );
       const { visitId } = this.openRequests.get(details.requestId);
       this.responseBodyListeners.delete(details.requestId);
+      this.startedResponses.delete(details.requestId);
       trackHandler(
         this.dataReceiver,
         "onCompleted",
@@ -199,10 +205,39 @@ export class HttpInstrument {
       "responseHeaders",
     ]);
 
+    browser.webRequest.onResponseStarted.addListener(
+      (details) => {
+        // 0: none came, e.g. from a redirect to a port that Firefox blocks
+        if (!isFromExtension(details) && details.statusCode) {
+          this.startedResponses.set(details.requestId, details);
+        }
+      },
+      filter,
+      ["responseHeaders"],
+    );
+
     const onErrorOccurred = (
       details: browser.webRequest._OnErrorOccurredDetails,
     ) => {
       this.responseBodyListeners.delete(details.requestId);
+      // A response can be cut off after it started, e.g. Firefox cancels an
+      // image load whose body is no image. onCompleted never fires then.
+      const response = this.startedResponses.get(details.requestId);
+      this.startedResponses.delete(details.requestId);
+      if (response) {
+        trackHandler(
+          this.dataReceiver,
+          "onErrorOccurred",
+          this.onCompletedHandler(
+            { ...response, timeStamp: details.timeStamp },
+            undefined,
+            this.openRequests.get(details.requestId).visitId,
+            crawlID,
+            incrementedEventOrdinal(),
+            false, // The body is incomplete
+          ),
+        );
+      }
     };
     browser.webRequest.onErrorOccurred.addListener(onErrorOccurred, filter);
   }
@@ -423,7 +458,7 @@ export class HttpInstrument {
 
   // Instrument HTTP responses
   private async onCompletedHandler(
-    details: browser.webRequest._OnCompletedDetails,
+    details: browser.webRequest._OnResponseStartedDetails,
     responseBodyListener: ResponseBodyListener | undefined,
     visitId: number | null,
     crawlID: number,

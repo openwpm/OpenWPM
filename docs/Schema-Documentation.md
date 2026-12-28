@@ -77,7 +77,7 @@ update the description of the field here.
 
 ## http_responses
 
-An aborted response has no row, e.g. one still open when its tab closes. A keepalive response that completes later is in the visit of its request.
+A response that started has a row even if it was cut off, e.g. because its tab closed; `content_hash` is then NULL, as the body was never complete, and `time_stamp` is that of the error. A keepalive response that completes later is in the visit of its request.
 
 | Column Name            | Type   | nullable | Description |
 | ---------------------- | ------ | -------- | ----------- |

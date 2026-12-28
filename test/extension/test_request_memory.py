@@ -16,7 +16,7 @@ from openwpm.utilities import db_utils
 from ..conftest import FullConfig
 from ..utilities import ServerUrls
 
-# Counts the event details and body listeners of finished requests that are still
+# Counts the event details, body listeners and started responses of finished requests that are still
 # reachable.
 TRACK_REQUESTS = """
 const requests = [];
@@ -29,6 +29,9 @@ onBeforeRequest.addListener = (listener, ...rest) =>
   }, ...rest);
 const { set } = Map.prototype;
 Map.prototype.set = function (key, value) {
+  if (value?.statusLine) {
+    requests.push([`response ${key}`, new WeakRef(value)]);
+  }
   if (value?.getResponseBody) {
     requests.push([`body listener ${key}`, new WeakRef(value)]);
   }
@@ -103,6 +106,7 @@ def test_finished_requests_are_released(
     for path in (*paths, "body listener"):
         assert any(path in url for url, _ in requests), path
     assert [url for url, reachable in requests if reachable] == []
+    assert any(url.startswith("response ") for url, _ in requests)
 
     if page == "service_worker_answers.html":
         # Its second onBeforeRequest has the id of the first.
