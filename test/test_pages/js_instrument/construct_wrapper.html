@@ -1,0 +1,16 @@
+<!doctype html>
+<script>
+  class MyImage extends Image {}
+  class MyXHR extends XMLHttpRequest {}
+  const image = new Image(2, 3);
+  const mine = new MyImage();
+  const xhr = new MyXHR();
+  window.name = [
+    image instanceof Image,
+    image.width,
+    mine instanceof MyImage,
+    mine instanceof Image,
+    xhr instanceof MyXHR,
+    xhr instanceof XMLHttpRequest,
+  ].join();
+</script>

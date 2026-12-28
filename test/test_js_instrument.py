@@ -202,6 +202,22 @@ class TestJSInstrumentFunctionNameAndLength(OpenWPMJSTest):
         assert rows[-1]["value"] == 'fetch,1,own,"" 0,"" 0,0'
 
 
+class TestJSInstrumentConstructWrapper(OpenWPMJSTest):
+    """A page can use ``new`` on an instrumented native, also in a subclass."""
+
+    JS_INSTRUMENT_SETTINGS = [{"window": ["name", "Image", "XMLHttpRequest"]}]
+
+    def test_construct(self):
+        db = self.visit("/js_instrument/construct_wrapper.html")
+        rows = db_utils.get_javascript_entries(db, all_columns=True)
+        assert [r["symbol"] for r in rows if r["operation"] == "call"] == [
+            "window.Image",
+            "window.Image",
+            "window.XMLHttpRequest",
+        ]
+        assert rows[-1]["value"] == "true,2,true,true,true,true"
+
+
 class TestJSInstrumentMockWindowProperty(OpenWPMJSTest):
     # ``[stealth]`` is SKIPPED for this class -- see the note on
     # ``OpenWPMJSTest.STEALTH_UNSUPPORTED_REASON``.
