@@ -199,7 +199,7 @@ class TestJSInstrumentFunctionNameAndLength(OpenWPMJSTest):
             ("window.fetch", "call"),
             ("window.name", "set"),
         ]
-        assert rows[-1]["value"] == "fetch,1,own,0"
+        assert rows[-1]["value"] == 'fetch,1,own,"" 0,"" 0,0'
 
 
 class TestJSInstrumentMockWindowProperty(OpenWPMJSTest):
