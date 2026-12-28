@@ -149,8 +149,11 @@ async def test_leveldb(tmp_path: Path, fails: bool, cancelled: bool) -> None:
     second = asyncio.create_task(provider.flush_cache())
     await asyncio.sleep(0.1)
     assert first.done() == cancelled and not second.done()
+    # The shielded flush of a cancelled caller fails with nobody to retrieve it
+    flushes = asyncio.all_tasks() - {asyncio.current_task()}
     write.go_on.set()
     results = await asyncio.gather(first, second, return_exceptions=True)
+    await asyncio.gather(*flushes, return_exceptions=True)
     error = asyncio.CancelledError if cancelled else OSError if fails else type(None)
     assert [type(r) for r in results] == [error, type(None)]
     assert write.max_running == 1
