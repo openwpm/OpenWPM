@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import os
@@ -28,7 +29,12 @@ class SQLiteStorageProvider(StructuredStorageProvider):
         self.logger = logging.getLogger("openwpm")
 
     async def init(self) -> None:
-        self.db = sqlite3.connect(str(self.db_path))
+        # Commits run in a thread, so that a slow disk doesn't stop storage from
+        # reading. While records come in, the lock guards the connection.
+        self._lock = asyncio.Lock()
+        self.db = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        # Otherwise a big transaction is partly written before its commit
+        self.db.execute("PRAGMA cache_spill = OFF")
         self.cur = self.db.cursor()
         self._create_tables()
 
@@ -50,8 +56,16 @@ class SQLiteStorageProvider(StructuredStorageProvider):
             self._uncommitted_visits.clear()
 
     async def flush_cache(self) -> None:
+        # Shielded: the thread goes on after a cancellation, so the lock must be kept
+        await asyncio.shield(self._flush())
+
+    async def _flush(self) -> None:
+        async with self._lock:
+            await self._commit()
+
+    async def _commit(self) -> None:
         self._check_for_rollback()
-        self.db.commit()
+        await asyncio.to_thread(self.db.commit)
         self._uncommitted_visits.clear()
 
     async def store_record(
@@ -61,7 +75,6 @@ class SQLiteStorageProvider(StructuredStorageProvider):
         The storing might not happen immediately
         """
         assert self.cur is not None
-        self._check_for_rollback()
         statement, args = self._generate_insert(table=table, data=record)
         for i in range(len(args)):
             if isinstance(args[i], bytes):
@@ -70,9 +83,11 @@ class SQLiteStorageProvider(StructuredStorageProvider):
                 args[i] = str(args[i])
             elif type(args[i]) == dict:
                 args[i] = json.dumps(args[i])
-        self.cur.execute(statement, args)
-        self._uncommitted_visits.add(visit_id)
-        self._sql_counter += 1
+        async with self._lock:
+            self._check_for_rollback()
+            self.cur.execute(statement, args)
+            self._uncommitted_visits.add(visit_id)
+            self._sql_counter += 1
 
     @staticmethod
     def _generate_insert(
@@ -99,6 +114,10 @@ class SQLiteStorageProvider(StructuredStorageProvider):
     async def finalize_visit_id(
         self, visit_id: VisitId, interrupted: bool = False
     ) -> None:
+        async with self._lock:
+            await self._finalize_visit_id(visit_id, interrupted)
+
+    async def _finalize_visit_id(self, visit_id: VisitId, interrupted: bool) -> None:
         self._check_for_rollback()
         if interrupted:
             self.logger.warning("Visit with visit_id %d got interrupted", visit_id)
@@ -114,11 +133,11 @@ class SQLiteStorageProvider(StructuredStorageProvider):
         if visit_id in self._rolled_back_visits:
             self._rolled_back_visits.remove(visit_id)
             raise RuntimeError("Records were rolled back")
-        await self.flush_cache()
+        await self._commit()
 
     async def _mark_incomplete(self, visit_id: VisitId) -> None:
         self.cur.execute("INSERT INTO incomplete_visits VALUES (?)", (visit_id,))
-        await self.flush_cache()
+        await self._commit()
 
     async def shutdown(self) -> None:
         self.db.commit()

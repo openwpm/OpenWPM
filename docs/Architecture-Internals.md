@@ -111,7 +111,7 @@ unchanged; hardening (auth token / dropping dill on the wire) is tracked in
 | `BrowserManager._start_extension` | 10s | Find `OPENWPM_STARTUP_SUCCESS.txt` |
 | `BrowserManagerHandle.close_browser_manager` | 30s | Webdriver shutdown response |
 | `BrowserManagerHandle.close_browser_manager` | 30s | Browser process exit |
-| `StorageController.STATUS_TIMEOUT` | 120s | Storage status heartbeat |
+| `StorageController.STATUS_TIMEOUT` | 120s | Storage status heartbeat, and progress if its queue is full |
 | `StorageController.CONFIRM_TIMEOUT` | 300s | Answer whether a visit is saved |
 | `StorageController.SILENT_CHECK_INTERVAL` | 3 × 5s | Browser that sends nothing at the end of a visit |
 | `StorageController.BATCH_COMMIT_TIMEOUT` | 30s | Flush if idle |
