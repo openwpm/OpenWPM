@@ -116,8 +116,8 @@
 
   function describe(entry) {
     const { windowGlobal } = entry;
-    // Kept from the first time it is known: a closed tab has none.
-    entry.tab ??= tabOf(windowGlobal);
+    // A tab can move to another window. A closed one has none: keep the last.
+    entry.tab = tabOf(windowGlobal) ?? entry.tab;
     const principal = windowGlobal.documentStoragePrincipal;
     return {
       isContent:
