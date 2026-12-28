@@ -21,6 +21,13 @@ const EXTENSION_ID = "openwpm@mozilla.org";
  */
 const VERBOSE_PREF = "extensions.openwpm.stealthVerbose";
 
+/** Limits on what one tab can make a process log. */
+const MAX_REPORTS = 20;
+const MAX_REPORT_LENGTH = 1000;
+
+/** The distinct errors reported, by top browsing context id. */
+const reports = new Map();
+
 /**
  * Window globals already instrumented, keyed by the global's own `Object`
  * constructor, because `content-document-global-created` hands over the window
@@ -152,6 +159,13 @@ export class OpenWPMStealthChild extends JSWindowActorChild {
       { defineAs: "openwpmSend" },
     );
 
+    Cu.exportFunction(
+      (message, error) =>
+        reportError(realm.topBrowsingContextId, message, error),
+      sandbox,
+      { defineAs: "openwpmReportError", allowCrossOriginArguments: true },
+    );
+
     if (realmScript) {
       realmScript.executeInGlobal(sandbox);
     } else {
@@ -164,6 +178,72 @@ export class OpenWPMStealthChild extends JSWindowActorChild {
       );
     }
   }
+}
+
+/**
+ * Log an error of the realm script. Here and not there: the sandbox's `console`
+ * is the page's, which Firefox prints only together with the page's own output.
+ * Exported for the tests.
+ */
+export function reportError(tab, message, error) {
+  let texts = reports.get(tab);
+  if (!texts) {
+    texts = new Set();
+    reports.set(tab, texts);
+  }
+  if (texts.size >= MAX_REPORTS) {
+    return;
+  }
+  let text = message;
+  let stack = "";
+  if (error !== undefined) {
+    let description = "[unreadable error]";
+    try {
+      ({ description, stack } = describeError(error));
+    } catch {
+      // A dead object, whose window or sandbox is gone, or the stack limit.
+    }
+    text = text.slice(0, MAX_REPORT_LENGTH / 2) + ": " + description;
+  }
+  text = text.slice(0, MAX_REPORT_LENGTH);
+  if (texts.has(text)) {
+    return;
+  }
+  texts.add(text);
+  // Not compared: it ends in the page's frames.
+  if (stack) {
+    text = (text + "\n" + stack).slice(0, MAX_REPORT_LENGTH);
+  }
+  console.error("OpenWPM stealth: " + text);
+  if (texts.size === MAX_REPORTS) {
+    console.error("OpenWPM stealth: no further errors reported for this tab");
+  }
+}
+
+/**
+ * `error` as text, without running page code: a page may have thrown it. Reads
+ * only an Error's own strings, through Xrays, which hide the page's accessors
+ * and overrides. Exported for the tests.
+ */
+export function describeError(error) {
+  if (Object(error) !== error) {
+    return {
+      description: String(error).slice(0, MAX_REPORT_LENGTH),
+      stack: "",
+    };
+  }
+  error = Cu.unwaiveXrays(error);
+  if (!Error.isError(error)) {
+    return {
+      description: "[object " + ChromeUtils.getClassName(error, true) + "]",
+      stack: "",
+    };
+  }
+  const [name, message, stack] = ["name", "message", "stack"].map((key) => {
+    const value = error[key];
+    return typeof value === "string" ? value.slice(0, MAX_REPORT_LENGTH) : "";
+  });
+  return { description: name + ": " + message, stack };
 }
 
 /**

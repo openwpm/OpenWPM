@@ -337,7 +337,7 @@ function serializeObject(
       ? TRUNCATED
       : JSON.stringify(toPlainData(object, stringifyFunctions, state));
   } catch (error) {
-    console.log("OpenWPM: SERIALIZATION ERROR: " + error);
+    getHost().reportError("SERIALIZATION ERROR", error);
     return "SERIALIZATION ERROR: " + error;
   }
 }
@@ -495,11 +495,7 @@ function getOriginatingScriptContext(getCallStack: boolean) {
     };
     return callContext;
   } catch (e) {
-    console.log(
-      "OpenWPM: Error parsing the script context",
-      (e as Error).toString(),
-      callSite,
-    );
+    getHost().reportError("Error parsing the script context", e);
     return empty_context;
   }
 }
@@ -1272,8 +1268,8 @@ function instrument(
       // Installing an inherited property as own would change
       // hasOwnProperty/ownKeys on `pageObject`: a custom entry's `depth` must
       // land on the object that owns it.
-      console.error(
-        "OpenWPM stealth: refusing to instrument inherited property '" +
+      getHost().reportError(
+        "refusing to instrument inherited property '" +
           propertyName +
           "' as an own property — the configured `depth` resolved to an " +
           "object that does not natively own it, which would be " +
@@ -1295,8 +1291,8 @@ function instrument(
     }
     if (typeof descriptor.value === "function") {
       if (newValue !== undefined) {
-        console.error(
-          "OpenWPM stealth: refusing to overwrite method '" +
+        getHost().reportError(
+          "refusing to overwrite method '" +
             identifier +
             "' — overwrittenProperties replaces a property's value on read " +
             "and applies to accessors only.",
@@ -1305,8 +1301,8 @@ function instrument(
       }
       if (isConstructor(descriptor.value)) {
         // The forwarder cannot be constructed and has no `prototype`.
-        console.error(
-          "OpenWPM stealth: refusing to instrument constructor '" +
+        getHost().reportError(
+          "refusing to instrument constructor '" +
             identifier +
             "' — the instrumented replacement could not be called with " +
             "`new`, which would break the page. Instrument its prototype's " +
@@ -1335,8 +1331,10 @@ function instrument(
     }
     return true;
   } catch (error) {
-    console.error(error);
-    console.error((error as Error).stack);
+    getHost().reportError(
+      "could not instrument " + item.instrumentedName + "." + propertyName,
+      error,
+    );
     return false;
   }
 }
@@ -1392,8 +1390,8 @@ function mergeClaim(
     ["logCallStack", "logFunctionsAsStrings", "logFunctionGets"] as const
   ).filter((flag) => Boolean(kept[flag]) !== Boolean(added[flag]));
   if (conflicts.length) {
-    console.error(
-      "OpenWPM stealth: settings entries '" +
+    getHost().reportError(
+      "settings entries '" +
         claim.instrumentedName +
         "' and '" +
         item.instrumentedName +
@@ -1439,7 +1437,10 @@ function startInstrument(context: PageWindow) {
       }
       propertyCollection = getObjectProperties(context, item, pageObjectAt);
     } catch (err) {
-      console.error(err);
+      getHost().reportError(
+        "could not resolve settings entry '" + item.instrumentedName + "'",
+        err,
+      );
       continue;
     }
     let covered = 0;
@@ -1483,7 +1484,10 @@ function startInstrument(context: PageWindow) {
           try {
             found = findPropertyInChain(root, name);
           } catch (error) {
-            console.error(error);
+            getHost().reportError(
+              "could not overwrite " + item.instrumentedName + "." + name,
+              error,
+            );
             return;
           }
           if (
@@ -1499,8 +1503,8 @@ function startInstrument(context: PageWindow) {
             covered++;
           }
         } else {
-          console.error(
-            "Could not instrument " +
+          getHost().reportError(
+            "could not instrument " +
               item.object +
               ". Encountered undefined object.",
           );
@@ -1508,8 +1512,8 @@ function startInstrument(context: PageWindow) {
       });
     }
     if (covered === 0) {
-      console.error(
-        "OpenWPM stealth: settings entry '" +
+      getHost().reportError(
+        "settings entry '" +
           item.instrumentedName +
           "' (object '" +
           item.object +

@@ -93,7 +93,7 @@ The paper's §7 mitigations, adapted from CanvasBlocker:
    realm and is itself never patched; ``.name`` matches; and, like a native
    method, the forwarder (a method definition) is not a constructor, so
    constructors (``Image``, ``OfflineAudioContext``, ...) are never replaced: a
-   configured one is refused with a console error.
+   configured one is refused with an error in ``openwpm.log``.
 
    ``.length`` matches because ``makeArityForwarder`` (``instrument.ts``)
    codegens, via ``new Function``, a forwarder declaring the native's number of
@@ -384,7 +384,7 @@ redefines the native accessors in place. Depth counts from the instance on both
 the named-list and the instrument-everything path, so
 ``Document.prototype.cookie`` is depth 2 from ``document``. A name inherited at
 the configured depth is refused, and an entry that instruments no member is
-reported in the browser console. Because the descriptor is swapped in place,
+reported in ``openwpm.log``. Because the descriptor is swapped in place,
 with ``exportFunction`` getters/setters reporting ``[native code]``,
 ``getOwnPropertyDescriptor`` still returns a native-shaped own accessor: this is
 why instrumenting ``window.name`` is undetectable. The default instruments
