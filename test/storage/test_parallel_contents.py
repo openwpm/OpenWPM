@@ -21,7 +21,10 @@ from s3fs.errors import translate_boto_error
 from openwpm.storage import storage_controller
 from openwpm.storage.cloud_storage import gcp_storage, s3_storage
 from openwpm.storage.cloud_storage.gcp_storage import GcsUnstructuredProvider
-from openwpm.storage.cloud_storage.s3_storage import S3UnstructuredProvider
+from openwpm.storage.cloud_storage.s3_storage import (
+    S3StructuredProvider,
+    S3UnstructuredProvider,
+)
 from openwpm.storage.in_memory_storage import (
     MemoryArrowProvider,
     MemoryStructuredProvider,
@@ -342,12 +345,15 @@ def test_s3_errors(error: Exception, recovers: bool) -> None:
     assert S3UnstructuredProvider("bucket", "s3").may_recover(error) == recovers
 
 
+@pytest.mark.parametrize(
+    "provider_class", [S3StructuredProvider, S3UnstructuredProvider]
+)
 @pytest.mark.parametrize("config, expected", [(None, 120), ({"read_timeout": 9}, 9)])
 @pytest.mark.asyncio
 async def test_s3_attempt_ends_after_one_timeout(
-    config: Optional[Dict[str, int]], expected: int
+    config: Optional[Dict[str, int]], expected: int, provider_class: Any
 ) -> None:
-    provider = S3UnstructuredProvider("bucket", "s3", config_kwargs=config)
+    provider = provider_class("bucket", "s3", config_kwargs=config)
     await provider.init()
     file_system = provider.file_system
     assert file_system.config_kwargs["read_timeout"] == expected

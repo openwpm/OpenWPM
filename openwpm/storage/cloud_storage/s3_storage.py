@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from typing import Any, Set
+from typing import Any, Dict, Set
 
 import pyarrow.parquet as pq
 from botocore.exceptions import ClientError
@@ -15,8 +15,24 @@ from ..storage_providers import TableName, UnstructuredStorageProvider
 
 PASSING_STATUSES = {429, 500, 502, 503, 504, 509}
 PASSING_CODES = {"Throttling", "XAmzContentSHA256Mismatch"}  # With status 400
-# It also runs while files are uploaded. 8 at once can be too much for s3fs's 15 s
+# It also runs during an upload. On a slow line s3fs's 15 s are too short
 READ_TIMEOUT = 120  # seconds
+
+
+def _file_system(kwargs: Dict[str, Any]) -> S3FileSystem:
+    # The libraries' own 15 attempts per request would take half an hour if the
+    # server is silent
+    config = {
+        "read_timeout": READ_TIMEOUT,
+        "retries": {"total_max_attempts": 1},
+        **(kwargs.get("config_kwargs") or {}),
+    }
+    # Not shared, as a transaction applies to every user of the object
+    file_system = S3FileSystem(
+        **{**kwargs, "config_kwargs": config, "skip_instance_cache": True}
+    )
+    file_system.retries = 1
+    return file_system
 
 
 class S3StructuredProvider(ArrowProvider):
@@ -44,14 +60,14 @@ class S3StructuredProvider(ArrowProvider):
         super().__init__(compression)
         self.kwargs = kwargs
         self.base_path = f"{bucket_name}/{base_path}/{sub_dir}/{{table_name}}"
+        self._bucket_exists = False
 
     def __str__(self) -> str:
         return f"S3FS:{self.base_path.removesuffix('/{table_name}')}"
 
     async def init(self) -> None:
         await super(S3StructuredProvider, self).init()
-        # Not shared, as a transaction applies to every user of the object
-        self.file_system = S3FileSystem(**{**self.kwargs, "skip_instance_cache": True})
+        self.file_system = _file_system(self.kwargs)
 
     async def write_table(
         self, table_name: TableName, table: Table, basename_template: str
@@ -68,8 +84,10 @@ class S3StructuredProvider(ArrowProvider):
             filesystem=self.file_system,
             compression=self.compression,
             basename_template=basename_template,
+            create_dir=not self._bucket_exists,  # Its check may wait for two timeouts
         )
         self.file_system.end_transaction()
+        self._bucket_exists = True
 
 
 class S3UnstructuredProvider(UnstructuredStorageProvider):
@@ -95,16 +113,7 @@ class S3UnstructuredProvider(UnstructuredStorageProvider):
         self.logger = logging.getLogger("openwpm")
 
     async def init(self) -> None:
-        # The libraries' own 15 attempts would take half an hour with a silent server
-        config = {
-            "read_timeout": READ_TIMEOUT,
-            "retries": {"total_max_attempts": 1},
-            **(self.kwargs.get("config_kwargs") or {}),
-        }
-        self.file_system = S3FileSystem(
-            **{**self.kwargs, "config_kwargs": config, "skip_instance_cache": True}
-        )
-        self.file_system.retries = 1
+        self.file_system = _file_system(self.kwargs)
 
     async def store_blob(
         self, filename: str, blob: bytes, overwrite: bool = False

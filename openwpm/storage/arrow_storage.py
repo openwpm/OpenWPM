@@ -19,7 +19,10 @@ from .parquet_schema import PQ_SCHEMAS
 from .storage_providers import INCOMPLETE_VISITS, StructuredStorageProvider, TableName
 
 CACHE_SIZE = 500
-
+LAST_FLUSH_PAUSES = (1, 3)  # seconds between the attempts at shutdown
+# Seconds. If a file fails after a longer time, another attempt could reach
+# SHUTDOWN_TIMEOUT
+MAX_REPEATED_WRITE = 30
 
 # A string column of a batch holds at most 2 GiB, and a character has up to 4 bytes.
 MAX_BATCH_CHARACTERS = 2**29
@@ -74,6 +77,8 @@ class ArrowProvider(StructuredStorageProvider):
         self._instance_id = random.getrandbits(32)
 
         self._waiting_records = 0
+        self._write_began_at = 0.0
+        """in the event loop's time"""
 
         self.flush_events: List[asyncio.Event] = list()
         self._reported_fields: Set[Tuple[TableName, str]] = set()
@@ -234,6 +239,7 @@ class ArrowProvider(StructuredStorageProvider):
                     f"{uuid.uuid4().hex}-{{i}}.parquet",
                 )
                 del self._batches[table_name]
+            self._write_began_at = asyncio.get_running_loop().time()
             try:
                 await self.write_table(*self._unwritten_file)
             except Exception:
@@ -250,6 +256,21 @@ class ArrowProvider(StructuredStorageProvider):
         for event in self.flush_events:
             event.set()
         self.flush_events.clear()
+
+    async def flush_at_shutdown(self) -> None:
+        # Any error may pass: a 503 can appear as a refusal to create the bucket
+        now = asyncio.get_running_loop().time
+        for pause in LAST_FLUSH_PAUSES:
+            try:
+                return await self.flush_cache()
+            except Exception:
+                if now() - self._write_began_at > MAX_REPEATED_WRITE:
+                    raise
+                self.logger.warning(
+                    "Failed to store the last records, trying again", exc_info=True
+                )
+            await asyncio.sleep(pause)
+        await self.flush_cache()
 
     def _count_records(self) -> int:
         count = self._unwritten_file[1].num_rows if self._unwritten_file else 0
