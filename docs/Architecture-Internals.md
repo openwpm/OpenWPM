@@ -61,6 +61,9 @@ can still report success if the visit's end arrives after `SILENT` or `UNKNOWN`.
 A file that cannot be stored fails the browser's next visit if it arrives after the
 end of its own, because it carries no visit id.
 
+The files of a visit are stored up to 8 at a time while its records are read. A
+connection with more than 64 MB of files waiting is not read until one is stored.
+
 While `LevelDbProvider` cannot write, e.g. on a full disk, every visit that ends is
 `LOST`, also one without files.
 

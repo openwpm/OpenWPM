@@ -42,6 +42,9 @@ class LocalGzipProvider(UnstructuredStorageProvider):
     async def store_blob(
         self, filename: str, blob: bytes, overwrite: bool = False
     ) -> None:
+        await asyncio.to_thread(self._store_blob, filename, blob, overwrite)
+
+    def _store_blob(self, filename: str, blob: bytes, overwrite: bool) -> None:
         path = self.storage_path / (filename + ".zip")
         if path.exists() and not overwrite:
             self.logger.debug(

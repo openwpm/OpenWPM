@@ -111,6 +111,9 @@ class UnstructuredStorageProvider(StorageProvider):
         """Stores the given bytes under the provided filename, at the latest when
         flush_cache() is called, which happens before a visit is reported as saved.
         If flush_cache() raises, it is called again and has to write the same files.
+
+        Several files can be stored at once, but none twice at once. What can take long
+        belongs into a thread: storage reads nothing meanwhile.
         """
         pass
 

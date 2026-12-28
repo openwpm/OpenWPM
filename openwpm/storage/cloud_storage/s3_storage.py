@@ -91,6 +91,9 @@ class S3UnstructuredProvider(UnstructuredStorageProvider):
     async def store_blob(
         self, filename: str, blob: bytes, overwrite: bool = False
     ) -> None:
+        await asyncio.to_thread(self._store_blob, filename, blob, overwrite)
+
+    def _store_blob(self, filename: str, blob: bytes, overwrite: bool) -> None:
         target_path = self.base_path.format(filename=filename)
         if not overwrite and (
             filename in self.file_name_cache or self.file_system.exists(target_path)

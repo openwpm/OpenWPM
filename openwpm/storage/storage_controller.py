@@ -14,6 +14,7 @@ import traceback
 from asyncio import IncompleteReadError, Task
 from asyncio.base_events import Server
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from enum import Enum
 from types import TracebackType
@@ -51,6 +52,8 @@ SHUTDOWN_SIGNAL = "SHUTDOWN"
 BATCH_COMMIT_TIMEOUT = 30  # commit a batch if no new records for N seconds
 SHUTDOWN_TIMEOUT = 300  # seconds until an unresponsive storage process is killed
 ACCEPT_TIMEOUT = 60  # seconds to accept the clients still waiting at shutdown
+MAX_UPLOADS = 8  # files stored at once. botocore opens at most 10 connections
+MAX_UNSAVED_BYTES = 64 * 2**20  # of files per client. Above that, it isn't read
 CLOSE_TIMEOUT = 10  # seconds until a client gives up on an answer when closing
 CONFIRM_TIMEOUT = 300  # seconds to wait for the answer whether a visit is saved
 # A browser from which nothing came during so many checks in a row hangs. Counted,
@@ -93,7 +96,12 @@ class _Client:
     busy: bool = False
     """whether a message of it is being read or processed"""
     lost_message: bool = False
-    """whether one was unreadable since it last finalized a visit"""
+    """whether one was unreadable, or a file of it lost, since it last finalized a
+    visit"""
+    uploads: Set[Task[bool]] = field(default_factory=set)
+    """of the files it has sent"""
+    unsaved_bytes: int = 0
+    """in these uploads"""
 
 
 class StorageController:
@@ -151,6 +159,9 @@ class StorageController:
         self._lost_files: Set[str] = set()
         """Hashes of files that could not be stored. The extension may not send
         a file again, so any later record can refer to one."""
+        self._uploads: Dict[str, Task[bool]] = {}
+        """Files being stored, by hash. The result is whether that worked"""
+        self._upload_slots = asyncio.Semaphore(MAX_UPLOADS)
         self._incomplete_visits: Set[VisitId] = {INVALID_VISIT_ID}
         """Failed visits, which are not marked as incomplete again. One without any
         records never gets marked, and neither does INVALID_VISIT_ID."""
@@ -248,13 +259,10 @@ class StorageController:
                 content, content_hash = data
                 try:
                     content = base64.b64decode(content)
-                    await self.unstructured_storage.store_blob(
-                        filename=content_hash, blob=content
-                    )
                 except Exception:
                     self._lost_files.add(content_hash)
                     raise
-                self._lost_files.discard(content_hash)
+                await self._receive_file(content_hash, content, client)
                 continue
 
             if "visit_id" not in data:
@@ -273,6 +281,43 @@ class StorageController:
 
             table_name = TableName(record_type)
             await self.store_record(table_name, visit_id, data)
+
+    async def _receive_file(self, name: str, content: bytes, client: _Client) -> None:
+        """Returns before the file is stored"""
+        while (
+            client.uploads and client.unsaved_bytes + len(content) > MAX_UNSAVED_BYTES
+        ):
+            await asyncio.wait(client.uploads, return_when=asyncio.FIRST_COMPLETED)
+        size = 0
+        upload = self._uploads.get(name)
+        if upload is None:
+            size = len(content)
+            upload = asyncio.create_task(self._store_file(name, content))
+            self._uploads[name] = upload
+        client.uploads.add(upload)
+        client.unsaved_bytes += size
+
+        def ended(upload: Task[bool]) -> None:
+            client.uploads.discard(upload)
+            client.unsaved_bytes -= size
+            if not upload.result():
+                client.lost_message = True
+
+        upload.add_done_callback(ended)
+
+    async def _store_file(self, name: str, content: bytes) -> bool:
+        assert self.unstructured_storage is not None
+        try:
+            async with self._upload_slots:
+                await self.unstructured_storage.store_blob(filename=name, blob=content)
+        except Exception:
+            self._lost_files.add(name)
+            self.logger.error("Lost the file %s", name, exc_info=True)
+            return False
+        finally:
+            del self._uploads[name]
+        self._lost_files.discard(name)
+        return True
 
     async def store_record(
         self, table_name: TableName, visit_id: VisitId, data: Dict[str, Any]
@@ -321,12 +366,12 @@ class StorageController:
         except Exception as e:
             e.add_note(f"Lost 1 record for table {table}")
             raise
-        for key, value in record.items():
-            if (
-                key.endswith("_hash")
-                and isinstance(value, str)
-                and value in self._lost_files
-            ):
+        for key, value in list(record.items()):
+            if not key.endswith("_hash") or not isinstance(value, str):
+                continue
+            if value in self._uploads:
+                await asyncio.wait([self._uploads[value]])
+            if value in self._lost_files:
                 raise RuntimeError(f"{key} refers to the lost file {value}")
 
     async def _flush_late_records(self, visit_id: VisitId) -> None:
@@ -339,6 +384,17 @@ class StorageController:
         for i, (v, _, success) in enumerate(self.finalize_tasks):
             if v == visit_id:
                 self.finalize_tasks[i] = (v, token, success)
+
+    @staticmethod
+    async def _has_lost_messages(client: Optional[_Client]) -> bool:
+        """Whether anything was lost since the last call, once the client's files
+        are stored or lost"""
+        if client is None:
+            return False
+        if client.uploads:
+            await asyncio.wait(client.uploads)
+        lost, client.lost_message = client.lost_message, False
+        return lost
 
     async def _handle_meta(
         self, visit_id: VisitId, data: Dict[str, Any], client: Optional[_Client] = None
@@ -368,9 +424,6 @@ class StorageController:
             answer.add_done_callback(client.answers.discard)
         elif action == ACTION_TYPE_FINALIZE:
             success: bool = data["success"]
-            if client is not None and client.lost_message:
-                # A browser has one visit at a time, so it was of this one
-                success = client.lost_message = False
             # No await before the bookkeeping: a concurrent handler must see it.
             if visit_id in self._finalized_visits:
                 self.logger.warning(
@@ -378,6 +431,7 @@ class StorageController:
                     success,
                     visit_id,
                 )
+                await self._has_lost_messages(client)  # Not to blame the next visit
                 return
             self._finalized_visits[visit_id] = False
             if len(self._finalized_visits) > FINALIZED_VISIT_MEMORY:
@@ -386,6 +440,14 @@ class StorageController:
                     v for v in self._finalized_visits if v != INVALID_VISIT_ID
                 )
                 del self._finalized_visits[oldest]
+            # The entry keeps a record that arrives meanwhile from being flushed as
+            # a late one, before this finalize has its token
+            self.store_record_tasks[visit_id]
+            # A browser has one visit at a time, so they were of this one
+            if await self._has_lost_messages(client):
+                success = False
+            if not self.store_record_tasks[visit_id]:
+                del self.store_record_tasks[visit_id]
             completion_token = await self.finalize_visit_id(visit_id, success)
             self.finalize_tasks.append((visit_id, completion_token, success))
             self._finalized_visits[visit_id] = True
@@ -423,7 +485,12 @@ class StorageController:
                 async with asyncio.timeout(SILENT_CHECK_INTERVAL):
                     await finalized.wait()
             except TimeoutError:
-                if browser and not browser.busy and browser.messages == messages:
+                if (
+                    browser
+                    and not browser.busy
+                    and not browser.uploads
+                    and browser.messages == messages
+                ):
                     silent_checks += 1
                 else:
                     silent_checks = 0
@@ -558,6 +625,8 @@ class StorageController:
         self.logger.info("structured_storage is shut down")
 
         if self.unstructured_storage is not None:
+            if self._uploads:
+                await asyncio.wait(self._uploads.values())
             await self.unstructured_storage.flush_cache()
             await self.unstructured_storage.shutdown()
 
@@ -664,6 +733,10 @@ class StorageController:
         )
 
     async def _run(self) -> None:
+        # Hanging uploads must leave threads for commits and batches
+        asyncio.get_running_loop().set_default_executor(
+            ThreadPoolExecutor(2 * MAX_UPLOADS)
+        )
         try:
             server = await self._start()
         except Exception:
