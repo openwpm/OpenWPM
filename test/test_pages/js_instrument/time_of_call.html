@@ -1,0 +1,15 @@
+<!doctype html>
+<html>
+  <head>
+    <title>Writes the time to window.name and then keeps the page busy</title>
+    <script>
+      const now = Date.now;
+      window.name = now();
+      Date.now = () => 0;
+      Date.prototype.toISOString = () => "replaced";
+      window.name = now();
+      const end = now() + 1000;
+      while (now() < end);
+    </script>
+  </head>
+</html>

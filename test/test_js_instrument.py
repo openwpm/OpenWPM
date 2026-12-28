@@ -1,3 +1,5 @@
+import json
+from datetime import datetime
 from pathlib import Path
 from typing import List, Optional, Set, Tuple, Union
 from unittest.mock import MagicMock
@@ -676,6 +678,53 @@ class TestJSInstrumentLoneSurrogate(OpenWPMJSTest):
         assert [(row["operation"], row["value"]) for row in rows] == [
             ("set", "a\\ud83d")
         ]
+
+
+class TestJSInstrumentTimeOfCall(OpenWPMJSTest):
+    STEALTH_UNSUPPORTED_REASON = None
+
+    JS_INSTRUMENT_SETTINGS: List[Union[str, dict]] = [{"window": ["name"]}]
+
+    def test_time_stamp_is_the_time_of_the_call(self):
+        rows = self._js_rows(self.visit("/js_instrument/time_of_call.html"))
+        assert len(rows) == 2
+        for row in rows:
+            time_stamp = datetime.fromisoformat(row["time_stamp"]).timestamp()
+            assert abs(time_stamp - int(row["value"]) / 1000) < 0.5
+
+
+class TestJSInstrumentTimeBeforeSerialization(OpenWPMJSTest):
+    STEALTH_UNSUPPORTED_REASON = "Stealth does not call the page's toJSON."
+
+    JS_INSTRUMENT_SETTINGS: List[Union[str, dict]] = [
+        {"window": ["name", "btoa"]},
+    ]
+
+    def test_time_stamp_is_the_time_of_the_call(self):
+        rows = self._js_rows(self.visit("/js_instrument/slow_to_json.html"))
+        assert [row["operation"] for row in rows] == ["set", "call"]
+        for row in rows:
+            called = int(row["value"] or json.loads(row["arguments"])[0])
+            time_stamp = datetime.fromisoformat(row["time_stamp"]).timestamp()
+            assert abs(time_stamp - called / 1000) < 0.5
+
+
+class TestJSInstrumentForgedRecords(OpenWPMJSTest):
+    STEALTH_UNSUPPORTED_REASON = "A page cannot reach the stealth records."
+
+    JS_INSTRUMENT_SETTINGS: List[Union[str, dict]] = [{"window": ["name"]}]
+
+    def test_forged_time_is_replaced_if_invalid(self):
+        rows = self._js_rows(self.visit("/js_instrument/forged_records.html"))
+        times = {
+            row["value"]: datetime.fromisoformat(row["time_stamp"]).timestamp()
+            for row in rows
+        }
+        assert times.pop("valid time") == 10**9
+        [now] = [value for value in times if value.isdigit()]
+        assert set(times) == {"no time", "text", "out of range", now}
+        for time in times.values():
+            assert abs(time - int(now) / 1000) < 5
 
 
 class RecordSessionCommand(BaseCommand):

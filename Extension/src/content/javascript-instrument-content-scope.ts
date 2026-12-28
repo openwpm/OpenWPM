@@ -132,12 +132,17 @@ function topLevelUrl(): string | undefined {
   }
 }
 
-function emitMsg(type: string, msg: { timeStamp?: string }) {
-  msg.timeStamp = new Date().toISOString();
+/** Now, if the page has forged a record without a valid time. */
+function isoTime(milliseconds: unknown): string {
+  const time = new Date(typeof milliseconds === "number" ? milliseconds : NaN);
+  return (isNaN(time.getTime()) ? new Date() : time).toISOString();
+}
+
+function emitMsg(type: string, msg: { timeStamp: string | number }) {
   browser.runtime.sendMessage({
     namespace: "javascript-instrumentation",
     type,
-    data: msg,
+    data: { ...msg, timeStamp: isoTime(msg.timeStamp) },
     documentKey,
     topLevelUrl: topLevelUrl(),
   });
@@ -148,7 +153,7 @@ const eventId = Math.random().toString();
 // listen for messages from the script we are about to insert
 interface InstrumentMessage {
   type: string;
-  content: { timeStamp?: string };
+  content: { timeStamp: string | number };
 }
 
 document.addEventListener(eventId, (e: Event) => {

@@ -260,7 +260,7 @@ X1: legacy loses records after the hijack; stealth keeps them.
    :pyobject: TestStealthDisruption.test_x1_stealth_channel_resists_suppression
 
 X2: legacy accepts the forged ``FORGED.injectedByPage`` row; stealth rejects
-it.
+it. A forged row can carry any ``time_stamp``.
 
 .. literalinclude:: ../../test/test_stealth.py
    :language: python
