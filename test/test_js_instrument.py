@@ -1076,3 +1076,16 @@ def test_silent_extension_is_an_error(tmp_path, monkeypatch, while_browsing):
     browser_params.profile_path = tmp_path
     with pytest.raises(CommandExecutionError, match="did not answer"):
         command.execute(MagicMock(), browser_params, MagicMock(), MagicMock())
+
+
+class TestJSInstrumentNoGlobals(OpenWPMJSTest):
+    """The injected script leaves nothing behind that the page can see (#1187)."""
+
+    JS_INSTRUMENT_SETTINGS = [{"window": ["name"]}]
+
+    def test_no_globals(self):
+        db = self.visit("/js_instrument/no_globals.html")
+        rows = db_utils.get_javascript_entries(db, all_columns=True)
+        assert [r["value"] for r in rows if r["operation"] == "set"] == [
+            "false,false,undefined,undefined"
+        ]

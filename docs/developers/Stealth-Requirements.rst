@@ -62,7 +62,7 @@ Detectability requirements
      - No OpenWPM globals are leaked
      - ``typeof window.getInstrumentJS / jsInstruments /
        instrumentFingerprintingApis``
-     - legacy injects ``window.getInstrumentJS`` ❌
+     - nothing left in page global scope
      - nothing added to page global scope
      - ``no_global_leaks``
    * - **D5** †
@@ -113,7 +113,7 @@ Detectability requirements
    * - **D9** †
      - No instrument helpers leak onto the page's ``Object``
      - probe the page's own ``Object``/``Object.prototype`` for the walk helpers
-     - defines ``getPropertyDescriptor`` on the page's ``Object`` ❌
+     - helpers are local to the injected script
      - helpers live only in the instrument's sandbox compartment
      - ``no_instrument_helpers_leaked``
    * - **D11** †
@@ -133,10 +133,10 @@ Detectability requirements
 
 ``TestStealthDetectability`` asserts stealth is clean on every parametrized
 vector (the 13 D1–D9 vectors, the 16 D10 rows, D11 and D12) and, as a control, that
-legacy trips D1, D2×3, D4, D5, D8, D8b and D9 (❌ above; recorded legacy results,
+legacy trips every vector marked ❌ above (recorded legacy results,
 re-asserted every run). The other vectors are stealth-only
-(``legacy_detectable=None``): legacy's result depends on the environment or
-configuration, or legacy does not touch the probed member.
+(``legacy_detectable=None``): legacy passes them, its result depends on the
+environment or configuration, or it does not touch the probed member.
 
 .. literalinclude:: ../../test/test_stealth.py
    :language: python

@@ -55,9 +55,6 @@ Per-API tells, from wrapping in the page compartment:
 Global footprint, not tied to any wrapped API (hiding it: issue
 `#1187 <https://github.com/openwpm/OpenWPM/issues/1187>`_):
 
-- **Leaked globals** — ``window.jsInstruments``, ``instrumentFingerprintingApis``
-  and ``getInstrumentJS`` exist in no real browser. The paper found 356 sites
-  keying on them (CHEQ, reCAPTCHA, AdZouk).
 - ``navigator.webdriver === true`` — the Selenium tell.
 - **Error stacks** carry the legacy wrapper as an extra frame. It appears under
   the document's own URL, not ``moz-extension://``; the give-away is the

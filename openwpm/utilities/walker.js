@@ -12,7 +12,7 @@ const pageGlobals = (function () {
 })();
 
 function getPropertyNames(subject) {
-  // Mirror Object.getPropertyNames in lib/js-instruments.ts (~74-86):
+  // Mirror getPropertyNames in lib/js-instruments.ts:
   // own property names plus every prototype's own names up the chain.
   let props = Object.getOwnPropertyNames(subject);
   if (subject === window) {
