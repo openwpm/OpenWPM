@@ -664,6 +664,10 @@ def _settle(
     limit: float,
     may_restart: bool = True,
 ) -> None:
+    start = time.monotonic()
+    data = command._event_data = command._event_data or {"settle_ms": 0}
+    # Only the last wait counts, also if it gets no answer
+    data["still_open"] = {"close": {}}
     try:
         still_open = wait_until_settled(extension_socket, command.visit_id, limit)
     except TimeoutError:
@@ -676,6 +680,9 @@ def _settle(
         )
         command.has_missed_answer = command.restart_browser = True
         return
+    finally:
+        data["settle_ms"] += int((time.monotonic() - start) * 1000)
+    data["still_open"] = {"close": dict(Counter(still_open))}
     if still_open:
         logger.info(
             "BROWSER %i: Visit %i goes on after %.0f s with something still open: %s",
@@ -810,6 +817,8 @@ class EndServiceWorkersCommand(_SettlingCommand):
             log_step("wait for the last records of the service workers")
             _settle(self, browser_params, extension_socket, limit=5)
         if running:
+            data = self._event_data = self._event_data or {}
+            data.setdefault("still_open", {})["service_workers"] = running
             logger.warning(
                 "BROWSER %i: Service workers of %s still run %.0f s after visit %i",
                 browser_params.browser_id,

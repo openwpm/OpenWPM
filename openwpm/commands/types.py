@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from typing import Any, Dict, Optional
 
 from selenium.webdriver import Firefox
 
@@ -20,6 +21,9 @@ class BaseCommand(ABC):
     """Set by execute() to restart the browser after the visit, which still counts.
     Session cookies are lost, the rest of the profile only with reset=True. Ignored
     if execute() raises InstrumentBlockedError."""
+
+    _event_data: Optional[Dict[str, Any]] = None
+    """Internal: settle_ms and still_open for the visit_events row"""
 
     def set_visit_browser_id(self, visit_id: VisitId, browser_id: BrowserId) -> None:
         self.visit_id = visit_id

@@ -92,6 +92,26 @@ class CommandSequenceOutcome:
     """pickled with its traceback, only if failed_status is "critical"."""
 
 
+def _command_data(command: object) -> Optional[Dict[str, Any]]:
+    """What a command adds to the visit event. A wrong value must not fail it"""
+    data = getattr(command, "_event_data", None)
+    if data is None:
+        return None
+    try:
+        kept: Dict[str, Any] = {}
+        if "settle_ms" in data:
+            kept["settle_ms"] = int(data["settle_ms"])
+        if "still_open" in data:
+            kept["still_open"] = dict(data["still_open"])
+        json.dumps(kept)  # Else the status or the event could not be sent
+    except Exception:
+        logging.getLogger("openwpm").warning(
+            "Dropping the event data of %r", command, exc_info=True
+        )
+        return None
+    return kept
+
+
 class BrowserManagerHandle:
     """The BrowserManagerHandle class is responsible for holding all the
     configuration and status information on BrowserManager process
@@ -480,9 +500,9 @@ class BrowserManagerHandle:
                 # every if statement
                 command_status = "timeout"
                 pass
-            elif status == "OK":
+            elif status[0] == "OK":
                 command_status = "ok"
-            elif status == "RESTART":
+            elif status[0] == "RESTART":
                 command_status = "ok"
                 restart_after_visit = True
             elif status[0] == "CRITICAL":
@@ -519,6 +539,8 @@ class BrowserManagerHandle:
                 )
             else:
                 raise ValueError("Unknown browser status message %s" % status)
+            if status is not None and status[-1]:
+                event.add_command_data(status[-1])
 
             try:
                 self.sock.store_record(
@@ -892,6 +914,7 @@ class BrowserManager(Process):
                 "deploy_firefox directly."
             )
 
+        command: Union[ShutdownSignal, BaseCommand, None] = None
         try:
             # Start Xvfb (if necessary), webdriver, and browser
             driver, browser_profile_path, display = deploy_firefox.deploy_firefox(
@@ -919,7 +942,7 @@ class BrowserManager(Process):
                     time.sleep(0.001)
                     continue
 
-                command: Union[ShutdownSignal, BaseCommand] = self.command_queue.get()
+                command = self.command_queue.get()
 
                 if isinstance(command, ShutdownSignal):
                     driver.quit()
@@ -942,18 +965,21 @@ class BrowserManager(Process):
                         self.manager_params,
                         extension_socket,
                     )
-                    self.status_queue.put(
-                        "RESTART" if command.restart_browser else "OK"
-                    )
+                    status = "RESTART" if command.restart_browser else "OK"
+                    self.status_queue.put((status, _command_data(command)))
                 except InstrumentBlockedError as e:
-                    self.status_queue.put(("BLOCKED", describe_exception(e)))
+                    self.status_queue.put(
+                        ("BLOCKED", describe_exception(e), _command_data(command))
+                    )
                 except WebDriverException as e:
                     # We handle WebDriverExceptions separately here because they
                     # are quite common, and we often still have a handle to the
                     # browser, allowing us to run the SHUTDOWN command.
                     tb = traceback.format_exception(*sys.exc_info())
                     if "about:neterror" in tb[-1]:
-                        self.status_queue.put(("NETERROR", describe_exception(e)))
+                        self.status_queue.put(
+                            ("NETERROR", describe_exception(e), _command_data(command))
+                        )
                         continue
                     extra = parse_traceback_for_sentry(tb)
                     extra["exception"] = tb[-1]
@@ -963,7 +989,9 @@ class BrowserManager(Process):
                         exc_info=True,
                         extra=extra,
                     )
-                    self.status_queue.put(("FAILED", describe_exception(e)))
+                    self.status_queue.put(
+                        ("FAILED", describe_exception(e), _command_data(command))
+                    )
 
         except self.critical_exceptions as e:
             self.logger.error(
@@ -971,7 +999,12 @@ class BrowserManager(Process):
                 % (self.browser_params.browser_id, e.__class__.__name__)
             )
             self.status_queue.put(
-                ("CRITICAL", describe_exception(e), self._pickle_critical(e))
+                (
+                    "CRITICAL",
+                    describe_exception(e),
+                    self._pickle_critical(e),
+                    _command_data(command),
+                )
             )
         except Exception as e:
             tb = traceback.format_exception(*sys.exc_info())
@@ -983,7 +1016,8 @@ class BrowserManager(Process):
                 exc_info=True,
                 extra=extra,
             )
-            self.status_queue.put(("FAILED", describe_exception(e)))
+            data = _command_data(command)
+            self.status_queue.put(("FAILED", describe_exception(e), data))
         finally:
             if display is not None:
                 display.stop()
