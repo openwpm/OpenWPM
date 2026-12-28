@@ -29,7 +29,7 @@ class FakeProcess:
             raise self.error
         return self._name
 
-    def children(self) -> List["FakeProcess"]:
+    def children(self, recursive: bool = False) -> List["FakeProcess"]:
         return []
 
     def kill(self) -> None:
@@ -37,8 +37,11 @@ class FakeProcess:
             raise self.error
         self.killed = True
 
-    def wait(self, timeout: int) -> None:
+    def wait(self, timeout: float) -> None:
         pass
+
+    def is_running(self) -> bool:
+        return not self.killed
 
 
 @pytest.fixture

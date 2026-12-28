@@ -100,19 +100,19 @@ class Process(mp.Process):
 def kill_process_and_children(
     parent_process: psutil.Process, logger: logging.Logger, timeout: int = 20
 ) -> None:
-    """Attempts to recursively kill the entire process tree under
-    a given parent process"""
+    """Kills the whole process tree under, and including, a process"""
     try:
-        for child in parent_process.children():
-            kill_process_and_children(child, logger)
-
-        parent_process.kill()
-        parent_process.wait(timeout=timeout)
+        processes = parent_process.children(recursive=True) + [parent_process]
     except psutil.NoSuchProcess:
         logger.debug("Process %i has already exited", parent_process.pid)
-        pass
-    except psutil.TimeoutExpired:
-        logger.debug(
-            "Timeout while waiting for process %i to terminate" % parent_process.pid
-        )
-        pass
+        return
+    for process in processes:
+        try:
+            process.kill()
+        except psutil.NoSuchProcess:
+            logger.debug("Process %i has already exited", process.pid)
+    # Only wait now: a killed child of a living parent that does not reap it
+    # (geckodriver) stays a zombie, and waiting for it times out
+    _, alive = psutil.wait_procs(processes, timeout=timeout)
+    for process in alive:
+        logger.debug("Timeout while waiting for process %i to terminate", process.pid)

@@ -1,13 +1,17 @@
+import contextlib
 import io
 import logging
+import subprocess
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Iterator
 
 import multiprocess as mp
+import psutil
 import pytest
 
-from openwpm.utilities.multiprocess_utils import Process
+from openwpm.utilities.multiprocess_utils import Process, kill_process_and_children
 
 pytestmark = pytest.mark.pyonly
 
@@ -129,3 +133,33 @@ def test_locks_are_held_during_the_fork_and_released_if_it_fails(
         Process(target=int).start()
     assert available == [[False] * 3]
     assert try_locks() == [True] * 3
+
+
+def test_kill_does_not_wait_for_a_zombie_of_a_living_parent(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Like geckodriver, the parent does not reap a Firefox that dies
+    code = (
+        "import subprocess, sys, time\n"
+        "child = subprocess.Popen([sys.executable, '-c',"
+        " 'import time; time.sleep(600)'])\n"
+        "print(child.pid, flush=True)\n"
+        "time.sleep(600)\n"
+    )
+    parent = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE)
+    assert parent.stdout is not None
+    processes = [psutil.Process(parent.pid)]
+    try:
+        child_pid = int(parent.stdout.readline())
+        processes.append(psutil.Process(child_pid))
+        with caplog.at_level(logging.DEBUG):
+            kill_process_and_children(processes[0], logging.getLogger())
+        assert "Timeout while waiting" not in caplog.text
+        assert not psutil.pid_exists(child_pid)
+        assert not psutil.pid_exists(parent.pid)
+    finally:
+        for process in processes:
+            with contextlib.suppress(psutil.NoSuchProcess):
+                process.kill()
+        parent.wait()
+        parent.stdout.close()
