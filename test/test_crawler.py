@@ -227,6 +227,19 @@ def test_sigterm_does_not_interrupt_close(crawl: Crawl, moment: str) -> None:
     assert [e["relaxed"] for e in result.named("closed")] == [True]
 
 
+def test_crawl_fails_if_storage_does(crawl: Crawl) -> None:
+    result = crawl(JOB, scenario="storage_fails")
+    assert result.returncode == 1
+    assert "StorageConnectionError" in result.stderr
+
+
+def test_failing_storage_does_not_hide_an_error(crawl: Crawl) -> None:
+    result = crawl("not a job", scenario="storage_fails")
+    assert result.returncode == 1
+    assert "StorageConnectionError" in result.stderr
+    assert result.stderr.splitlines()[-1].startswith("ValueError")
+
+
 def test_sigterm_does_not_interrupt_close_after_error(crawl: Crawl) -> None:
     result = crawl("not a job", scenario="sigterm_during_close_start")
     assert result.returncode == 1
