@@ -38,7 +38,8 @@ export interface JSLogMessageContent {
   args?: string[];
   /** Stealth only; null when the receiver's interface could not be read. */
   receiver?: string | null;
-  timeStamp?: string;
+  /** Legacy: in milliseconds, until the content script formats it. */
+  timeStamp?: string | number;
 }
 
 /** An envelope queued for delivery to the background page. */
@@ -73,6 +74,7 @@ interface CallContext {
   funcName: string;
   scriptLocEval: string;
   callStack: string;
+  timeStamp: number;
 }
 
 /** Why nothing is recorded. `blocked`: by the page, as opposed to a bad request */
@@ -101,6 +103,8 @@ export function getInstrumentJS(
   let inLog = false;
   // To keep track of the original order of events
   let ordinal = 0;
+  // The page can replace it later.
+  const now = Date.now;
 
   // Options for JSOperation
   const JSOperation = {
@@ -279,6 +283,7 @@ export function getInstrumentJS(
       scriptLocEval: callContext.scriptLocEval,
       callStack: callContext.callStack,
       ordinal: ordinal++,
+      timeStamp: callContext.timeStamp,
     };
 
     try {
@@ -332,6 +337,7 @@ export function getInstrumentJS(
         scriptLocEval: callContext.scriptLocEval,
         callStack: callContext.callStack,
         ordinal: ordinal++,
+        timeStamp: callContext.timeStamp,
       };
       send("logCall", msg);
     } catch (error) {
@@ -410,7 +416,9 @@ export function getInstrumentJS(
     return first;
   }
 
-  function getOriginatingScriptContext(getCallStack = false) {
+  // To be called first: an accessor or serializeObject can run the page's code.
+  function getOriginatingScriptContext(getCallStack = false): CallContext {
+    const timeStamp = now();
     const trace = getStackTrace().trim().split("\n");
     // return a context object even if there is an error
     const empty_context = {
@@ -420,6 +428,7 @@ export function getInstrumentJS(
       funcName: "",
       scriptLocEval: "",
       callStack: "",
+      timeStamp,
     };
     if (trace.length < 4) {
       return empty_context;
@@ -466,6 +475,7 @@ export function getInstrumentJS(
         funcName,
         scriptLocEval,
         callStack: getCallStack ? trace.slice(3).join("\n").trim() : "",
+        timeStamp,
       };
       return callContext;
     } catch (e) {

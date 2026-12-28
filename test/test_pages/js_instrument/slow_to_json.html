@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+  <head>
+    <title>Passes objects that take a second to convert</title>
+    <script>
+      let called;
+      function convert() {
+        const end = Date.now() + 1000;
+        while (Date.now() < end);
+        return called;
+      }
+      const slow = { toString: convert, toJSON: convert };
+      called = Date.now();
+      window.name = slow;
+      called = Date.now();
+      btoa(slow);
+    </script>
+  </head>
+</html>
