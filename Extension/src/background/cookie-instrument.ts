@@ -1,4 +1,4 @@
-import { DataReceiver } from "../lib/data-receiver";
+import { DataReceiver, trackHandler } from "../lib/data-receiver";
 import { incrementedEventOrdinal } from "../lib/extension-session-event-ordinal";
 import { extensionSessionUuid } from "../lib/extension-session-uuid";
 import { escapeString } from "../lib/string-utils";
@@ -96,6 +96,12 @@ export class CookieInstrument {
       };
       this.dataReceiver.saveRecord("storage_changes", update);
     };
-    browser.cookies.onChanged.addListener(onChanged);
+    browser.cookies.onChanged.addListener((changeInfo) =>
+      trackHandler(
+        this.dataReceiver,
+        "cookies.onChanged",
+        onChanged(changeInfo),
+      ),
+    );
   }
 }
