@@ -82,12 +82,12 @@ def test_memory_watchdog_skips_browsers_without_geckodriver(
     huge = Mock(**{"memory_info.return_value.rss": 2**40, "children.return_value": []})
     monkeypatch.setattr(psutil, "Process", lambda pid: huge)
     manager.manager_params = Mock(memory_watchdog=True, process_watchdog=False)
-    launched = Mock(geckodriver_pid=2, browser_id=1, restart_required=False)
-    unlaunched = Mock(geckodriver_pid=None, browser_id=2, restart_required=False)
+    launched = Mock(geckodriver_pid=2, browser_id=1)
+    unlaunched = Mock(geckodriver_pid=None, browser_id=2)
     manager.browsers = [unlaunched, launched]
     manager._manager_watchdog()
-    assert launched.restart_required
-    assert not unlaunched.restart_required
+    launched.require_restart.assert_called_once_with("memory")
+    unlaunched.require_restart.assert_not_called()
 
 
 def test_memory_watchdog_survives_unreadable_process(

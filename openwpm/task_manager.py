@@ -277,7 +277,7 @@ class TaskManager:
                 ", exceeding limit of %iMB"
                 % (browser.browser_id, int(mem), BROWSER_MEMORY_LIMIT)
             )
-            browser.restart_required = True
+            browser.require_restart("memory")
 
     def _kill_orphaned_processes(self) -> None:
         """Kills browsers and displays that were not closed correctly"""

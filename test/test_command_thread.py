@@ -323,7 +323,7 @@ def test_memory_limit_does_not_fail_a_finished_visit(
 
     def exceed_limit(table: str, _: VisitId, row: Dict[str, Any]) -> None:
         if row.get("command") == command:
-            browser.handle.restart_required = True
+            browser.handle.require_restart("memory")
 
     store_record.side_effect = exceed_limit
     browser.run()
@@ -408,12 +408,18 @@ def test_failed_restart_stops_the_crawl(browser: Browser) -> None:
 
 def test_memory_limit_ends_a_running_visit(browser: Browser) -> None:
     def exceed_limit(table: str, *_: Any) -> None:
-        browser.handle.restart_required = table == "crawl_history"
+        if table == "crawl_history":
+            browser.handle.require_restart("memory")
 
     browser.task_manager.failure_count = 3
     browser.sock.store_record.side_effect = exceed_limit
     browser.run()
     assert len(browser.crawl_history()) == 1
+    (event,) = visit_events(browser)
+    assert (event["failure_phase"], event["failure_detail"]) == (
+        "task_manager",
+        "memory",
+    )
     browser.sock.finalize_visit_id.assert_called_once_with(success=False, visit_id=7)
     browser.restarts.assert_called_once_with(clear_profile=False)
     assert browser.task_manager.failure_count == 3
@@ -423,17 +429,17 @@ def test_memory_limit_of_an_idle_browser_does_not_fail_the_next_visit(
     browser: Browser,
 ) -> None:
     browser.run()
-    browser.handle.restart_required = True
+    browser.handle.require_restart("memory")
     browser.run()
     browser.sock.finalize_visit_id.assert_not_called()
-    browser.restarts.assert_called_once_with()
+    browser.restarts.assert_called_once_with(when="before")
     assert browser.crawl_history()[-1]["command"] == "FinalizeCommand"
     assert not browser.handle.restart_required
 
 
 def test_failed_restart_of_an_idle_browser_fails_the_visit(browser: Browser) -> None:
     browser.run()
-    browser.handle.restart_required = True
+    browser.handle.require_restart("memory")
     browser.restarts.side_effect = [False, False]
     browser.run()
     browser.sock.finalize_visit_id.assert_called_once_with(success=False, visit_id=7)
@@ -442,7 +448,7 @@ def test_failed_restart_of_an_idle_browser_fails_the_visit(browser: Browser) -> 
 
 def test_failure_after_an_idle_restart_fails_the_visit(browser: Browser) -> None:
     browser.run()
-    browser.handle.restart_required = True
+    browser.handle.require_restart("memory")
     browser.run(RaiseCommand(ValueError))
     browser.sock.finalize_visit_id.assert_called_once_with(success=False, visit_id=7)
     assert browser.restarts.call_count == 2
@@ -511,7 +517,7 @@ def test_dump_that_quits_firefox_runs_after_the_visit(
 
     def exceed_limit(_: str, __: VisitId, row: Dict[str, Any]) -> None:
         if over_memory_limit and row.get("command") == "FinalizeCommand":
-            browser.handle.restart_required = True
+            browser.handle.require_restart("memory")
 
     browser.sock.confirm_visit = confirm_visit
     browser.sock.store_record.side_effect = exceed_limit
@@ -1028,10 +1034,12 @@ def test_one_event_per_visit(
     elif case == "timeout":
         command_sequence.append_command(SleepCommand(), timeout=0)
     elif case == "launch":
-        browser.handle.restart_required, browser.handle.is_fresh = True, False
+        browser.handle.require_restart("memory")
+        browser.handle.is_fresh = False
         browser.deploy_error.set()
     elif case == "no_launch":
-        browser.handle.restart_required, browser.handle.is_fresh = True, False
+        browser.handle.require_restart("memory")
+        browser.handle.is_fresh = False
         failing = Mock(return_value=False)
         monkeypatch.setattr(browser.handle, "launch_browser_manager", failing)
     elif case == "storage":
@@ -1155,12 +1163,14 @@ def test_no_failure_phase_exactly_if_the_callback_gets_true(  # noqa: C901
         store_record = sock.store_record
 
         def exceed_limit(table: TableName, *args: Any) -> None:
-            handle.restart_required |= table == "crawl_history"
+            if table == "crawl_history":
+                handle.require_restart("memory")
             store_record(table, *args)
 
         monkeypatch.setattr(sock, "store_record", exceed_limit)
     elif case.startswith("launch"):
-        handle.restart_required, handle.is_fresh = True, False
+        handle.require_restart("memory")
+        handle.is_fresh = False
     if case in ("launch_raises", "restart_raises_after"):
         browser.deploy_error.set()
     elif case in ("launch", "restart_fails_after"):
@@ -1186,3 +1196,50 @@ def test_failing_event_changes_nothing(
     assert browser.task_manager.failure_count == 0
     assert browser.failure_type() is None
     assert browser.handle.browser_manager is process
+
+
+@pytest.mark.parametrize(
+    "case, restarts",
+    [
+        ("command", [("after", "command_failed", True)]),
+        ("asked", [("after", "command_asked", True)]),
+        ("reset", [("after", "reset", True)]),
+        ("unconfirmed", [("after", "unconfirmed", True)]),
+        ("thread", [("after", "thread_error", True)]),
+        ("profile_size", [("after", "profile_size", True)]),
+        ("idle", [("before", "memory", True)]),
+        ("launch", [("before", "memory", False), ("after", "memory", False)]),
+    ],
+)
+def test_event_names_the_restarts(
+    browser: Browser,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+    restarts: List[Tuple[str, str, bool]],
+) -> None:
+    commands: List[BaseCommand] = []
+    if case == "command":
+        commands = [RaiseCommand(ValueError)]
+    elif case == "asked":
+        commands = [RestartCommand()]
+    elif case == "unconfirmed":
+        browser.sock.confirm_visit.return_value = VisitState.SILENT
+    elif case == "thread":
+        commands = [UnstorableCommand(ValueError)]
+    elif case == "profile_size":
+        browser.handle.browser_params.maximum_profile_size = 1
+        monkeypatch.setattr(
+            "openwpm.browser_manager.profile_size_exceeds_max_size",
+            Mock(return_value=True),
+        )
+    elif case in ("idle", "launch"):
+        browser.handle.require_restart("memory")
+        browser.handle.is_fresh = False
+        if case == "launch":
+            browser.deploy_error.set()
+    browser.run(*commands, reset=case == "reset")
+
+    (event,) = visit_events(browser)
+    logged = json.loads(event["restarts"])
+    assert [(r["when"], r["reason"], r["ok"]) for r in logged] == restarts
+    assert all(r["ms"] >= 0 and r["attempts"] >= 1 for r in logged)
