@@ -15,13 +15,16 @@
   });
   window.fetch;
   window.fetch = () => "own";
+  const describe = (fn) => `"${fn.name}" ${fn.length}`;
+  const before = describe(window.fetch);
   Object.defineProperty(Object.prototype, "name", {
     configurable: true,
     get: () => void reads++,
   });
   Object.prototype.length = 1;
   const own = window.fetch();
+  const during = describe(window.fetch);
   delete Object.prototype.name;
   delete Object.prototype.length;
-  window.name = [name, length, own, reads].join();
+  window.name = [name, length, own, before, during, reads].join();
 </script>
