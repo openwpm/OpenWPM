@@ -262,3 +262,26 @@ fields = [
     pa.field("instance_id", pa.uint32(), nullable=False),
 ]
 PQ_SCHEMAS["dns_responses"] = pa.schema(fields)
+
+# visit_events
+fields = [
+    pa.field("visit_id", pa.int64(), nullable=False),
+    pa.field("browser_id", pa.uint32(), nullable=False),
+    pa.field("instance_id", pa.uint32(), nullable=False),
+    pa.field("started_at", pa.string()),
+    pa.field("duration_ms", pa.int64()),
+    pa.field("failure_phase", pa.string()),
+    pa.field("failure_detail", pa.string()),
+    pa.field("confirm_ms", pa.int64()),
+    pa.field("drain_ms", pa.int64()),
+    pa.field("restarts", pa.string()),
+    pa.field("settle_ms", pa.int64()),
+    pa.field("still_open", pa.string()),
+    pa.field("unfinished_handlers", pa.string()),
+    pa.field("records", pa.string()),
+    pa.field("files", pa.int64()),
+    pa.field("file_bytes", pa.int64()),
+    pa.field("lost", pa.string()),
+    pa.field("storage_finalize_ms", pa.int64()),
+]
+PQ_SCHEMAS["visit_events"] = pa.schema(fields)

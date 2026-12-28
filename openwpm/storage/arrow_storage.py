@@ -16,7 +16,12 @@ from pyarrow import Table
 from openwpm.types import VisitId
 
 from .parquet_schema import PQ_SCHEMAS
-from .storage_providers import INCOMPLETE_VISITS, StructuredStorageProvider, TableName
+from .storage_providers import (
+    INCOMPLETE_VISITS,
+    VISIT_EVENTS,
+    StructuredStorageProvider,
+    TableName,
+)
 
 CACHE_SIZE = 500
 LAST_FLUSH_PAUSES = (1, 3)  # seconds between the attempts at shutdown
@@ -147,11 +152,16 @@ class ArrowProvider(StructuredStorageProvider):
                     "Successfully created batch for table %s and "
                     "visit_id %s" % (table_name, visit_id)
                 )
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 # Bad values raise ArrowInvalid, ValueError or OverflowError,
                 # depending on the value.
                 e.add_note(f"Lost {len(data)} records for table {table_name}")
-                errors.append(e)
+                if table_name == VISIT_EVENTS:  # Must not fail the visit
+                    self.logger.error(
+                        "Lost the event of visit_id %d", visit_id, exc_info=True
+                    )
+                else:
+                    errors.append(e)
         if errors:
             raise ExceptionGroup("Could not create all record batches", errors)
 
@@ -243,11 +253,15 @@ class ArrowProvider(StructuredStorageProvider):
             try:
                 await self.write_table(*self._unwritten_file)
             except Exception:
-                self.logger.warning(
-                    "Could not store a file. %d records wait in memory",
-                    self._count_records(),
-                )
-                raise
+                table_name, table, _ = self._unwritten_file
+                if table_name != VISIT_EVENTS:
+                    self.logger.warning(
+                        "Could not store a file. %d records wait in memory",
+                        self._count_records(),
+                    )
+                    raise
+                # Kept, it would hold up all other records and completions
+                self.logger.error("Lost %d visit events", table.num_rows, exc_info=True)
             finally:
                 # Also after a failure: a crawl goes on while its store is away
                 self._waiting_records = 0

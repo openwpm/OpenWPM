@@ -14,6 +14,7 @@ from openwpm.types import VisitId
 
 TableName = NewType("TableName", str)
 INCOMPLETE_VISITS = TableName("incomplete_visits")
+VISIT_EVENTS = TableName("visit_events")
 
 
 class StorageProvider(ABC):
