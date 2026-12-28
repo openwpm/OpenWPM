@@ -693,7 +693,7 @@ class StorageController:
                 visit_id, success=visit_id == INVALID_VISIT_ID
             )
 
-        await self.structured_storage.flush_cache()
+        await self.structured_storage.flush_at_shutdown()
         completion_queue_task.cancel()
         pending = [token for _, token, _ in self.finalize_tasks if token]
         if pending:

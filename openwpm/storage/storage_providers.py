@@ -68,6 +68,10 @@ class StructuredStorageProvider(StorageProvider):
         """
         pass
 
+    async def flush_at_shutdown(self) -> None:
+        """The last flush, so no later one makes up for it if it fails"""
+        await self.flush_cache()
+
     @property
     def waiting_records(self) -> int:
         """How many records wait for a write that is running. The crawl ends if they
