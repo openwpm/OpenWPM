@@ -202,6 +202,9 @@ class VisitTrace:
     ) -> None:
         from opentelemetry.context import Context
         from opentelemetry.trace import set_span_in_context
+        from opentelemetry.trace.propagation.tracecontext import (
+            TraceContextTextMapPropagator,
+        )
 
         self._tracer = tracer
         self._ids = {"openwpm.visit_id": visit_id, "openwpm.browser_id": browser_id}
@@ -213,6 +216,9 @@ class VisitTrace:
         self._command: Optional[Any] = None
         self._error: Optional[str] = None
         """of the last command that did not succeed"""
+        carrier: Dict[str, str] = {}
+        TraceContextTextMapPropagator().inject(carrier, self._context)
+        self.traceparent: Optional[str] = carrier.get("traceparent")
 
     def start_command(self, name: str) -> None:
         self._command = self._tracer.start_span(

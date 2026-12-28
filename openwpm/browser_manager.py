@@ -113,6 +113,22 @@ def _command_data(command: object) -> Optional[Dict[str, Any]]:
     return kept
 
 
+def _arguments(command: BaseCommand) -> Dict[str, Any]:
+    """The command's attributes, which are recorded the same with tracing"""
+    return {k: v for k, v in command.__dict__.items() if k != "_traceparent"}
+
+
+class ExtensionSocket(ClientSocket):
+    """Puts the trace context of the running visit into the messages"""
+
+    traceparent: Optional[str] = None
+
+    def send(self, msg: Any) -> None:
+        if self.traceparent and isinstance(msg, dict):
+            msg = {**msg, "traceparent": self.traceparent}
+        super().send(msg)
+
+
 class BrowserManagerHandle:
     """The BrowserManagerHandle class is responsible for holding all the
     configuration and status information on BrowserManager process
@@ -487,6 +503,7 @@ class BrowserManagerHandle:
                 self.require_restart("browser_quit")  # What follows quits Firefox
             command.set_visit_browser_id(visit_id, self.browser_id)
             command.set_start_time(time.time())
+            command._traceparent = trace.traceparent if trace else None
             if trace:
                 trace.start_command(type(command).__name__)
 
@@ -566,7 +583,7 @@ class BrowserManagerHandle:
                         "visit_id": visit_id,
                         "command": type(command).__name__,
                         "arguments": json.dumps(
-                            command.__dict__, default=lambda x: repr(x)
+                            _arguments(command), default=lambda x: repr(x)
                         ).encode("utf-8"),
                         "retry_number": command_sequence.retry_number,
                         "command_status": command_status,
@@ -877,7 +894,7 @@ class BrowserManager(Process):
         if self.manager_params.testing:
             self.critical_exceptions += (AssertionError,)
 
-    def _start_extension(self, browser_profile_path: Path) -> ClientSocket:
+    def _start_extension(self, browser_profile_path: Path) -> ExtensionSocket:
         """Start up the extension
         Blocks until the extension has fully started up
         """
@@ -909,7 +926,7 @@ class BrowserManager(Process):
             "BROWSER %i: Connecting to extension on port %i"
             % (self.browser_params.browser_id, port)
         )
-        extension_socket = ClientSocket(serialization="json")
+        extension_socket = ExtensionSocket(serialization="json")
         extension_socket.connect("127.0.0.1", int(port))
 
         success_filename = browser_profile_path / "OPENWPM_STARTUP_SUCCESS.txt"
@@ -992,6 +1009,7 @@ class BrowserManager(Process):
                 # attempts to perform an action and return an OK signal
                 # if command fails for whatever reason, tell the TaskManager to
                 # kill and restart its worker processes
+                extension_socket.traceparent = command._traceparent
                 try:
                     command.execute(
                         driver,

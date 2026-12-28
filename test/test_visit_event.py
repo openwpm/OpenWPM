@@ -122,6 +122,7 @@ def test_traced_visit(
     query = "SELECT command, command_status, arguments FROM crawl_history"
     history = db_utils.query_db(db, query)
     assert {row["command_status"] for row in history} == {"ok"}
+    assert not any("traceparent" in str(row["arguments"]) for row in history)
     *commands, visit = collector.spans()
     assert [s.name for s in commands] == [row["command"] for row in history]
     assert attributes(visit)["openwpm.visit_id"] == event["visit_id"]
