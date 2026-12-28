@@ -81,6 +81,7 @@ export interface InstrumentFailure {
 export function getKeep() {
   // The page can replace these later.
   const { defineProperty, getOwnPropertyDescriptor, setPrototypeOf } = Object;
+  const { construct } = Reflect;
   type Kept = { length?: PropertyDescriptor; name?: PropertyDescriptor };
   const kept = new WeakMap<object, Kept>();
   const get = kept.get.bind(kept);
@@ -99,6 +100,15 @@ export function getKeep() {
     }
     return value;
   }
+
+  // With `new`, a native has to be constructed, as e.g. Image throws otherwise.
+  // The page's own functions are applied either way.
+  type Callee = { apply(self: unknown, args: ArrayLike<unknown>): unknown };
+  type Class = new () => unknown;
+  keep.callee = (func: Callee & Class, newTarget: unknown): Callee =>
+    newTarget && get(func)
+      ? { apply: (_, args) => construct(func, args as [], newTarget as Class) }
+      : func;
 
   keep.copyTo = function <T extends object>(func: object, wrapper: T) {
     const saved = get(func);
@@ -547,10 +557,10 @@ export function getInstrumentJS(
   function instrumentFunction(
     objectName: string,
     methodName: string,
-    func: any,
+    original: any,
     logSettings: LogSettings,
   ) {
-    return keep.copyTo(func, function (this: unknown) {
+    return keep.copyTo(original, function (this: unknown) {
       const callContext = getOriginatingScriptContext(logSettings.logCallStack);
       logCall(
         objectName + "." + methodName,
@@ -558,8 +568,8 @@ export function getInstrumentJS(
         callContext,
         logSettings,
       );
-      // eslint-disable-next-line prefer-rest-params
-      return func.apply(this, arguments);
+      const func = keep.callee(original, new.target);
+      return func.apply(this, arguments); // eslint-disable-line prefer-rest-params
     });
   }
 
