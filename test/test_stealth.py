@@ -96,6 +96,7 @@ DEAD_REALM_PAGE = "/stealth_dead_realm.html"
 TAB_CLOSED_PAGE = "/stealth_tab_closed.html"
 ERROR_FRAME_PAGE = "/stealth_error_frame.html"
 IMAGE_FRAME_PAGE = "/stealth_image_frame.html"
+FRAME_POSITIONS_PAGE = "/stealth_frame_positions.html"
 PDF_FRAME_PAGE = "/stealth_pdf_frame.html"
 SANDBOXED_FRAME_PAGE = "/stealth_sandboxed_frame.html"
 WINDOW_NAME_PAGE = "/stealth_window_name.html"
@@ -1427,7 +1428,6 @@ class TestStealthBrowserPages:
                 "dom.security.https_only_mode": True,
                 "network.dns.localDomains": "insecure.test",
                 "extensions.openwpm.stealthVerbose": True,
-                "devtools.console.stdout.content": True,
             }
         )
         _run_page(params, f"http://insecure.test:{server.port}/test_pages{COOKIE_PAGE}")
@@ -1436,19 +1436,86 @@ class TestStealthBrowserPages:
         assert "realm instrumented url=about:httpsonlyerror" not in log
 
 
-@pytest.mark.usefixtures("xpi", "server")
-class TestStealthConsole:
-    """The default surface logs no error about members a document cannot have."""
+class DescribeHostileErrors(BaseCommand):
+    """Have the privileged code describe what a page can throw.
 
-    @staticmethod
-    def _params(data_dir: Path) -> Tuple[ManagerParams, List[BrowserParams]]:
-        params = _stealth_params(data_dir)
-        params[1][0].prefs["devtools.console.stdout.content"] = True
-        return params
+    Called directly: no page is known to get its own object thrown into the
+    instrument.
+    """
+
+    def __init__(self, out: Path) -> None:
+        self.out = out
+
+    def __repr__(self) -> str:
+        return "DescribeHostileErrors"
+
+    def execute(
+        self,
+        webdriver: Firefox,
+        browser_params: BrowserParams,
+        manager_params: ManagerParamsInternal,
+        extension_socket: ClientSocket,
+    ) -> None:
+        with webdriver.context(webdriver.CONTEXT_CHROME):
+            result = webdriver.execute_script(r"""
+                const { describeError, reportError } = ChromeUtils.importESModule(
+                  "resource://openwpm/privileged/stealthInstrument/OpenWPMStealthChild.sys.mjs");
+                const page = Cu.Sandbox("https://hostile.example");
+                const thrown = Cu.evalInSandbox(`
+                  var ran = [];
+                  const run = (name) => function () { ran.push(name); return name; };
+                  const hostile = (object) => {
+                    for (const key of ["name", "message", "stack", "constructor", Symbol.toStringTag])
+                      Object.defineProperty(object, key, { get: run("get " + String(key)) });
+                    for (const key of ["toString", "toSource", "valueOf", "toJSON", Symbol.toPrimitive])
+                      Object.defineProperty(object, key, { value: run(String(key)) });
+                    return object;
+                  };
+                  const traps = new Proxy({}, {
+                    get: (_, trap) => (...args) => { ran.push(trap); return Reflect[trap](...args); },
+                  });
+                  class Subclass extends Error {}
+                  hostile(Subclass.prototype);
+                  ({
+                    plain: new TypeError("plain"),
+                    long: new Error("x".repeat(1e6)),
+                    getters: hostile(new Error("hidden")),
+                    subclass: new Subclass("subclass"),
+                    proxy: new Proxy(new Error("proxy"), traps),
+                    object: hostile({}),
+                    function: hostile(function () {}),
+                    symbol: Symbol("s"),
+                    undefined,
+                  })`, page);
+                const texts = {};
+                for (const key of Object.keys(thrown.wrappedJSObject)) {
+                  // As the instrument can hold it: waived or not.
+                  const waived = thrown.wrappedJSObject[key];
+                  const describe = (error) => Object.values(describeError(error)).join("|");
+                  texts[key] = describe(waived);
+                  if (describe(Cu.unwaiveXrays(waived)) !== texts[key]) {
+                    texts[key] = "differs without the waiver";
+                  }
+                }
+                const ran = [...page.ran];
+                String(thrown.wrappedJSObject.object);
+                const gone = Cu.Sandbox("https://hostile.example");
+                const dead = Cu.evalInSandbox("new Error('dead')", gone);
+                Cu.nukeSandbox(gone);
+                reportError(0, "of a dead object", dead);
+                return { texts, ran, control: page.ran.slice(ran.length).join() };
+                """)
+        self.out.write_text(json.dumps(result))
+
+
+@pytest.mark.usefixtures("xpi", "server")
+class TestStealthErrorReports:
+    """The instrument's errors reach openwpm.log; the default surface logs none
+    about members a document cannot have."""
 
     def test_insecure_context(self, tmp_path: Path, server: ServerUrls) -> None:
         """AudioWorkletNode exists in secure contexts only."""
-        params = self._params(tmp_path)
+        params = _stealth_params(tmp_path)
         params[1][0].prefs["network.dns.localDomains"] = "insecure.test"
         db_path = _run_page(
             params, f"http://insecure.test:{server.port}/test_pages{COOKIE_PAGE}"
@@ -1459,17 +1526,81 @@ class TestStealthConsole:
     def test_missing_object_is_reported_in_a_secure_context(
         self, tmp_path: Path, server: ServerUrls
     ) -> None:
-        params = self._params(tmp_path)
+        params = _stealth_params(tmp_path)
         entry = {**ATTRIBUTION_STEALTH_SETTINGS[0], "object": "NoSuchInterface"}
         params[1][0].stealth_js_instrument_settings = [entry]
         _run_page(params, _page_url(server, COOKIE_PAGE))
         assert "Object NoSuchInterface was undefined" in params[0].log_path.read_text()
 
+    @staticmethod
+    def _reports(params: Tuple[ManagerParams, List[BrowserParams]]) -> List[str]:
+        log = params[0].log_path.read_text()
+        return [line for line in log.splitlines() if "OpenWPM stealth: " in line]
+
+    def test_repeated_error_is_reported_once(
+        self, tmp_path: Path, server: ServerUrls
+    ) -> None:
+        """Though its stack ends in another page frame for each of 25 frames."""
+        params = _stealth_params(tmp_path)
+        entry = {**ATTRIBUTION_STEALTH_SETTINGS[0], "object": "NoSuchInterface"}
+        params[1][0].stealth_js_instrument_settings = [entry]
+        _run_page(params, _page_url(server, FRAME_POSITIONS_PAGE))
+        (report,) = self._reports(params)
+        assert "Object NoSuchInterface was undefined" in report
+        assert "realm.js" in report
+
+    def test_reports_are_limited(self, tmp_path: Path, server: ServerUrls) -> None:
+        """Per tab, so the page's frame adds none."""
+        params = _stealth_params(tmp_path)
+        params[1][0].stealth_js_instrument_settings = [
+            {
+                **ATTRIBUTION_STEALTH_SETTINGS[0],
+                "object": "NoSuchInterface",
+                "instrumentedName": f"{i}" + "x" * 5000,
+            }
+            for i in range(30)
+        ]
+        _run_page(params, _page_url(server, IMAGE_FRAME_PAGE))
+        reports = self._reports(params)
+        assert len(reports) == 21
+        assert "no further errors" in reports[-1]
+        assert max(map(len, reports)) < 1300
+
+    def test_describing_an_error_runs_no_page_code(self, tmp_path: Path) -> None:
+        params = _stealth_params(tmp_path)
+        out = tmp_path / "described.json"
+        manager = TaskManager(
+            *params, SQLiteStorageProvider(tmp_path / "crawl-data.sqlite"), None
+        )
+        cs = CommandSequence("about:blank")
+        cs.append_command(DescribeHostileErrors(out))
+        manager.execute_command_sequence(cs)
+        manager.close()
+        result = json.loads(out.read_text())
+        assert result["ran"] == []
+        assert result["control"] == "Symbol(Symbol.toPrimitive)"
+        assert (
+            "OpenWPM stealth: of a dead object: [unreadable error]"
+            in params[0].log_path.read_text()
+        )
+        texts = result["texts"]
+        assert texts.pop("plain").startswith("TypeError: plain|")
+        assert len(texts.pop("long")) < 2100
+        for name in ("getters", "subclass"):
+            assert texts.pop(name).startswith("Error: ")
+        assert texts == {
+            "proxy": "[object Proxy]|",
+            "object": "[object Object]|",
+            "function": "[object Function]|",
+            "symbol": "Symbol(s)|",
+            "undefined": "undefined|",
+        }
+
     def test_inaccessible_object_does_not_stop_later_entries(
         self, tmp_path: Path, server: ServerUrls
     ) -> None:
         """Reading localStorage throws a SecurityError in a sandboxed frame."""
-        params = self._params(tmp_path)
+        params = _stealth_params(tmp_path)
         params[1][0].prefs["network.dns.localDomains"] = "insecure.test"
         canvas = ATTRIBUTION_STEALTH_SETTINGS[0]
         params[1][0].stealth_js_instrument_settings = [
@@ -1484,7 +1615,7 @@ class TestStealthConsole:
 
     def test_image_document(self, tmp_path: Path, server: ServerUrls) -> None:
         """An image document has one more prototype than an HTML document."""
-        params = self._params(tmp_path)
+        params = _stealth_params(tmp_path)
         db_path = _run_page(params, _page_url(server, IMAGE_FRAME_PAGE))
         rows = db_utils.query_db(
             db_path,

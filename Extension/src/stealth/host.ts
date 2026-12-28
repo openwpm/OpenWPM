@@ -9,6 +9,9 @@ export interface StealthHost {
   /** Deliver one instrumentation record to the collector. */
   send(type: string, data: any): void;
 
+  /** Log a failure of the instrument, out of the page's sight. Never throws. */
+  reportError(message: string, error?: unknown): void;
+
   /**
    * ``Function.prototype.call`` bound to the page native ``original``, owned by
    * a compartment whose wrappers survive the native's window.

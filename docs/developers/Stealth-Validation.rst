@@ -224,7 +224,7 @@ as it does not depend on knowing in advance what a page might look at.
        ``test_entries_sharing_a_prototype_all_take_effect``,
        ``test_instance_rooted_entry_counts_depth_from_the_instance``,
        ``test_overwritten_method_is_refused``
-     - An entry that instruments no member is reported in the browser console,
+     - An entry that instruments no member is reported in ``openwpm.log``,
        not raised
 
 6. Migrating from legacy changes what a study measures

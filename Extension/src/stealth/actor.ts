@@ -13,10 +13,19 @@ import { StealthJSInstrumentSettings } from "../types/stealth_js_instrument_sett
 
 // Defined on the sandbox by the actor child before this script is loaded.
 declare const openwpmSend: (type: string, payload: string) => void;
+declare const openwpmReportError: (message: string, error?: unknown) => void;
 declare const openwpmSettings: string;
 declare const openwpmPin: (original: unknown) => unknown;
 declare const openwpmIsPinnerError: (error: unknown) => boolean;
 declare const openwpmIsProxy: (value: object) => boolean;
+
+function reportError(message: string, error?: unknown): void {
+  try {
+    openwpmReportError(message, error);
+  } catch {
+    // Near the stack limit the call itself can throw.
+  }
+}
 
 function parseSettings(): StealthJSInstrumentSettings | undefined {
   if (typeof openwpmSettings !== "string" || !openwpmSettings) {
@@ -25,7 +34,7 @@ function parseSettings(): StealthJSInstrumentSettings | undefined {
   try {
     return JSON.parse(openwpmSettings);
   } catch (error) {
-    console.error("OpenWPM: unparseable stealth settings", error);
+    reportError("unparseable settings", error);
     return undefined;
   }
 }
@@ -38,11 +47,12 @@ setHost({
     try {
       payload = JSON.stringify(data);
     } catch (error) {
-      console.error("OpenWPM: unserialisable stealth record", error);
+      reportError("unserialisable record", error);
       return;
     }
     openwpmSend(type, payload);
   },
+  reportError,
   pinNative: (original: unknown) => openwpmPin(original),
   isPinnerError: (error: unknown) => openwpmIsPinnerError(error),
   isProxy: (value: object) => openwpmIsProxy(value),
@@ -56,9 +66,5 @@ setHost({
 try {
   startInstrument((globalThis as any).window);
 } catch (error) {
-  console.error(
-    "OpenWPM: stealth instrumentation failed",
-    error,
-    (error as Error | null | undefined)?.stack,
-  );
+  reportError("instrumentation failed", error);
 }
