@@ -46,6 +46,27 @@ def generate_test_values() -> dt_test_values:
         "site_rank": random.randint(0, 2**31 - 1),
     }
     test_values[TableName("site_visits")] = fields
+    # visit_events
+    fields = {
+        "visit_id": random.randint(0, 2**63 - 1),
+        "browser_id": random.randint(0, 2**31 - 1),
+        "started_at": random_word(12),
+        "duration_ms": random.randint(0, 2**63 - 1),
+        "failure_phase": random_word(12),
+        "failure_detail": random_word(12),
+        "confirm_ms": random.randint(0, 2**63 - 1),
+        "drain_ms": random.randint(0, 2**63 - 1),
+        "restarts": random_word(12),
+        "settle_ms": random.randint(0, 2**63 - 1),
+        "still_open": random_word(12),
+        "unfinished_handlers": random_word(12),
+        "records": random_word(12),
+        "files": random.randint(0, 2**63 - 1),
+        "file_bytes": random.randint(0, 2**63 - 1),
+        "lost": random_word(12),
+        "storage_finalize_ms": random.randint(0, 2**63 - 1),
+    }
+    test_values[TableName("visit_events")] = fields
     # crawl_history
     fields = {
         "browser_id": random.randint(0, 2**31 - 1),

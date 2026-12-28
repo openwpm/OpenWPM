@@ -11,6 +11,7 @@
   - [navigations](#navigations)
   - [callstacks](#callstacks)
   - [incomplete_visits](#incomplete_visits)
+  - [visit_events](#visit_events)
 
 This is an overview of all tables currently existing in OpenWPM. Over time we want to add
 a description for all fields and tables here.
@@ -233,3 +234,31 @@ If the disk is full, a visit may be missing here although its callback got `Fals
 | ----------- | ------ | -------- | ----------- |
 | visit_id    | int64  | False    |             |
 | instance_id | uint32 | False    |
+
+## visit_events
+
+How each visit went, one row per visit. Join it to `site_visits` on `visit_id`;
+a visit without a row was cut off, or was crawled by a version without this
+table. Columns that nothing fills yet are NULL.
+Losing a row does not make its visit incomplete.
+
+| Column Name         | Type   | nullable | Description                                                                       |
+| ------------------- | ------ | -------- | --------------------------------------------------------------------------------- |
+| visit_id            | int64  | False    |                                                                                   |
+| browser_id          | uint32 | False    |                                                                                   |
+| instance_id         | uint32 | False    | Parquet only                                                                      |
+| started_at          | string |          | UTC, ISO 8601                                                                     |
+| duration_ms         | int64  |          | Including restarts and draining                                                   |
+| failure_phase       | string |          | NULL if the visit was good, else `launch`, `command`, `storage` or `task_manager` |
+| failure_detail      | string |          | Command's class name, storage's answer or the exception                           |
+| confirm_ms          | int64  |          | Time storage took to confirm the visit                                            |
+| drain_ms            | int64  |          | Wait for late records, NULL for confirmed visits                                  |
+| restarts            | string |          | JSON list of `{when, reason, ms, attempts, ok}`                                   |
+| settle_ms           | int64  |          | Sum of the waits for pages to settle                                              |
+| still_open          | string |          | JSON of what was still open                                                       |
+| unfinished_handlers | string |          | JSON list of extension handlers still running at the end                          |
+| records             | string |          | JSON `{table: received}`                                                          |
+| files               | int64  |          | Files received                                                                    |
+| file_bytes          | int64  |          | Their size                                                                        |
+| lost                | string |          | JSON list of what was lost                                                        |
+| storage_finalize_ms | int64  |          | Time storage took to write the visit                                              |

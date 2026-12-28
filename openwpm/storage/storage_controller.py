@@ -35,6 +35,7 @@ from ..socket_interface import (
 from ..types import BrowserId, VisitId
 from .parquet_schema import PQ_SCHEMAS
 from .storage_providers import (
+    VISIT_EVENTS,
     StructuredStorageProvider,
     TableName,
     UnstructuredStorageProvider,
@@ -174,8 +175,9 @@ class StorageController:
         """Of connections. They go on after a reset, e.g. to store a visit"""
         self._confirming: Dict[VisitId, asyncio.Event] = {}
         """Visits somebody waits for. Set once they are finalized"""
-        self._late_flush_tasks: Dict[Task[None], VisitId] = {}
-        """Flushes of records that arrived after their visit's finalize"""
+        self._late_flush_tasks: Dict[Task[None], Optional[VisitId]] = {}
+        """Flushes of records that arrived after their visit's finalize. The
+        visit_id is None if nothing waits for the flush"""
         self._orphan_tables: Set[TableName] = set()
         """Tables for which a record outside any visit was already logged"""
         self._lost_files: Set[str] = set()
@@ -413,7 +415,8 @@ class StorageController:
         # Turning these into task to be able to have them complete without blocking the socket
         self.store_record_tasks[visit_id].append(
             asyncio.create_task(
-                self._store_record(table=table_name, visit_id=visit_id, record=data)
+                self._store_record(table=table_name, visit_id=visit_id, record=data),
+                name=table_name,
             )
         )
         if needs_flush:
@@ -442,8 +445,16 @@ class StorageController:
                 raise RuntimeError(f"{key} refers to the lost file {value}")
 
     async def _flush_late_records(self, visit_id: VisitId) -> None:
+        only_event = all(
+            t.get_name() == VISIT_EVENTS
+            for t in self.store_record_tasks.get(visit_id, [])
+        )
+        if only_event:  # Waiting for it could cost a saved visit its report
+            task = asyncio.current_task()
+            assert task is not None
+            self._late_flush_tasks[task] = None
         token = await self.finalize_visit_id(visit_id, success=True)
-        if token is None:
+        if token is None or only_event:
             return
         # The visit's first finalize owns its outcome and completion entry;
         # hold that completion until the late records are stored too. Flushes
@@ -602,6 +613,9 @@ class StorageController:
 
         store_record_tasks = self.store_record_tasks.pop(visit_id)
         # END OF CRITICAL SECTION
+        # The visit_events row, which follows the visit, must not change its outcome
+        asked = success
+        only_event = all(t.get_name() == VISIT_EVENTS for t in store_record_tasks)
 
         self.logger.info("Awaiting all tasks for visit_id %d", visit_id)
         for task in store_record_tasks:
@@ -610,7 +624,7 @@ class StorageController:
             except Exception:
                 # Raising would lose the visit's other records and, during
                 # shutdown, everything still cached.
-                success = False
+                success = success and task.get_name() == VISIT_EVENTS
                 self.logger.error(
                     "Lost a record for visit_id %d", visit_id, exc_info=True
                 )
@@ -634,7 +648,10 @@ class StorageController:
         # A failed attempt still keeps what it could convert. The second returns
         # the token for that.
         for _ in range(2):
-            interrupted = not success and visit_id not in self._incomplete_visits
+            interrupted = (
+                not (asked if only_event else success)
+                and visit_id not in self._incomplete_visits
+            )
             if interrupted:
                 self._incomplete_visits.add(visit_id)
             try:
@@ -682,9 +699,12 @@ class StorageController:
     async def shutdown(self, completion_queue_task: Task[None]) -> None:
         self.logger.info("Entering self.shutdown")
         completion_tokens = {}
-        await asyncio.gather(*self._late_flush_tasks)
+        await asyncio.gather(
+            *(t for t, v in self._late_flush_tasks.items() if v is not None)
+        )
         # What is saved stays saved, even if the steps below fail
         self._report_completed_visits()
+        await asyncio.gather(*self._late_flush_tasks)
         visit_ids = list(self.store_record_tasks.keys())
         for visit_id in visit_ids:
             # Even if the token is None, we still want to put the visit_id

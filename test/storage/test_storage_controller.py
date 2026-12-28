@@ -5,6 +5,7 @@ import fcntl
 import gzip
 import io
 import logging
+import queue
 import socket
 import sqlite3
 import struct
@@ -12,6 +13,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from unittest.mock import AsyncMock
 
 import pandas as pd
 import pyarrow.parquet as pq
@@ -20,13 +22,14 @@ from multiprocess import Queue
 from pandas.testing import assert_frame_equal
 
 from openwpm.mp_logger import MPLogger
-from openwpm.storage import arrow_storage, storage_controller
+from openwpm.storage import arrow_storage, sql_provider, storage_controller
 from openwpm.storage.in_memory_storage import (
     MemoryArrowProvider,
     MemoryStructuredProvider,
 )
 from openwpm.storage.leveldb import LevelDbProvider
 from openwpm.storage.local_storage import LocalArrowProvider, LocalGzipProvider
+from openwpm.storage.parquet_schema import PQ_SCHEMAS
 from openwpm.storage.sql_provider import SQLiteStorageProvider
 from openwpm.storage.storage_controller import (
     ACTION_TYPE_FINALIZE,
@@ -35,9 +38,10 @@ from openwpm.storage.storage_controller import (
     DataSocket,
     StorageController,
     StorageControllerHandle,
+    VisitState,
 )
 from openwpm.storage.storage_providers import StructuredStorageProvider, TableName
-from openwpm.types import VisitId
+from openwpm.types import BrowserId, VisitId
 from openwpm.utilities import db_utils
 from openwpm.utilities.multiprocess_utils import Process
 from test.storage.fixtures import dt_test_values
@@ -1030,3 +1034,146 @@ def test_threads_can_share_a_data_socket(tmp_path: Path) -> None:
     assert {v: set(arguments) for v, arguments in rows} == {
         v: {str(v)} for v in visit_ids
     }
+
+
+@pytest.mark.pyonly
+def test_visit_events_schemas_match() -> None:
+    schema = Path(sql_provider.SCHEMA_FILE).read_text()
+    con = sqlite3.connect(":memory:")
+    con.executescript(schema)
+    columns = [row[1] for row in con.execute("PRAGMA table_info(visit_events)")]
+    parquet = [n for n in PQ_SCHEMAS["visit_events"].names if n != "instance_id"]
+    assert columns == parquet
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+@pytest.mark.parametrize("flush_fails", [False, True])
+@pytest.mark.parametrize("provider_name", ["sqlite", "arrow"])
+async def test_lost_visit_event_leaves_the_visit_complete(
+    tmp_path: Path, provider_name: str, flush_fails: bool
+) -> None:
+    db = tmp_path / "crawl.sqlite"
+    provider: StructuredStorageProvider = (
+        SQLiteStorageProvider(db)
+        if provider_name == "sqlite"
+        else LocalArrowProvider(tmp_path)
+    )
+    await provider.init()
+    files = AsyncMock()
+    controller = StorageController(provider, files, Queue(), Queue(), Queue())
+    # Neither provider can store it
+    bad = {"browser_id": 1, "duration_ms": {1}}
+
+    async def store(visit_id: int, table: str, **data: Any) -> None:
+        row = {"visit_id": visit_id, **data}
+        await controller.store_record(TableName(table), VisitId(visit_id), row)
+
+    # Before the finalize of visit 1, after that of visit 2
+    await store(1, "callstacks", request_id=1, browser_id=1)
+    await store(1, "visit_events", **bad)
+    await store(2, "callstacks", request_id=2, browser_id=1)
+    for visit_id in (1, 2):
+        await controller._handle_meta(VisitId(visit_id), FINALIZE)
+    if flush_fails:
+        files.flush_cache.side_effect = [OSError, None]
+    await store(2, "visit_events", **bad)
+
+    completed = await shut_down(controller, 2)
+    assert sorted(completed) == [(1, True), (2, True)]
+    if provider_name == "sqlite":
+        with sqlite3.connect(db) as con:
+            assert not con.execute("SELECT * FROM incomplete_visits").fetchall()
+    else:
+        assert not (tmp_path / "incomplete_visits").exists()
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+async def test_visit_event_does_not_hold_the_completion(tmp_path: Path) -> None:
+    provider = LocalArrowProvider(tmp_path)
+    await provider.init()
+    controller = StorageController(provider, None, Queue(), Queue(), Queue())
+    visit_id, row = VisitId(1), {"visit_id": 1, "browser_id": 1}
+    await controller.store_record(TableName("callstacks"), visit_id, {**row})
+    await controller._handle_meta(visit_id, FINALIZE)
+    reported = list(controller.finalize_tasks)
+    await controller.store_record(TableName("visit_events"), visit_id, {**row})
+    await asyncio.gather(*controller._late_flush_tasks)
+    assert controller.finalize_tasks == reported
+    await shut_down(controller, 1)
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+async def test_unwritable_visit_events_are_dropped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    provider = LocalArrowProvider(tmp_path)
+    await provider.init()
+    write_table = provider.write_table
+
+    async def fail_events(table_name: TableName, *args: Any) -> None:
+        if table_name == "visit_events":
+            raise OSError
+        await write_table(table_name, *args)
+
+    monkeypatch.setattr(provider, "write_table", fail_events)
+    visit_id, row = VisitId(1), {"visit_id": 1, "browser_id": 1}
+    # The events first, as the other table must not wait behind them
+    await provider.store_record(TableName("visit_events"), visit_id, {**row})
+    await provider.store_record(
+        TableName("callstacks"), visit_id, {**row, "request_id": 1}
+    )
+    token = await provider.finalize_visit_id(visit_id)
+
+    await provider.flush_cache()
+
+    await token
+    assert (tmp_path / "callstacks").exists()
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+@pytest.mark.parametrize("blocked", ["store_record", "finalize_visit_id"])
+async def test_stuck_visit_event_holds_nothing_up(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, blocked: str
+) -> None:
+    provider = SQLiteStorageProvider(tmp_path / "crawl.sqlite")
+    await provider.init()
+    completed: queue.Queue = queue.Queue()
+    controller = StorageController(provider, None, Queue(), completed, Queue())
+    visit_id, row = VisitId(1), {"visit_id": 1, "browser_id": 1}
+    await controller.store_record(
+        TableName("callstacks"), visit_id, {**row, "request_id": 1}
+    )
+    await controller._handle_meta(visit_id, FINALIZE)
+    release, call = asyncio.Event(), getattr(provider, blocked)
+
+    async def block(*args: Any, **kwargs: Any) -> Any:
+        await release.wait()
+        return await call(*args, **kwargs)
+
+    async def run_others() -> None:
+        for _ in range(10):
+            await asyncio.sleep(0)
+
+    monkeypatch.setattr(provider, blocked, block)
+    await controller.store_record(TableName("visit_events"), visit_id, {**row})
+    await run_others()
+
+    confirm = asyncio.create_task(
+        controller._wait_for_visit(visit_id, BrowserId(1), asyncio.Event())
+    )
+    await run_others()
+    assert confirm.done() and confirm.result() is VisitState.SAVED
+
+    async def report_nothing() -> None:
+        await release.wait()
+
+    completion_queue_task = asyncio.create_task(report_nothing())
+    shutdown = asyncio.create_task(controller.shutdown(completion_queue_task))
+    await run_others()
+    assert completed.get_nowait() == (1, True)
+    release.set()
+    await shutdown

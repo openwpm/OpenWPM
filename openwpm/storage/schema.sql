@@ -256,6 +256,29 @@ CREATE TABLE IF NOT EXISTS incomplete_visits (
    visit_id INTEGER NOT NULL
 );
 
+/*
+# One row per visit about how it went
+ */
+CREATE TABLE IF NOT EXISTS visit_events(
+  visit_id INTEGER PRIMARY KEY,
+  browser_id INTEGER NOT NULL,
+  started_at DATETIME,
+  duration_ms INTEGER,
+  failure_phase TEXT,
+  failure_detail TEXT,
+  confirm_ms INTEGER,
+  drain_ms INTEGER,
+  restarts TEXT,
+  settle_ms INTEGER,
+  still_open TEXT,
+  unfinished_handlers TEXT,
+  records TEXT,
+  files INTEGER,
+  file_bytes INTEGER,
+  lost TEXT,
+  storage_finalize_ms INTEGER
+);
+
 /* 
 # DNS Requests
  */
