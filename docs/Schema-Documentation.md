@@ -266,3 +266,19 @@ it can get `True`.
 | file_bytes          | int64  |          | Their size                                                                        |
 | lost                | string |          | JSON list of what was lost                                                        |
 | storage_finalize_ms | int64  |          | Time storage took to write the visit                                              |
+
+A `failure_phase` of `task_manager` without a failed command names, as
+`failure_detail`, the exception or the restart reason that cut the visit off.
+
+The `reason` of a restart is one of:
+
+| Reason           | The browser was restarted because                           |
+| ---------------- | ----------------------------------------------------------- |
+| `command_failed` | A command failed or timed out                               |
+| `command_asked`  | A command asked for it                                      |
+| `memory`         | It used too much memory                                     |
+| `profile_size`   | Its profile grew too large                                  |
+| `reset`          | The `CommandSequence` asked for a new profile               |
+| `unconfirmed`    | Storage did not confirm the visit                           |
+| `browser_quit`   | A command after the end of the visit needed Firefox to quit |
+| `thread_error`   | The command thread raised                                   |

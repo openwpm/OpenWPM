@@ -139,8 +139,10 @@ class BrowserManagerHandle:
 
         self.is_fresh: bool = True
         """indicates if the BrowserManager is new (to optimize restarts)"""
-        self.restart_required: bool = False
-        """indicates if the browser should be restarted"""
+        self.restart_reason: Optional[str] = None
+        """why the browser should be restarted, None if it need not be"""
+        self._spawn_attempts = 0
+        """of the last launch"""
         self._drained: bool = True
         self._failed_visit: Optional[VisitId] = None
         """visit after which the browser has not been restarted yet"""
@@ -152,6 +154,14 @@ class BrowserManagerHandle:
         """process that controls browser"""
 
         self.logger = logging.getLogger("openwpm")
+
+    @property
+    def restart_required(self) -> bool:
+        return self.restart_reason is not None
+
+    def require_restart(self, reason: str) -> None:
+        """The first reason is the cause"""
+        self.restart_reason = self.restart_reason or reason
 
     def ready(self):
         """return if the browser is ready to accept a command"""
@@ -188,6 +198,7 @@ class BrowserManagerHandle:
         # Try to spawn the browser within the timelimit
         unsuccessful_spawns = 0
         success = False
+        self._spawn_attempts = 0
 
         def check_queue(launch_status: Dict[str, bool]) -> Any:
             assert self.status_queue is not None
@@ -202,6 +213,7 @@ class BrowserManagerHandle:
                 raise BrowserCrashError("Browser spawn returned failure status")
 
         while not success and unsuccessful_spawns < self._UNSUCCESSFUL_SPAWN_LIMIT:
+            self._spawn_attempts += 1
             self.logger.debug(
                 "BROWSER %i: Spawn attempt %i " % (self.browser_id, unsuccessful_spawns)
             )
@@ -282,7 +294,9 @@ class BrowserManagerHandle:
 
         return success
 
-    def restart_browser_manager(self, clear_profile: bool = False) -> bool:
+    def restart_browser_manager(
+        self, clear_profile: bool = False, when: str = "after"
+    ) -> bool:
         """
         kill and restart the two worker processes
         <clear_profile> marks whether we want to wipe the old profile
@@ -296,22 +310,35 @@ class BrowserManagerHandle:
                 "BROWSER %i: Skipping restart since the browser "
                 "is a fresh instance already" % self.browser_id
             )
-            self.restart_required = False
+            self.restart_reason = None
             self._failed_visit = None
             return True
 
-        self.restart_required = True  # Unless all of the below works
-        self.close_browser_manager()
+        # Stays unless all of the below works
+        self.require_restart("thread_error")
+        reason = self.restart_reason
+        assert reason is not None
+        start = time.monotonic()
+        self._spawn_attempts = 0
+        success = False
+        try:
+            self.close_browser_manager()
 
-        # if crawl should be stateless we can clear profile
-        if clear_profile and self.current_profile_path is not None:
-            shutil.rmtree(self.current_profile_path, ignore_errors=True)
-            self.current_profile_path = None
-            self.browser_params.recovery_tar = None
+            # if crawl should be stateless we can clear profile
+            if clear_profile and self.current_profile_path is not None:
+                shutil.rmtree(self.current_profile_path, ignore_errors=True)
+                self.current_profile_path = None
+                self.browser_params.recovery_tar = None
 
-        if not self.launch_browser_manager():
+            success = self.launch_browser_manager()
+        finally:
+            if self.visit_event:
+                self.visit_event.restarted(
+                    when, reason, start, self._spawn_attempts, success
+                )
+        if not success:
             return False
-        self.restart_required = False
+        self.restart_reason = None
         self._failed_visit = None
         return True
 
@@ -399,7 +426,7 @@ class BrowserManagerHandle:
         )
         if self.restart_required:  # Set while the browser was idle
             try:
-                restarted = self.restart_browser_manager()
+                restarted = self.restart_browser_manager(when="before")
             except BaseException as e:
                 event.fail_with(e, "launch")
                 raise
@@ -424,7 +451,7 @@ class BrowserManagerHandle:
         for command_and_timeout in command_sequence.get_commands_with_timeout():
             command, timeout = command_and_timeout
             if outcome.completed:
-                self.restart_required = True  # What follows quits Firefox
+                self.require_restart("browser_quit")  # What follows quits Firefox
             command.set_visit_browser_id(visit_id, self.browser_id)
             command.set_start_time(time.time())
 
@@ -529,7 +556,7 @@ class BrowserManagerHandle:
                     error=error_text,
                     exception=exception,
                 )
-                self.restart_required = True
+                self.require_restart("command_failed")
                 self.logger.debug(
                     "BROWSER %i: Browser restart required" % self.browser_id
                 )
@@ -554,8 +581,10 @@ class BrowserManagerHandle:
                 if state in (VisitState.SAVED, VisitState.LOST):
                     self._failed_visit = None  # Storage knows, the browser is fine
                     self._drained = True  # The extension reports once it is done
-                if restart_after_visit or self._failed_visit is not None:
-                    self.restart_required = True
+                if restart_after_visit:
+                    self.require_restart("command_asked")
+                if self._failed_visit is not None:
+                    self.require_restart("unconfirmed")
             elif isinstance(command, (CloseWindowsCommand, EndServiceWorkersCommand)):
                 # The memory watchdog may ask for a restart meanwhile. It waits for
                 # FinalizeCommand, without which the finished visit would fail.
@@ -567,7 +596,7 @@ class BrowserManagerHandle:
                 break
 
         if not outcome.completed:  # E.g. the memory watchdog ended it
-            event.fail("task_manager")
+            event.fail("task_manager", self.restart_reason)
         self.logger.info(
             "Finished working on CommandSequence with "
             "visit_id %d on browser with id %d",
@@ -605,7 +634,7 @@ class BrowserManagerHandle:
             return
         assert self._failed_visit is not None
         # Not set yet if execute_command_sequence raised
-        self.restart_required = True
+        self.require_restart("thread_error")
         start = time.monotonic()
         self.finalize_failed_visit(self._failed_visit)
         # Sleep after executing CommandSequence to provide extra time for
@@ -627,12 +656,16 @@ class BrowserManagerHandle:
         if self.browser_params.maximum_profile_size:
             assert self.current_profile_path is not None
 
-            reset = reset or profile_size_exceeds_max_size(
+            if not reset and profile_size_exceeds_max_size(
                 self.current_profile_path,
                 self.browser_params.maximum_profile_size,
-            )
+            ):
+                self.require_restart("profile_size")
+                reset = True
+        if reset:
+            self.require_restart("reset")
 
-        if self.restart_required or reset:
+        if self.restart_required:
             return self.restart_browser_manager(clear_profile=reset)
         return True
 

@@ -4,7 +4,7 @@ import time
 import traceback
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from .errors import StorageConnectionError
 from .storage.storage_controller import DataSocket
@@ -33,6 +33,7 @@ class VisitEvent:
     failure_detail: Optional[str] = None
     confirm_ms: Optional[int] = None
     drain_ms: Optional[int] = None
+    restarts: List[Dict[str, Any]] = field(default_factory=list)
     start: float = field(default_factory=time.monotonic)
     saved: bool = False
     """storage confirmed it, so nothing that follows fails it"""
@@ -50,6 +51,19 @@ class VisitEvent:
         if isinstance(error, StorageConnectionError):
             self.storage_gone = True
 
+    def restarted(
+        self, when: str, reason: str, start: float, attempts: int, ok: bool
+    ) -> None:
+        self.restarts.append(
+            {
+                "when": when,
+                "reason": reason,
+                "ms": ms_since(start),
+                "attempts": attempts,
+                "ok": ok,
+            }
+        )
+
     def drained(self, start: float) -> None:
         self.drain_ms = ms_since(start)
 
@@ -57,6 +71,7 @@ class VisitEvent:
         record = asdict(self)
         record["duration_ms"] = ms_since(record.pop("start"))
         del record["saved"], record["storage_gone"]
+        record["restarts"] = json.dumps(self.restarts) if self.restarts else None
         return record
 
     def send(self, sock: DataSocket, closed_on_purpose: bool) -> None:
