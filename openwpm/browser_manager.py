@@ -412,9 +412,7 @@ class BrowserManagerHandle:
         for command_and_timeout in command_sequence.get_commands_with_timeout():
             command, timeout = command_and_timeout
             if outcome.completed:
-                # What follows quits Firefox. The extension has to report first.
-                self.drain()
-                self.restart_required = True
+                self.restart_required = True  # What follows quits Firefox
             command.set_visit_browser_id(visit_id, self.browser_id)
             command.set_start_time(time.time())
 
@@ -538,6 +536,7 @@ class BrowserManagerHandle:
                     )
                 if state in (VisitState.SAVED, VisitState.LOST):
                     self._failed_visit = None  # Storage knows, the browser is fine
+                    self._drained = True  # The extension reports once it is done
                 if restart_after_visit or self._failed_visit is not None:
                     self.restart_required = True
             elif isinstance(command, (CloseWindowsCommand, EndServiceWorkersCommand)):
@@ -563,13 +562,13 @@ class BrowserManagerHandle:
         self.sock.finalize_visit_id(success=False, visit_id=visit_id)
 
     def drain(self) -> None:
-        """Finalizes the last visit if it failed, and waits for its late records"""
+        """If the last visit failed, finalizes it and waits for its late records"""
         if self._drained:
             return
-        if self._failed_visit is not None:
-            # Not set yet if execute_command_sequence raised
-            self.restart_required = True
-            self.finalize_failed_visit(self._failed_visit)
+        assert self._failed_visit is not None
+        # Not set yet if execute_command_sequence raised
+        self.restart_required = True
+        self.finalize_failed_visit(self._failed_visit)
         # Sleep after executing CommandSequence to provide extra time for
         # internal buffers to drain. Stopgap in support of #135
         time.sleep(2)

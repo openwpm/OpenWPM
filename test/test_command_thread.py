@@ -8,7 +8,7 @@ import threading
 from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Dict, Generator, List, Optional, Tuple, Type
-from unittest.mock import MagicMock, Mock
+from unittest.mock import MagicMock, Mock, call
 
 import pytest
 from multiprocess import Queue
@@ -481,18 +481,19 @@ class FakeDumpCommand(DumpProfileCommand):
 
 @pytest.mark.parametrize("over_memory_limit", [True, False])
 def test_dump_that_quits_firefox_runs_after_the_visit(
-    browser: Browser, monkeypatch: pytest.MonkeyPatch, over_memory_limit: bool
+    browser: Browser, over_memory_limit: bool
 ) -> None:
-    rows_when_drained = []
+    rows_when_confirmed = []
 
-    def drain(_: float) -> None:
-        rows_when_drained.append(browser.crawl_history()[-1]["command"])
+    def confirm_visit(*_: int) -> VisitState:
+        rows_when_confirmed.append(browser.crawl_history()[-1]["command"])
+        return VisitState.SAVED
 
     def exceed_limit(_: str, __: VisitId, row: Dict[str, Any]) -> None:
         if over_memory_limit and row.get("command") == "FinalizeCommand":
             browser.handle.restart_required = True
 
-    monkeypatch.setattr("openwpm.browser_manager.time.sleep", drain)
+    browser.sock.confirm_visit = confirm_visit
     browser.sock.store_record.side_effect = exceed_limit
     browser.task_manager.failure_count = 3
     browser.run(FakeDumpCommand(None))
@@ -504,7 +505,7 @@ def test_dump_that_quits_firefox_runs_after_the_visit(
         ("FinalizeCommand", "ok"),
         ("FakeDumpCommand", "ok"),
     ]
-    assert rows_when_drained == ["FinalizeCommand"]
+    assert rows_when_confirmed == ["FinalizeCommand"]
     browser.sock.finalize_visit_id.assert_not_called()
     browser.restarts.assert_called_once_with(clear_profile=False)
     assert browser.task_manager.failure_count == 0
@@ -551,11 +552,11 @@ def test_unconfirmed_visit_fails_with_a_restart(
     assert browser.task_manager.failure_count == 1
 
 
-@pytest.mark.parametrize("call", ["store_record", "confirm_visit"])
+@pytest.mark.parametrize("method", ["store_record", "confirm_visit"])
 def test_dead_storage_is_one_error(
-    browser: Browser, caplog: pytest.LogCaptureFixture, call: str
+    browser: Browser, caplog: pytest.LogCaptureFixture, method: str
 ) -> None:
-    getattr(browser.sock, call).side_effect = StorageConnectionError
+    getattr(browser.sock, method).side_effect = StorageConnectionError
     browser.run()
     waiting, recovering = Mock(browser_id=2), Mock(browser_id=3)
     waiting.execute_command_sequence.side_effect = StorageConnectionError
@@ -669,13 +670,16 @@ def test_exit_in_the_command_thread_counts_as_a_failure(browser: Browser) -> Non
     assert browser.crawl_history()[-1]["command"] == "FinalizeCommand"
 
 
-def test_browser_drains_once_per_visit(
-    browser: Browser, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("state", VisitState)
+def test_only_an_unconfirmed_visit_waits_for_late_records(
+    browser: Browser, monkeypatch: pytest.MonkeyPatch, state: VisitState
 ) -> None:
     drained = Mock()
     monkeypatch.setattr("openwpm.browser_manager.time.sleep", drained)
+    browser.sock.confirm_visit.return_value = state
     browser.run()
-    drained.assert_called_once_with(2)
+    confirmed = state in (VisitState.SAVED, VisitState.LOST)
+    assert drained.mock_calls == ([] if confirmed else [call(2)])
 
 
 def test_interrupted_crawl_finishes_the_visit(

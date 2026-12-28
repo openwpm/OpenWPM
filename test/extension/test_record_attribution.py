@@ -164,7 +164,7 @@ def test_late_record_keeps_its_visit(
         """
         const late = (fn) => async (...args) => {
           const result = await fn(...args);
-          await new Promise((resolve) => setTimeout(resolve, 9000));
+          await new Promise((resolve) => setTimeout(resolve, 15000));
           return result;
         };
         browser.tabs.get = late(browser.tabs.get);
@@ -189,6 +189,145 @@ def test_late_record_keeps_its_visit(
             visit_ids = {row["visit_id"] for row in _rows(db, table, page)}
             assert visit_ids == {visits[url]}, (table, page)
     assert not db_utils.query_db(db, "SELECT * FROM incomplete_visits")
+
+
+def _slow_lookups(delay: int) -> str:
+    return f"""
+        const get = browser.tabs.get;
+        browser.tabs.get = async (tabId) => {{
+          await new Promise((resolve) => setTimeout(resolve, {delay}));
+          return get(tabId);
+        }};
+        """
+
+
+def test_visit_ends_once_the_handlers_are_done(
+    default_params: FullConfig,
+    task_manager_creator: TaskManagerCreator,
+    server: ServerUrls,
+) -> None:
+    """The browser closes as soon as the visit is saved."""
+    manager, db = task_manager_creator(_config(default_params, _slow_lookups(9000)))
+    manager.get(f"{server.base}/simple_a.html")
+    manager.close()
+
+    for table in URL_COLUMNS.keys() - {"http_redirects", "dns_responses"}:
+        assert _rows(db, table, "simple_a"), table
+    assert not db_utils.query_db(db, "SELECT * FROM incomplete_visits")
+
+
+def test_visit_waits_for_a_handler_that_starts_during_the_wait(
+    default_params: FullConfig,
+    task_manager_creator: TaskManagerCreator,
+    server: ServerUrls,
+) -> None:
+    """The response arrives after Finalize, while only the DNS handler runs."""
+    code = """
+        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        let lookupTime = 0;
+        let responseArrives;
+        const response = new Promise((resolve) => (responseArrives = resolve));
+        const { onCompleted } = browser.webRequest;
+        const addListener = onCompleted.addListener.bind(onCompleted);
+        onCompleted.addListener = (listener, ...rest) =>
+          addListener(async (details) => {
+            await sleep(7500);
+            lookupTime = 2000;
+            responseArrives();
+            listener(details);
+          }, ...rest);
+        const { resolve } = browser.dns;
+        browser.dns.resolve = async (...args) => {
+          await response;
+          await sleep(500);
+          return resolve(...args);
+        };
+        const { get } = browser.tabs;
+        browser.tabs.get = async (tabId) => {
+          await sleep(lookupTime);
+          return get(tabId);
+        };
+        """
+    manager, db = task_manager_creator(_config(default_params, code))
+    manager.get(f"{server.base}/simple_a.html")
+    manager.close()
+
+    [visit] = db_utils.query_db(db, "SELECT visit_id FROM site_visits")
+    for table in ("dns_responses", "http_responses"):
+        visits = {row["visit_id"] for row in _rows(db, table, "simple_a")}
+        assert visits == {visit["visit_id"]}, table
+
+
+def _slow_responses(simple_a: str, simple_b: str) -> str:
+    """Only the handlers of the two pages' responses wait, each for its promise."""
+    return f"""
+        const get = browser.tabs.get;
+        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        let secondStarts;
+        const second = new Promise((resolve) => (secondStarts = resolve));
+        let next;
+        for (const [page, wait] of Object.entries({{
+          simple_a: () => {simple_a},
+          simple_b: () => {simple_b},
+        }})) {{
+          browser.webRequest.onCompleted.addListener(() => (next = wait), {{
+            urls: [`*://*/*${{page}}.html`],
+          }});
+        }}
+        browser.tabs.get = async (tabId) => {{
+          const wait = next;
+          next = undefined;
+          await wait?.();
+          return get(tabId);
+        }};
+        """
+
+
+def _unfinished(params: FullConfig) -> list[str]:
+    return [
+        line.split(": ")[-1]
+        for line in params[0].log_path.read_text().splitlines()
+        if "Handlers still running" in line
+    ]
+
+
+def test_handler_that_hangs_holds_up_one_visit(
+    default_params: FullConfig,
+    task_manager_creator: TaskManagerCreator,
+    server: ServerUrls,
+) -> None:
+    code = _slow_responses("new Promise(() => {})", "undefined")
+    params = _config(default_params, code)
+    manager, db = task_manager_creator(params)
+    for page in ("simple_a", "simple_b", "simple_c"):
+        manager.get(f"{server.base}/{page}.html")
+    manager.close()
+
+    assert _unfinished(params) == ["onCompleted"]
+    assert not db_utils.query_db(db, "SELECT * FROM incomplete_visits")
+    for page in ("simple_b", "simple_c"):
+        assert _rows(db, "http_responses", page), page
+
+
+def test_visit_waits_although_an_older_handler_ends(
+    default_params: FullConfig,
+    task_manager_creator: TaskManagerCreator,
+    server: ServerUrls,
+) -> None:
+    """The first visit's handler ends while the second visit's still runs."""
+    code = _slow_responses(
+        "second.then(() => sleep(1000))", "(secondStarts(), sleep(9000))"
+    )
+    params = _config(default_params, code)
+    manager, db = task_manager_creator(params)
+    for page in ("simple_a", "simple_b"):
+        manager.get(f"{server.base}/{page}.html")
+    manager.close()
+
+    assert _unfinished(params) == ["onCompleted"]
+    assert not db_utils.query_db(db, "SELECT * FROM incomplete_visits")
+    for page in ("simple_a", "simple_b"):
+        assert _rows(db, "http_responses", page), page
 
 
 def test_rows_keep_details_of_closed_tab(

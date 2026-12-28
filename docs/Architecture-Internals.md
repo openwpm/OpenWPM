@@ -49,7 +49,7 @@ visit is saved:
 
 | Answer | When | Consequence |
 |---|---|---|
-| `SAVED` | The extension has finalized the visit, and all records received so far are written (SQLite) or in the batch (Parquet, S3, GCS). The files they refer to are written | The visit counts |
+| `SAVED` | The extension has finalized the visit, which it does once its event handlers are done, and all records received so far are written (SQLite) or in the batch (Parquet, S3, GCS). The files they refer to are written | The visit counts |
 | `LOST` | The same, but a record or file was lost, or a message of the browser was unreadable. The log has the cause | The visit fails and its later commands, e.g. `dump_profile`, are skipped. The browser goes on |
 | `DISCONNECTED` | The browser's connection closed before that, noticed within 5 s | The visit fails, the browser restarts |
 | `SILENT` | Nothing came from the browser for 15 s, and nothing of it is being read or stored | The same |
@@ -64,9 +64,13 @@ end of its own, because it carries no visit id.
 While `LevelDbProvider` cannot write, e.g. on a full disk, every visit that ends is
 `LOST`, also one without files.
 
-`SAVED` does not cover what arrives later (a handler still running in the extension, the
-`crawl_history` row of a `dump_profile` after the visit) or on a connection that a custom
-command opened itself.
+`SAVED` does not cover what arrives later (from a handler that the extension stopped
+waiting for, which it logs, or the `crawl_history` row of a `dump_profile` after the
+visit) or on a connection that a custom command opened itself.
+
+The next visit starts at once, so an event that comes late and belongs to no request
+(cookies, storage, JavaScript, navigation) gets the next visit's id. `http_*` and
+`dns_responses` rows keep the visit of their request.
 
 ## Socket Wire Protocol and Security
 
@@ -118,7 +122,8 @@ unchanged; hardening (auth token / dropping dill on the wire) is tracked in
 | `StorageController.STATUS_UPDATE_INTERVAL` | 5s | Status push interval |
 | `StorageController.update_completion_queue` | 5s | Completion poll interval |
 | `_mark_command_sequences_complete` | 1s | Callback thread poll |
-| `BrowserManagerHandle.drain` | 2s | Post-sequence drain sleep |
+| `BrowserManagerHandle.drain` | 2s | Late records of a failed visit |
+| `HANDLERS_TIMEOUT` in `loggingdb.ts` | 5s | Event handlers of the extension at the end of a visit |
 | `CloseWindowsCommand.execute` | 5s | Extension buffer drain, again after a late window |
 | `CloseWindowsCommand` in a `CommandSequence` | 30s | Closing the windows and the drain |
 | `EndServiceWorkersCommand.execute` | 65s | Unregistered workers, which Firefox ends within 60s |

@@ -1,4 +1,5 @@
 import * as socket from "./socket";
+import { handlersDone } from "./lib/data-receiver";
 import { escapeString, Uint8ToBase64 } from "./lib/string-utils";
 
 /**
@@ -12,6 +13,9 @@ interface VisitControlMessage {
   browser_id?: number | null;
   success?: boolean;
 }
+
+// Well below the 15 s after which the storage controller calls a browser silent
+const HANDLERS_TIMEOUT = 5000;
 
 let crawlID: number | null = null;
 let visitID: number | null = null;
@@ -43,7 +47,7 @@ const listeningSocketCallback = async (data: unknown) => {
       message.browser_id = crawlID ?? null;
       storageController?.send(JSON.stringify(["meta_information", message]));
       break;
-    case "Finalize":
+    case "Finalize": {
       if (!visitID) {
         logWarn("Received Finalize while no visit_id was set");
       }
@@ -53,11 +57,21 @@ const listeningSocketCallback = async (data: unknown) => {
             `Current visit_id ${newVisitID}, received visit_id ${visitID}.`,
         );
       }
+      const unfinished = await handlersDone(HANDLERS_TIMEOUT);
+      if (unfinished.length) {
+        logWarn(
+          `Handlers still running at the end of visit ${newVisitID}, their ` +
+            `records come late or never: ${[...new Set(unfinished)].join(", ")}`,
+        );
+      }
       message.browser_id = crawlID ?? null;
       message.success = true;
       storageController?.send(JSON.stringify(["meta_information", message]));
-      visitID = null;
+      if (visitID === newVisitID) {
+        visitID = null;
+      }
       break;
+    }
     case "JSInstrumentStatus":
       await jsInstrumentStatusHandler?.(message.visit_id);
       break;
