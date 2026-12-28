@@ -126,7 +126,7 @@ unchanged; hardening (auth token / dropping dill on the wire) is tracked in
 | `StorageController.STATUS_TIMEOUT` | 120s | Storage status heartbeat, and progress if its queue is full |
 | `StorageController.CONFIRM_TIMEOUT` | 300s | Answer whether a visit is saved |
 | `StorageController.UPLOAD_TIMEOUT` | 250s | Repeating a failed upload of a file |
-| `StorageController.SILENT_CHECK_INTERVAL` | 3 × 5s | Browser that sends nothing at the end of a visit |
+| `StorageController.SILENT_CHECK_INTERVAL` | 3 × 5s | Browser that sends nothing at the end of a visit, or never connects |
 | `StorageController.BATCH_COMMIT_TIMEOUT` | 30s | Flush if idle |
 | `StorageController.STATUS_UPDATE_INTERVAL` | 5s | Status push interval |
 | `StorageController.update_completion_queue` | 5s | Completion poll interval |

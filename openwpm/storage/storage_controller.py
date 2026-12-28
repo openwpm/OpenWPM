@@ -86,7 +86,7 @@ class VisitState(str, Enum):
 
     SAVED = "all its records are written, or in a batch that will be"
     LOST = "storage lost records, its log says which"
-    DISCONNECTED = "the browser disconnected before the end of the visit"
+    DISCONNECTED = "the browser is not connected to report the end of the visit"
     SILENT = "the extension did not report the end of the visit"
     UNKNOWN = "storage did not answer in time"
 
