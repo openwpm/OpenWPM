@@ -720,20 +720,23 @@ class TestJSInstrumentTimeOfCall(OpenWPMJSTest):
             assert abs(time_stamp - int(row["value"]) / 1000) < 0.5
 
 
-class TestJSInstrumentTimeBeforeSerialization(OpenWPMJSTest):
+class TestJSInstrumentBeforeSerialization(OpenWPMJSTest):
     STEALTH_UNSUPPORTED_REASON = "Stealth does not call the page's toJSON."
 
     JS_INSTRUMENT_SETTINGS: List[Union[str, dict]] = [
         {"window": ["name", "btoa"]},
     ]
 
-    def test_time_stamp_is_the_time_of_the_call(self):
-        rows = self._js_rows(self.visit("/js_instrument/slow_to_json.html"))
+    def test_time_and_url_are_those_of_the_call(self):
+        path = "/js_instrument/slow_to_json.html"
+        rows = self._js_rows(self.visit(path))
         assert [row["operation"] for row in rows] == ["set", "call"]
         for row in rows:
             called = int(row["value"] or json.loads(row["arguments"])[0])
             time_stamp = datetime.fromisoformat(row["time_stamp"]).timestamp()
             assert abs(time_stamp - called / 1000) < 0.5
+        url = self.server.base + path
+        assert [row["document_url"] for row in rows] == [url, url + "?pushed"]
 
 
 class TestJSInstrumentForgedRecords(OpenWPMJSTest):
@@ -749,9 +752,47 @@ class TestJSInstrumentForgedRecords(OpenWPMJSTest):
         }
         assert times.pop("valid time") == 10**9
         [now] = [value for value in times if value.isdigit()]
-        assert set(times) == {"no time", "text", "out of range", now}
+        assert set(times) >= {"no time", "text", "out of range", now}
         for time in times.values():
             assert abs(time - int(now) / 1000) < 5
+
+    @pytest.mark.parametrize("in_srcdoc", [False, True])
+    def test_forged_url_has_the_origin_of_the_document(self, in_srcdoc):
+        page = "/js_instrument/forged_records"
+        url = self.server.base + page + ("_in_srcdoc.html" if in_srcdoc else ".html")
+        rows = self._js_rows(self.visit(url, sleep_after=1))
+        documents = {row["value"]: row["document_url"] for row in rows}
+        own = "about:srcdoc" if in_srcdoc else url
+        forged = own if in_srcdoc else self.server.base + "/forged"
+        assert documents.pop("own origin") == forged
+        assert {"other origin", "getter", "no URL", "about"} < set(documents)
+        assert set(documents.values()) == {own}
+        for row in rows:
+            if not in_srcdoc and row["value"] == "own origin":
+                assert row["top_level_url"] == forged
+            else:
+                assert row["top_level_url"] == url
+
+
+class TestJSInstrumentDocumentUrl(OpenWPMJSTest):
+    STEALTH_UNSUPPORTED_REASON = None
+
+    JS_INSTRUMENT_SETTINGS: List[Union[str, dict]] = [{"window": ["name"]}]
+
+    def test_document_url_is_the_one_at_the_call(self):
+        path = "/js_instrument/document_url_of_call.html"
+        rows = self._js_rows(self.visit(path, sleep_after=1))
+        url = self.server.base + path
+        for in_frame, loaded in ((False, url), (True, url + "?frame")):
+            in_document = [row for row in rows if (row["frame_id"] != 0) == in_frame]
+            assert {row["value"]: row["document_url"] for row in in_document} == {
+                "loaded": loaded,
+                "pushed": url + "?pushed",
+                "hash": url + "?pushed#hash",
+            }
+            if not in_frame:
+                for row in in_document:
+                    assert row["top_level_url"] == row["document_url"]
 
 
 class RecordSessionCommand(BaseCommand):
