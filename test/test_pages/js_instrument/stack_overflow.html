@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Instrumented members used at the stack limit</title>
+<script>
+  // Which call of the instrument overflows depends on the stack depth, so
+  // every frame starts at another one.
+  const FRAMES = 40;
+  const params = new URLSearchParams(location.search);
+  const use = {
+    call: () => btoa("x"),
+    get: () => navigator.userAgent,
+    set: () => (document.title = "x"),
+  };
+
+  let uses = 0;
+  function overflow(member) {
+    try {
+      overflow(member);
+    } catch {}
+    // On the way back up; higher up there is stack enough.
+    if (uses++ < 100) {
+      try {
+        member();
+      } catch {}
+    }
+  }
+
+  if (params.has("pad")) {
+    const names = Array.from({ length: params.get("pad") }, (_, i) => "a" + i);
+    const padded = new Function("f", ...names, "return f()");
+    try {
+      padded(() => overflow(use[params.get("use")]), ...names);
+    } catch {}
+    window.name = params.get("use") + params.get("pad");
+  } else {
+    for (const name of Object.keys(use)) {
+      for (let pad = 0; pad < FRAMES; pad++) {
+        document.write(`<iframe src="?use=${name}&pad=${pad}"></iframe>`);
+      }
+    }
+  }
+</script>

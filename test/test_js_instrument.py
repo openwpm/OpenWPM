@@ -1009,6 +1009,53 @@ class TestJSInstrumentSVGDocument(OpenWPMJSTest):
         ]
 
 
+class TestJSInstrumentAfterStackOverflow(OpenWPMJSTest):
+    STEALTH_UNSUPPORTED_REASON = None
+
+    JS_INSTRUMENT_SETTINGS: List[Union[str, dict]] = [
+        {"window": ["name", "btoa"]},
+        {"window.navigator": ["userAgent"]},
+        {"window.document": ["title"]},
+    ]
+
+    def test_every_document_still_records(self):
+        db = self.visit("/js_instrument/stack_overflow.html", sleep_after=5)
+        recorded = {
+            row["value"]
+            for row in self._js_rows(db)
+            if row["symbol"] == "window.name" and row["operation"] == "set"
+        }
+        assert recorded == {
+            f"{use}{pad}" for use in ("call", "get", "set") for pad in range(40)
+        }
+
+
+class TestJSInstrumentAfterFailedSet(OpenWPMJSTest):
+    STEALTH_UNSUPPORTED_REASON = (
+        "window.instrumentJS declares the target, and the object graph is "
+        "built by the page rather than being a real browser API."
+    )
+
+    def test_later_get_is_recorded(self):
+        db = self.visit("/js_instrument/set_on_frozen_object.html")
+        assert [
+            row["value"]
+            for row in self._js_rows(db)
+            if row["symbol"] == "prototype.member" and row["operation"] == "get"
+        ] == ["original"]
+
+
+class TestJSInstrumentSetInToJSON(OpenWPMJSTest):
+    STEALTH_UNSUPPORTED_REASON = "Stealth does not call the page's toJSON."
+
+    JS_INSTRUMENT_SETTINGS: List[Union[str, dict]] = [{"window": ["name", "btoa"]}]
+
+    def test_nested_use_is_not_recorded(self):
+        db = self.visit("/js_instrument/set_in_to_json.html")
+        rows = [(r["symbol"], r["operation"], r["value"]) for r in self._js_rows(db)]
+        assert rows == [("window.name", "set", '"outer"')]
+
+
 @pytest.mark.pyonly
 @pytest.mark.parametrize("while_browsing", [False, True])
 def test_silent_extension_is_an_error(tmp_path, monkeypatch, while_browsing):

@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>A set that throws</title>
+<script>
+  const prototype = { member: "original" };
+  window.instrumentJS([
+    {
+      object: "prototype",
+      instrumentedName: "prototype",
+      logSettings: {
+        propertiesToInstrument: ["member"],
+        nonExistingPropertiesToInstrument: [],
+        excludedProperties: [],
+        overwrittenProperties: [],
+        logCallStack: false,
+        logFunctionsAsStrings: false,
+        logFunctionGets: false,
+        preventSets: false,
+        recursive: false,
+        depth: 5,
+      },
+    },
+  ]);
+  try {
+    Object.freeze(Object.create(prototype)).member = "frozen";
+  } catch {}
+  prototype.member;
+</script>

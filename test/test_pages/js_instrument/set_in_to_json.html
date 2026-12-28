@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Uses instrumented members while the instrument serializes</title>
+<script>
+  const native = btoa;
+  window.name = {
+    toJSON() {
+      window.btoa = native;
+      btoa("x");
+      return "outer";
+    },
+  };
+</script>

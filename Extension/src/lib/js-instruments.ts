@@ -269,39 +269,37 @@ export function getInstrumentJS(
       return;
     }
     inLog = true;
-
-    const overLimit = updateCounterAndCheckIfOver(
-      callContext.scriptUrl,
-      instrumentedVariableName,
-    );
-    if (overLimit) {
-      inLog = false;
-      return;
-    }
-
-    const msg = {
-      operation,
-      symbol: instrumentedVariableName,
-      value: serializeObject(value, logSettings.logFunctionsAsStrings),
-      scriptUrl: callContext.scriptUrl,
-      scriptLine: callContext.scriptLine,
-      scriptCol: callContext.scriptCol,
-      funcName: callContext.funcName,
-      scriptLocEval: callContext.scriptLocEval,
-      callStack: callContext.callStack,
-      ordinal: ordinal++,
-      timeStamp: callContext.timeStamp,
-      documentUrl: callContext.documentUrl,
-    };
-
     try {
+      const overLimit = updateCounterAndCheckIfOver(
+        callContext.scriptUrl,
+        instrumentedVariableName,
+      );
+      if (overLimit) {
+        return;
+      }
+
+      const msg = {
+        operation,
+        symbol: instrumentedVariableName,
+        value: serializeObject(value, logSettings.logFunctionsAsStrings),
+        scriptUrl: callContext.scriptUrl,
+        scriptLine: callContext.scriptLine,
+        scriptCol: callContext.scriptCol,
+        funcName: callContext.funcName,
+        scriptLocEval: callContext.scriptLocEval,
+        callStack: callContext.callStack,
+        ordinal: ordinal++,
+        timeStamp: callContext.timeStamp,
+        documentUrl: callContext.documentUrl,
+      };
       send("logValue", msg);
     } catch (error) {
       console.log("OpenWPM: Unsuccessful value log!");
       logErrorToConsole(error);
+    } finally {
+      // Near the stack limit any call throws, even those in the catch.
+      inLog = false;
     }
-
-    inLog = false;
   }
 
   // For functions
@@ -315,17 +313,15 @@ export function getInstrumentJS(
       return;
     }
     inLog = true;
-
-    const overLimit = updateCounterAndCheckIfOver(
-      callContext.scriptUrl,
-      instrumentedFunctionName,
-    );
-    if (overLimit) {
-      inLog = false;
-      return;
-    }
-
     try {
+      const overLimit = updateCounterAndCheckIfOver(
+        callContext.scriptUrl,
+        instrumentedFunctionName,
+      );
+      if (overLimit) {
+        return;
+      }
+
       // Convert special arguments array to a standard array for JSONifying
       const serialArgs: string[] = [];
       for (const arg of args) {
@@ -354,8 +350,9 @@ export function getInstrumentJS(
         "OpenWPM: Unsuccessful call log: " + instrumentedFunctionName,
       );
       logErrorToConsole(error);
+    } finally {
+      inLog = false;
     }
-    inLog = false;
   }
 
   function logErrorToConsole(error: unknown, context: unknown = false) {
@@ -706,16 +703,21 @@ export function getInstrumentJS(
             // if accessor property
             returnValue = originalSetter.call(this, value);
           } else if (propDesc && "value" in propDesc) {
+            // The page can also set it from its toJSON, while a use is logged.
+            const wasInLog = inLog;
             inLog = true;
-            if (Object.prototype.isPrototypeOf.call(object, this)) {
-              Object.defineProperty(this, propertyName, {
-                value,
-              });
-            } else {
-              originalValue = value;
+            try {
+              if (Object.prototype.isPrototypeOf.call(object, this)) {
+                Object.defineProperty(this, propertyName, {
+                  value,
+                });
+              } else {
+                originalValue = value;
+              }
+            } finally {
+              inLog = wasInLog;
             }
             returnValue = value;
-            inLog = false;
           } else {
             console.error(
               `Property descriptor for ${instrumentedVariableName} doesn't have setter or value?`,

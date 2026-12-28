@@ -91,10 +91,9 @@ requires every legacy ``symbol`` among the mapped stealth ones.
   legacy leaves NULL.
 - **By legacy only:** ``window.navigator.sendBeacon``, left to
   ``http_instrument`` (:ref:`stealth-send-beacon`).
-- **Re-entrant calls.** Recording runs no page code, so a call the page makes
-  while another instrumented call is in progress (from a getter the native
-  reads, or an argument's ``toString``) is recorded; legacy's re-entrancy guard
-  drops it.
+- **Calls made while recording.** Legacy does not record what a page does in its
+  own ``toJSON`` or getters while the instrument serializes a value, so a page
+  can hide calls there. Stealth runs no page code while recording.
 
 Recorded values and failed sets differ too (:ref:`stealth-residual-tells`), as
 does frame coverage (:ref:`frame attribution <stealth-frame-attribution>`).
