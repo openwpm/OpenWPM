@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from typing import Any, Set
 
@@ -40,9 +41,15 @@ class S3StructuredProvider(ArrowProvider):
 
     async def init(self) -> None:
         await super(S3StructuredProvider, self).init()
-        self.file_system = S3FileSystem(**self.kwargs)
+        # Not shared, as a transaction applies to every user of the object
+        self.file_system = S3FileSystem(**{**self.kwargs, "skip_instance_cache": True})
 
     async def write_table(
+        self, table_name: TableName, table: Table, basename_template: str
+    ) -> None:
+        await asyncio.to_thread(self._upload, table_name, table, basename_template)
+
+    def _upload(
         self, table_name: TableName, table: Table, basename_template: str
     ) -> None:
         self.file_system.start_transaction()

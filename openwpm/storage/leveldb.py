@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 
 import plyvel
@@ -18,6 +19,7 @@ class LevelDbProvider(UnstructuredStorageProvider):
         self._ldb_commit_time = 0
 
     async def init(self) -> None:
+        self._lock = asyncio.Lock()
         self.ldb = plyvel.DB(
             str(self.db_path),
             create_if_missing=True,
@@ -28,9 +30,20 @@ class LevelDbProvider(UnstructuredStorageProvider):
 
     async def flush_cache(self) -> None:
         """Write out content batch to LevelDB database"""
-        self.content_batch.write()
-        self.content_batch = self.ldb.write_batch()
-        self._ldb_counter = 0
+        # Shielded: the thread goes on after a cancellation, so the lock must be kept
+        await asyncio.shield(self._flush())
+
+    async def _flush(self) -> None:
+        async with self._lock:
+            batch, self.content_batch = self.content_batch, self.ldb.write_batch()
+            count, self._ldb_counter = self._ldb_counter, 0
+            try:
+                await asyncio.to_thread(batch.write)
+            except Exception:
+                batch.append(self.content_batch)
+                self.content_batch = batch
+                self._ldb_counter += count
+                raise
 
     async def shutdown(self) -> None:
         self.ldb.close()

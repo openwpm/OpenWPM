@@ -73,6 +73,8 @@ class ArrowProvider(StructuredStorageProvider):
         self._unwritten_file: Optional[Tuple[TableName, Table, str]] = None
         self._instance_id = random.getrandbits(32)
 
+        self._waiting_records = 0
+
         self.flush_events: List[asyncio.Event] = list()
 
     async def init(self) -> None:
@@ -90,6 +92,14 @@ class ArrowProvider(StructuredStorageProvider):
         # Add instance_id (for partitioning)
         record["instance_id"] = self._instance_id
         records[table].append(record)
+        if self.storing_lock.locked():
+            self._waiting_records += 1
+
+    @property
+    def waiting_records(self) -> int:
+        """Those received since the file being written was begun. Per file, as
+        writing a whole batch may take longer than STATUS_TIMEOUT."""
+        return self._waiting_records
 
     def _create_batch(self, visit_id: VisitId) -> None:
         """Create record batches for all records from `visit_id`
@@ -189,6 +199,7 @@ class ArrowProvider(StructuredStorageProvider):
 
         This should only return once it's actually saved out. If it raises, it is
         called again with the same arguments, and has to replace what it wrote.
+        What can take long belongs into a thread: storage reads nothing meanwhile.
         """
 
     async def flush_cache(self, lock: Optional[asyncio.Lock] = None) -> None:
@@ -196,32 +207,49 @@ class ArrowProvider(StructuredStorageProvider):
         So we either grab the storing_lock ourselves or the caller needs
         to pass us the locked storing_lock
         """
-        has_lock_arg = lock is not None
-        if not has_lock_arg:
-            lock = self.storing_lock
-            await lock.acquire()
+        if lock is None:
+            # Shielded: a thread goes on after a cancellation, so the lock must be kept
+            await asyncio.shield(self._lock_and_flush())
+            return
 
         assert lock == self.storing_lock and lock.locked()
 
-        try:
-            while self._unwritten_file or self._batches:
-                if self._unwritten_file is None:
-                    table_name = next(iter(self._batches))
-                    self._unwritten_file = (
-                        table_name,
-                        pa.Table.from_batches(self._batches[table_name]),
-                        f"{uuid.uuid4().hex}-{{i}}.parquet",
-                    )
-                    del self._batches[table_name]
+        while self._unwritten_file or self._batches:
+            if self._unwritten_file is None:
+                table_name = next(iter(self._batches))
+                self._unwritten_file = (
+                    table_name,
+                    pa.Table.from_batches(self._batches[table_name]),
+                    f"{uuid.uuid4().hex}-{{i}}.parquet",
+                )
+                del self._batches[table_name]
+            try:
                 await self.write_table(*self._unwritten_file)
-                self._unwritten_file = None
+            except Exception:
+                self.logger.warning(
+                    "Could not store a file. %d records wait in memory",
+                    self._count_records(),
+                )
+                raise
+            finally:
+                # Also after a failure: a crawl goes on while its store is away
+                self._waiting_records = 0
+            self._unwritten_file = None
 
-            for event in self.flush_events:
-                event.set()
-            self.flush_events.clear()
-        finally:
-            if not has_lock_arg:
-                lock.release()
+        for event in self.flush_events:
+            event.set()
+        self.flush_events.clear()
+
+    def _count_records(self) -> int:
+        count = self._unwritten_file[1].num_rows if self._unwritten_file else 0
+        count += sum(b.num_rows for batches in self._batches.values() for b in batches)
+        for tables in self._records.values():
+            count += sum(map(len, tables.values()))
+        return count
+
+    async def _lock_and_flush(self) -> None:
+        async with self.storing_lock:
+            await self.flush_cache(self.storing_lock)
 
     async def shutdown(self) -> None:
         if self._unwritten_file:

@@ -140,6 +140,8 @@ class StorageController:
         """Recently finalized visit_ids, oldest first, and whether that is done"""
         self._clients: Dict[str, _Client] = {}
         """Connected clients by name"""
+        self._handlers: Set[Task[None]] = set()
+        """Of connections. They go on after a reset, e.g. to store a visit"""
         self._confirming: Dict[VisitId, asyncio.Event] = {}
         """Visits somebody waits for. Set once they are finalized"""
         self._late_flush_tasks: Dict[Task[None], VisitId] = {}
@@ -163,6 +165,9 @@ class StorageController:
         and the coroutine just dies without any message.
         By having this function be a wrapper we at least get a log message
         """
+        task = asyncio.current_task()
+        assert task is not None
+        self._handlers.add(task)
         try:
             await self.handler(reader, writer)
         except Exception as e:
@@ -170,6 +175,7 @@ class StorageController:
                 "An exception occurred while processing records", exc_info=e
             )
         writer.close()
+        self._handlers.discard(task)
         with contextlib.suppress(ConnectionError):  # Reported by handler()
             await writer.wait_closed()
 
@@ -508,7 +514,7 @@ class StorageController:
         while True:
             await asyncio.sleep(STATUS_UPDATE_INTERVAL)
             visit_id_count = len(self.store_record_tasks.keys())
-            task_count = 0
+            task_count = self.structured_storage.waiting_records
             for task_list in self.store_record_tasks.values():
                 for task in task_list:
                     if not task.done():
@@ -694,6 +700,8 @@ class StorageController:
         self.logger.info("Starting wait_closed")
         await server.wait_closed()
         self.logger.info("Completed wait_closed")
+        if self._handlers:  # It does not wait for those of reset connections
+            await asyncio.wait(self._handlers)
 
         await self.shutdown(update_completion_queue)
 

@@ -68,6 +68,12 @@ class StructuredStorageProvider(StorageProvider):
         """
         pass
 
+    @property
+    def waiting_records(self) -> int:
+        """How many records wait for a write that is running. The crawl ends if they
+        are too many and get no fewer for STATUS_TIMEOUT."""
+        return 0
+
     @abstractmethod
     async def finalize_visit_id(
         self, visit_id: VisitId, interrupted: bool = False

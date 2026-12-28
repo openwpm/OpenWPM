@@ -17,6 +17,9 @@ time-in-test test.storage.test_confirm_visit.test_sending_browser_is_not_silent
 time-in-test test.storage.test_slow_commit.execute
 time-in-test test.storage.test_slow_commit.test_cancelled_flush_ends_before_the_next_write
 time-in-test test.storage.test_slow_commit.test_storage_reads_during_a_commit
+time-in-test test.storage.test_slow_write.test_batch
+time-in-test test.storage.test_slow_write.test_leveldb
+time-in-test test.storage.test_slow_write.test_waiting_records_are_reported
 time-in-test test.storage.test_storage_controller.test_completion_waits_for_late_record_being_stored
 time-in-test test.storage.test_storage_controller.test_idle_flush_is_retried_after_failure
 time-in-test test.storage.test_storage_controller.test_records_after_finalize
