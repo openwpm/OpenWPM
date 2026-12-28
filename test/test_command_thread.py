@@ -141,6 +141,7 @@ class Browser:
         manager.logger = logging.getLogger("openwpm")
         manager.browsers = [self.handle]
         manager.storage_controller_handle = storage = Mock()
+        storage.shutdown.return_value = 0
         storage.get_next_visit_id.return_value = VisitId(7)
         storage.get_most_recent_status.return_value = 0
         self.restarts = Mock(wraps=self.handle.restart_browser_manager)

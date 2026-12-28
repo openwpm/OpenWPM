@@ -18,7 +18,10 @@ class InstrumentBlockedError(CommandExecutionError):
 
 
 class StorageConnectionError(Exception):
-    """Raise when the storage controller is gone. There is no reconnect."""
+    """Raise when the storage controller is gone. There is no reconnect.
+
+    TaskManager.close() raises it if data may have been lost that way.
+    """
 
 
 class ProfileLoadError(Exception):

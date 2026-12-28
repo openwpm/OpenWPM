@@ -6,7 +6,7 @@ import time
 from collections import defaultdict
 from functools import partial
 from pathlib import Path
-from typing import DefaultDict, Dict, List
+from typing import DefaultDict, Dict, List, Optional
 from unittest.mock import Mock
 
 import pytest
@@ -15,7 +15,7 @@ from pyarrow import Table
 from openwpm.browser_manager import BrowserManagerHandle
 from openwpm.command_sequence import CommandSequence
 from openwpm.config import BrowserParamsInternal, ManagerParamsInternal
-from openwpm.errors import CommandExecutionError
+from openwpm.errors import CommandExecutionError, StorageConnectionError
 from openwpm.storage import storage_controller
 from openwpm.storage.local_storage import LocalArrowProvider
 from openwpm.storage.sql_provider import SQLiteStorageProvider
@@ -47,9 +47,10 @@ class Crawl:
         self.manager = manager = TaskManager.__new__(TaskManager)
         manager.closing = False
         manager._storage_closed = threading.Event()
+        manager._lost_visits = 0
         manager.browsers = []
         manager.logger = logging.getLogger("openwpm")
-        manager.logging_server = Mock()
+        manager.logging_server = self.logging_server = Mock()
         manager.storage_controller_handle = handle
         manager.unsaved_command_sequences = {}
         manager.callback_thread = threading.Thread(
@@ -78,10 +79,20 @@ class Crawl:
             sock.finalize_visit_id(visit_id, True)
 
     def close(self) -> None:
-        closer = threading.Thread(target=self.manager.close, daemon=True)
+        errors = []
+
+        def close() -> None:
+            try:
+                self.manager.close()
+            except Exception as e:  # noqa: BLE001
+                errors.append(e)
+
+        closer = threading.Thread(target=close, daemon=True)
         closer.start()
         closer.join(40)
         assert not closer.is_alive(), "close() hangs"
+        if errors:
+            raise errors[0]
 
 
 @pytest.mark.parametrize(
@@ -105,8 +116,52 @@ def test_unreported_visits_fail(tmp_path: Path) -> None:
     crawl = Crawl(LocalArrowProvider(tmp_path))
     crawl.add_callbacks(VISIT_IDS[:2])
     crawl.process.kill()
-    crawl.close()
+    with pytest.raises(StorageConnectionError, match=r"code -9, .* for it: 2\."):
+        crawl.close()
     assert crawl.calls == {v: [False] for v in VISIT_IDS[:2]}
+
+
+@pytest.mark.parametrize("callbacks", [0, 3])
+@pytest.mark.parametrize(
+    "error, hides_loss",
+    [
+        (None, False),
+        (SystemExit(0), False),
+        (SystemExit(), False),
+        (SystemExit(2), True),
+        (KeyError("raised by the crawl"), True),
+    ],
+    ids=repr,
+)
+def test_failed_last_flush_is_raised(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    error: Optional[BaseException],
+    hides_loss: bool,
+    callbacks: int,
+) -> None:
+    class FailingProvider(LocalArrowProvider):
+        async def write_table(
+            self, table_name: TableName, table: Table, basename_template: str
+        ) -> None:
+            raise OSError("Could not connect")
+
+    crawl = Crawl(FailingProvider(tmp_path))
+    crawl.add_callbacks(VISIT_IDS[:callbacks])
+    crawl.store_visits(VISIT_IDS[:3])
+    with pytest.raises(BaseException) as raised:
+        with crawl.manager:
+            if error:
+                raise error
+    if hides_loss:
+        assert raised.value is error
+    else:
+        assert isinstance(raised.value, StorageConnectionError)
+        assert ("for it: 3." in str(raised.value)) == bool(callbacks)
+    assert "ended with exit code 1, so data may be missing" in caplog.text
+    assert crawl.calls == {v: [False] for v in VISIT_IDS[:callbacks]}
+    assert not crawl.process.is_alive()
+    crawl.logging_server.close.assert_called_once()
 
 
 def test_storage_is_killed_after_timeout(
@@ -124,7 +179,8 @@ def test_storage_is_killed_after_timeout(
     crawl = Crawl(StuckProvider(tmp_path))
     crawl.add_callbacks(VISIT_IDS[:3])
     crawl.store_visits(VISIT_IDS[:3])
-    crawl.close()
+    with pytest.raises(StorageConnectionError, match=r"code -9, .* for it: 3\."):
+        crawl.close()
     assert not crawl.process.is_alive()
     assert crawl.calls == {v: [False] for v in VISIT_IDS[:3]}
 

@@ -107,6 +107,7 @@ class TaskManager:
         # Flow control
         self.closing = False
         self._storage_closed = threading.Event()
+        self._lost_visits = 0
         self.failure_status: Optional[Dict[str, Any]] = None
         self.threadlock = threading.Lock()
         self.failure_count = 0
@@ -182,7 +183,15 @@ class TaskManager:
         """
         Execute shutdown procedure for TaskManager
         """
-        self.close()
+        try:
+            self.close()
+        except Exception:
+            # sys.exit(0) must not report success either
+            if exc_val is None or (
+                isinstance(exc_val, SystemExit) and not exc_val.code
+            ):
+                raise
+            self.logger.error("Failed to shut down cleanly", exc_info=True)
 
     def _initialize_browsers(
         self, browser_params: List[BrowserParamsInternal]
@@ -355,12 +364,22 @@ class TaskManager:
                     error = error or e
                 browser.sock.close()  # The storage controller waits for its clients
 
-            self.storage_controller_handle.shutdown()
+            exit_code = self.storage_controller_handle.shutdown()
         finally:
             # Otherwise the callback thread keeps the interpreter alive
             self._storage_closed.set()
         if hasattr(self, "callback_thread"):
             self.callback_thread.join()
+        if exit_code != 0:
+            message = (
+                f"The storage controller ended with exit code {exit_code}, so data "
+                "may be missing. The log has the cause."
+            )
+            if self._lost_visits:
+                message += f" Callbacks that got False for it: {self._lost_visits}."
+            self.logger.critical(message)
+            # Matters more than a browser's error, which is in the log
+            error = StorageConnectionError(message)
         self.logging_server.close()
         if error:
             raise error
@@ -558,6 +577,7 @@ class TaskManager:
                 break
             self._storage_closed.wait(1)
 
+        self._lost_visits = len(self.unsaved_command_sequences)
         for visit_id in list(self.unsaved_command_sequences):
             self.logger.error(
                 "The storage controller never reported visit_id %d", visit_id

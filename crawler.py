@@ -320,7 +320,10 @@ except BaseException:
     # An unclosed manager's threads would keep the process alive
     if not manager.closing:
         manager.logger.error("Crawl aborted, shutting down", exc_info=True)
-        manager.close(relaxed=False)
+        try:
+            manager.close(relaxed=False)
+        except Exception:
+            manager.logger.error("Failed to shut down cleanly", exc_info=True)
     raise
 manager.close()
 

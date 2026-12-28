@@ -50,6 +50,8 @@ manager.close()
 
 Please note that you need to close the manager, because by default `CommandSequence`s are executed in a non-blocking fashion meaning that you might reach the end of your main function/file before the CommandSequence completed running.
 
+`close()` waits until everything is saved. If the storage process fails or has to be killed, `close()` still closes everything, calls the outstanding callbacks with `False`, and then raises `StorageConnectionError`, whether or not the visits have callbacks. With `with TaskManager(...) as manager:`, an exception that ends the block is raised instead, and the loss is only logged. `sys.exit(0)` in the block does not hide the loss.
+
 `TaskManager.execute_command_sequence` has an optional `index` parameter that enables the user to specify which of the existing browsers should execute a command. The options are
 
 - `None`: the command is executed by a browser on a first-come, first-serve basis

@@ -18,6 +18,7 @@ from unittest import mock
 import redis
 
 from openwpm.config import validate_crawl_configs
+from openwpm.errors import StorageConnectionError
 
 SCENARIO = sys.argv[1]
 JOBS = [job.encode() for job in sys.argv[2:]]
@@ -166,6 +167,8 @@ class FakeManager:
         sigterm_during("close")
         self.thread.join()
         event("closed", relaxed=relaxed)
+        if SCENARIO.startswith("storage_fails"):
+            raise StorageConnectionError
 
 
 with (

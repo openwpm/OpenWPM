@@ -893,9 +893,12 @@ class StorageControllerHandle:
             finished_visit_ids.append(self.completion_queue.get())
         return finished_visit_ids
 
-    def shutdown(self) -> None:
+    def shutdown(self) -> Optional[int]:
         """Let the storage controller process finish, or kill it after
-        SHUTDOWN_TIMEOUT. Either way nothing is stored or reported afterwards."""
+        SHUTDOWN_TIMEOUT. Either way nothing is stored or reported afterwards.
+
+        Returns its exit code. Unless that is 0, data may be missing.
+        """
         assert isinstance(self.storage_controller, Process)
         if hasattr(self, "sock"):  # Missing if launch() failed
             self.sock.close()  # The storage controller waits for its clients
@@ -920,6 +923,8 @@ class StorageControllerHandle:
             "%s took %s seconds to close."
             % (type(self).__name__, str(time.time() - start_time))
         )
+        exit_code: Optional[int] = self.storage_controller.exitcode
+        return exit_code
 
     def get_most_recent_status(self) -> int:
         """Return the most recent queue size sent from the Storage Controller process"""
