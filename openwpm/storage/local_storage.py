@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from pathlib import Path
 
@@ -18,7 +19,8 @@ class LocalArrowProvider(ArrowProvider):
     async def write_table(
         self, table_name: TableName, table: Table, basename_template: str
     ) -> None:
-        pq.write_to_dataset(
+        await asyncio.to_thread(
+            pq.write_to_dataset,
             table,
             str(self.storage_path / table_name),
             compression=self.compression,

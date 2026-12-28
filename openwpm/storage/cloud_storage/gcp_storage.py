@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from typing import Optional, Set
 
@@ -46,10 +47,19 @@ class GcsStructuredProvider(ArrowProvider):
     async def init(self) -> None:
         await super(GcsStructuredProvider, self).init()
         self.file_system = GCSFileSystem(
-            project=self.project, token=self.token, access="read_write"
+            project=self.project,
+            token=self.token,
+            access="read_write",
+            # Not shared, as a transaction applies to every user of the object
+            skip_instance_cache=True,
         )
 
     async def write_table(
+        self, table_name: TableName, table: Table, basename_template: str
+    ) -> None:
+        await asyncio.to_thread(self._upload, table_name, table, basename_template)
+
+    def _upload(
         self, table_name: TableName, table: Table, basename_template: str
     ) -> None:
         # Without it, gcsfs completes a failed upload once its file is garbage
