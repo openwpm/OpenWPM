@@ -25,6 +25,9 @@ class BaseCommand(ABC):
     _event_data: Optional[Dict[str, Any]] = None
     """Internal: settle_ms and still_open for the visit_events row"""
 
+    _traceparent: Optional[str] = None
+    """Internal: W3C trace context of the visit's span"""
+
     def set_visit_browser_id(self, visit_id: VisitId, browser_id: BrowserId) -> None:
         self.visit_id = visit_id
         self.browser_id = browser_id

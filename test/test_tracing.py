@@ -1,5 +1,6 @@
 """Traces, sent to a fake collector in this process."""
 
+import json
 import logging
 import socket
 import threading
@@ -9,7 +10,9 @@ from typing import Any, Callable, Generator, List
 
 import pytest
 
+from openwpm.browser_manager import BrowserManager, ExtensionSocket
 from openwpm.command_sequence import CommandSequence
+from openwpm.commands.types import BaseCommand
 from openwpm.errors import ConfigError
 from openwpm.types import BrowserId, VisitId
 from openwpm.utilities import tracing
@@ -417,6 +420,11 @@ def test_visit_spans(
     assert not absent & attributes(visit).keys()
 
 
+class SendCommand(BaseCommand):
+    def execute(self, *args: Any) -> None:
+        args[-1].send({"action": "Probe"})
+
+
 @pytest.mark.parametrize("mode", ["accept", "silent"])
 def test_visit_of_a_failing_command(
     mode: str,
@@ -429,23 +437,45 @@ def test_visit_of_a_failing_command(
     monkeypatch.setattr(tracing, "CLOSE_TIMEOUT", 0.05 if mode == "silent" else 10)
     browser = Browser(tmp_path, monkeypatch)
     traces = browser.handle.tracing = new_tracing()
-    try:
-        browser.run(RaiseCommand(ValueError))
-    finally:
-        browser.handle.kill_browser_manager()
-        traces.close()
+    with socket.create_server(("127.0.0.1", 0)) as extension:
+
+        def connect(*_: Any) -> ExtensionSocket:  # Runs in the BrowserManager process
+            client = ExtensionSocket()
+            client.connect(*extension.getsockname())
+            return client
+
+        monkeypatch.setattr(BrowserManager, "_start_extension", connect)
+        try:
+            # Forks a BrowserManager with the extension above
+            browser.handle.is_fresh = False
+            assert browser.handle.restart_browser_manager(clear_profile=True)
+            browser.run(SendCommand(), RaiseCommand(ValueError))
+        finally:
+            browser.handle.kill_browser_manager()
+            traces.close()
+        connection, _ = extension.accept()
+        with connection, connection.makefile("rb") as received:
+            messages = received.read()
 
     rows = browser.crawl_history()
-    assert [r["command_status"] for r in rows] == ["ok", "error"]
+    assert [r["command_status"] for r in rows] == ["ok", "ok", "error"]
+    assert json.loads(rows[1]["arguments"]).keys() == {
+        "visit_id",
+        "browser_id",
+        "start_time",
+    }
     assert browser.task_manager.failure_count == 1
     if mode == "silent":
         return
     *commands, restart, visit = collector.spans()
     assert [s.name for s in commands] == [r["command"] for r in rows]
-    assert commands[1].status.message == rows[1]["error"].strip()
+    assert commands[2].status.message == rows[2]["error"].strip()
     assert (restart.name, visit.name) == ("restart", "visit")
     assert attributes(restart)["openwpm.reason"] == "command_failed"
-    assert visit.status.message == f"command: {rows[1]['error'].strip()}"
+    assert visit.status.message == f"command: {rows[2]['error'].strip()}"
+    traceparent = f"00-{visit.trace_id.hex()}-{visit.span_id.hex()}-"
+    probe = f'{{"action": "Probe", "traceparent": "{traceparent}'
+    assert probe.encode() in messages
 
 
 def test_timed_out_command_says_so(
@@ -534,3 +564,20 @@ def test_sdk_disabled_sends_nothing(
     visit_trace(traces).end({})
     traces.close()
     assert not collector.requests
+
+
+def test_context_is_added_to_dicts_only() -> None:
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        client = ExtensionSocket()
+        client.traceparent = "00-ab-cd-01"
+        client.connect(*server.getsockname())
+        connection, _ = server.accept()
+        message = {"action": "Finalize"}
+        client.send(message)
+        client.send(7)
+        client.close()
+        with connection, connection.makefile("rb") as received:
+            data = received.read()
+    assert b'{"action": "Finalize", "traceparent": "00-ab-cd-01"}' in data
+    assert data.endswith(b"j7")
+    assert message == {"action": "Finalize"}
