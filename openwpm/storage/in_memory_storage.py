@@ -163,7 +163,9 @@ class MemoryArrowProvider(ArrowProvider):
         self.queue = create_queue()
         self.handle = MemoryProviderHandle(self.queue)
 
-    async def write_table(self, table_name: TableName, table: Table) -> None:
+    async def write_table(
+        self, table_name: TableName, table: Table, basename_template: str
+    ) -> None:
         self.queue.put((table_name, table))
 
     async def shutdown(self) -> None:

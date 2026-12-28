@@ -42,13 +42,16 @@ class S3StructuredProvider(ArrowProvider):
         await super(S3StructuredProvider, self).init()
         self.file_system = S3FileSystem(**self.kwargs)
 
-    async def write_table(self, table_name: TableName, table: Table) -> None:
+    async def write_table(
+        self, table_name: TableName, table: Table, basename_template: str
+    ) -> None:
         self.file_system.start_transaction()
         pq.write_to_dataset(
             table,
             self.base_path.format(table_name=table_name),
             filesystem=self.file_system,
             compression=self.compression,
+            basename_template=basename_template,
         )
         self.file_system.end_transaction()
 

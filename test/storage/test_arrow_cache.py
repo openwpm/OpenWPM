@@ -54,7 +54,9 @@ async def test_flush_can_be_retried_after_failed_write() -> None:
     class FlakyProvider(MemoryArrowProvider):
         fail = True
 
-        async def write_table(self, table_name: TableName, table: Table) -> None:
+        async def write_table(
+            self, table_name: TableName, table: Table, basename_template: str
+        ) -> None:
             if table_name == "callstacks" and self.fail:
                 self.fail = False
                 raise OSError("503 SlowDown")
@@ -79,6 +81,47 @@ async def test_flush_can_be_retried_after_failed_write() -> None:
 
 @pytest.mark.pyonly
 @pytest.mark.asyncio
+async def test_failed_flush_of_a_full_cache_is_repeated_at_the_next_visit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(arrow_storage, "CACHE_SIZE", 2)
+    written = []
+
+    class FlakyProvider(MemoryArrowProvider):
+        fail = True
+
+        async def write_table(
+            self, table_name: TableName, table: Table, basename_template: str
+        ) -> None:
+            if self.fail:
+                self.fail = False
+                raise OSError("503 SlowDown")
+            written.append(table["visit_id"].to_pylist())
+
+    prov = FlakyProvider()
+    await prov.init()
+    for visit_id in map(VisitId, range(4)):
+        assert written == []
+        row = {"visit_id": visit_id, "browser_id": 1}
+        await prov.store_record(TableName("crawl_history"), visit_id, row)
+        await prov.finalize_visit_id(visit_id)
+    assert written == [[0, 1, 2], [3]]
+
+
+@pytest.mark.pyonly
+def test_outdated_write_table_is_refused_at_the_start() -> None:
+    class OutdatedProvider(MemoryArrowProvider):
+        async def write_table(  # type: ignore[override]
+            self, table_name: TableName, table: Table
+        ) -> None:
+            pass
+
+    with pytest.raises(TypeError, match="too many positional arguments"):
+        OutdatedProvider()
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
 async def test_finalize_survives_failed_cache_flush(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -88,7 +131,9 @@ async def test_finalize_survives_failed_cache_flush(
     class FlakyProvider(MemoryArrowProvider):
         fail = True
 
-        async def write_table(self, table_name: TableName, table: Table) -> None:
+        async def write_table(
+            self, table_name: TableName, table: Table, basename_template: str
+        ) -> None:
             if self.fail:
                 self.fail = False
                 raise OSError("503 SlowDown")

@@ -222,6 +222,8 @@ For storing unstructured data locally we also offer two solutions:
 When running in the cloud, saving records to disk is not a reasonable thing to do.
 So we offer a remote StorageProviders for S3 (See [#823](https://github.com/openwpm/OpenWPM/issues/823)) and GCP.
 Currently, all remote StorageProviders write to the respective object storage service (S3/GCS).
+On GCS, the account needs `storage.objects.delete` (e.g. `roles/storage.objectUser`) to repeat
+a failed upload. Without it, one lost answer can block all later Parquet files of the crawl.
 The structured providers use the Parquet format.
 
 **NOTE:** The Parquet and SQL schemas should be kept in sync except

@@ -1,10 +1,12 @@
 import asyncio
+import inspect
 import logging
 import random
+import uuid
 from abc import abstractmethod
 from asyncio import Task
 from collections import defaultdict
-from typing import Any, DefaultDict, Dict, Iterator, List, Optional
+from typing import Any, DefaultDict, Dict, Iterator, List, Optional, Tuple
 
 import pandas as pd
 import pyarrow as pa
@@ -50,6 +52,8 @@ class ArrowProvider(StructuredStorageProvider):
         pq.write_table(
             pa.table({"probe": [0]}), pa.BufferOutputStream(), compression=compression
         )
+        # Likewise on a write_table() that lacks a parameter
+        inspect.signature(self.write_table).bind("table_name", None, "template")
         self.compression = compression
         self.logger = logging.getLogger("openwpm")
 
@@ -63,6 +67,10 @@ class ArrowProvider(StructuredStorageProvider):
 
         # Record batches by TableName
         self._batches: DefaultDict[TableName, List[pa.RecordBatch]] = defaultdict(list)
+
+        # The arguments of a write_table() that has not returned. A failed attempt
+        # may have stored the file, or still may, so all attempts have to be equal.
+        self._unwritten_file: Optional[Tuple[TableName, Table, str]] = None
         self._instance_id = random.getrandbits(32)
 
         self.flush_events: List[asyncio.Event] = list()
@@ -122,6 +130,8 @@ class ArrowProvider(StructuredStorageProvider):
             raise ExceptionGroup("Could not create all record batches", errors)
 
     def _is_cache_full(self) -> bool:
+        if self._unwritten_file:  # Its batches are not in _batches any more
+            return True
         for batches in self._batches.values():
             if len(batches) > CACHE_SIZE:
                 return True
@@ -172,10 +182,13 @@ class ArrowProvider(StructuredStorageProvider):
             return asyncio.create_task(wait_on_condition(event))
 
     @abstractmethod
-    async def write_table(self, table_name: TableName, table: Table) -> None:
+    async def write_table(
+        self, table_name: TableName, table: Table, basename_template: str
+    ) -> None:
         """Write out the table to persistent storage
 
-        This should only return once it's actually saved out
+        This should only return once it's actually saved out. If it raises, it is
+        called again with the same arguments, and has to replace what it wrote.
         """
 
     async def flush_cache(self, lock: Optional[asyncio.Lock] = None) -> None:
@@ -191,12 +204,17 @@ class ArrowProvider(StructuredStorageProvider):
         assert lock == self.storing_lock and lock.locked()
 
         try:
-            for table_name in list(self._batches):
-                table = pa.Table.from_batches(self._batches[table_name])
-                await self.write_table(table_name, table)
-                # Drop each table once written, or a retry after a failure
-                # would write it twice.
-                del self._batches[table_name]
+            while self._unwritten_file or self._batches:
+                if self._unwritten_file is None:
+                    table_name = next(iter(self._batches))
+                    self._unwritten_file = (
+                        table_name,
+                        pa.Table.from_batches(self._batches[table_name]),
+                        f"{uuid.uuid4().hex}-{{i}}.parquet",
+                    )
+                    del self._batches[table_name]
+                await self.write_table(*self._unwritten_file)
+                self._unwritten_file = None
 
             for event in self.flush_events:
                 event.set()
@@ -206,6 +224,11 @@ class ArrowProvider(StructuredStorageProvider):
                 lock.release()
 
     async def shutdown(self) -> None:
+        if self._unwritten_file:
+            self.logger.error(
+                "While shutting down a file for table %s was not written",
+                self._unwritten_file[0],
+            )
         for table_name, batches in self._batches.items():
             if len(batches) != 0:
                 self.logger.error(

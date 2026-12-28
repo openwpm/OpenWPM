@@ -15,11 +15,14 @@ class LocalArrowProvider(ArrowProvider):
         super().__init__(compression)
         self.storage_path = storage_path
 
-    async def write_table(self, table_name: TableName, table: Table) -> None:
+    async def write_table(
+        self, table_name: TableName, table: Table, basename_template: str
+    ) -> None:
         pq.write_to_dataset(
             table,
             str(self.storage_path / table_name),
             compression=self.compression,
+            basename_template=basename_template,
         )
 
 

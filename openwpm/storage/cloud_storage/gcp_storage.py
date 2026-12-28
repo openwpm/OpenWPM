@@ -47,13 +47,19 @@ class GcsStructuredProvider(ArrowProvider):
             project=self.project, token=self.token, access="read_write"
         )
 
-    async def write_table(self, table_name: TableName, table: Table) -> None:
-        pq.write_to_dataset(
-            table,
-            self.base_path.format(table_name=table_name),
-            filesystem=self.file_system,
-            compression=self.compression,
-        )
+    async def write_table(
+        self, table_name: TableName, table: Table, basename_template: str
+    ) -> None:
+        # Without it, gcsfs completes a failed upload once its file is garbage
+        # collected, and so replaces the file of the retry by a truncated one
+        with self.file_system.transaction:
+            pq.write_to_dataset(
+                table,
+                self.base_path.format(table_name=table_name),
+                filesystem=self.file_system,
+                compression=self.compression,
+                basename_template=basename_template,
+            )
 
     async def shutdown(self) -> None:
         pass
