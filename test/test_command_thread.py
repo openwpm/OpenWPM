@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import signal
+import socket
 import sqlite3
 import threading
 from functools import partial
@@ -16,7 +17,7 @@ from multiprocess import Queue
 from selenium.common.exceptions import WebDriverException
 from selenium.webdriver import Firefox
 
-from openwpm import task_manager
+from openwpm import task_manager, visit_event
 from openwpm.browser_manager import (
     BrowserManager,
     BrowserManagerHandle,
@@ -43,6 +44,7 @@ from openwpm.storage.sql_provider import SQLiteStorageProvider
 from openwpm.storage.storage_controller import (
     DataSocket,
     StorageControllerHandle,
+    VisitReport,
     VisitState,
 )
 from openwpm.storage.storage_providers import TableName
@@ -140,7 +142,7 @@ class Browser:
         )
         monkeypatch.setattr("openwpm.browser_manager.time.sleep", Mock())
         self.sock = Mock()
-        self.sock.confirm_visit.return_value = VisitState.SAVED
+        self.sock.confirm_visit.return_value = VisitReport(VisitState.SAVED)
         self.handle = BrowserManagerHandle(
             ManagerParamsInternal(),
             BrowserParamsInternal(browser_id=BrowserId(1)),
@@ -511,9 +513,9 @@ def test_dump_that_quits_firefox_runs_after_the_visit(
 ) -> None:
     rows_when_confirmed = []
 
-    def confirm_visit(*_: int) -> VisitState:
+    def confirm_visit(*_: int) -> VisitReport:
         rows_when_confirmed.append(browser.crawl_history()[-1]["command"])
-        return VisitState.SAVED
+        return VisitReport(VisitState.SAVED)
 
     def exceed_limit(_: str, __: VisitId, row: Dict[str, Any]) -> None:
         if over_memory_limit and row.get("command") == "FinalizeCommand":
@@ -552,14 +554,14 @@ def test_failed_dump_does_not_fail_the_visit(browser: Browser) -> None:
 
 def test_visit_with_lost_records_fails_without_a_restart(browser: Browser) -> None:
     process = browser.handle.browser_manager
-    browser.sock.confirm_visit.return_value = VisitState.LOST
+    browser.sock.confirm_visit.return_value = VisitReport(VisitState.LOST)
     browser.run(FakeDumpCommand(None))
     assert browser.crawl_history()[-1]["command"] == "FinalizeCommand"
     assert browser.task_manager.failure_count == 1
     browser.sock.finalize_visit_id.assert_not_called()
     assert browser.handle.browser_manager is process
 
-    browser.sock.confirm_visit.return_value = VisitState.SAVED
+    browser.sock.confirm_visit.return_value = VisitReport(VisitState.SAVED)
     browser.run()
     browser.restarts.assert_not_called()
     assert browser.task_manager.failure_count == 0
@@ -571,7 +573,7 @@ def test_visit_with_lost_records_fails_without_a_restart(browser: Browser) -> No
 def test_unconfirmed_visit_fails_with_a_restart(
     browser: Browser, state: VisitState
 ) -> None:
-    browser.sock.confirm_visit.return_value = state
+    browser.sock.confirm_visit.return_value = VisitReport(state)
     browser.run()
     browser.sock.finalize_visit_id.assert_called_once_with(success=False, visit_id=7)
     browser.restarts.assert_called_once_with(clear_profile=False)
@@ -702,7 +704,7 @@ def test_only_an_unconfirmed_visit_waits_for_late_records(
 ) -> None:
     drained = Mock()
     monkeypatch.setattr("openwpm.browser_manager.time.sleep", drained)
-    browser.sock.confirm_visit.return_value = state
+    browser.sock.confirm_visit.return_value = VisitReport(state)
     browser.run()
     confirmed = state in (VisitState.SAVED, VisitState.LOST)
     assert drained.mock_calls == ([] if confirmed else [call(2)])
@@ -1043,7 +1045,7 @@ def test_one_event_per_visit(
         failing = Mock(return_value=False)
         monkeypatch.setattr(browser.handle, "launch_browser_manager", failing)
     elif case == "storage":
-        browser.sock.confirm_visit.return_value = VisitState.SILENT
+        browser.sock.confirm_visit.return_value = VisitReport(VisitState.SILENT)
     elif case == "thread":
         command_sequence.append_command(UnstorableCommand(ValueError), timeout=10)
     browser.task_manager._start_thread(browser.handle, command_sequence).join(30)
@@ -1223,7 +1225,7 @@ def test_event_names_the_restarts(
     elif case == "asked":
         commands = [RestartCommand()]
     elif case == "unconfirmed":
-        browser.sock.confirm_visit.return_value = VisitState.SILENT
+        browser.sock.confirm_visit.return_value = VisitReport(VisitState.SILENT)
     elif case == "thread":
         commands = [UnstorableCommand(ValueError)]
     elif case == "profile_size":
@@ -1243,3 +1245,53 @@ def test_event_names_the_restarts(
     logged = json.loads(event["restarts"])
     assert [(r["when"], r["reason"], r["ok"]) for r in logged] == restarts
     assert all(r["ms"] >= 0 and r["attempts"] >= 1 for r in logged)
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_event_holds_the_report_of_storage(browser: Browser, failed: bool) -> None:
+    report = VisitReport(VisitState.LOST, {"javascript": 3}, 1, 4, ["file"], 5)
+    browser.sock.confirm_visit.return_value = report
+    browser.run(*[RaiseCommand(ValueError)] if failed else [])
+
+    asked = browser.sock.confirm_visit
+    asked.assert_called_once_with(7, 1, *[visit_event.REPORT_TIMEOUT] if failed else [])
+    (event,) = visit_events(browser)
+    assert json.loads(event["records"]) == {"javascript": 3}
+    assert (event["files"], event["file_bytes"]) == (1, 4)
+    assert json.loads(event["lost"]) == ["file"]
+    assert event["storage_finalize_ms"] == 5
+    assert (event["confirm_ms"] is None) == failed
+
+
+@pytest.mark.parametrize("second", [VisitState.LOST, VisitState.UNKNOWN])
+@pytest.mark.parametrize("first", [VisitState.SILENT, VisitState.DISCONNECTED])
+def test_storage_is_asked_again_after_an_early_answer(
+    browser: Browser, first: VisitState, second: VisitState
+) -> None:
+    later = VisitReport(second)
+    if second is VisitState.LOST:
+        later = VisitReport(second, {}, 0, 0, ["record:javascript"], 2)
+    browser.sock.confirm_visit.side_effect = [
+        VisitReport(first, {}, 0, 0, ["file"]),
+        later,
+    ]
+    browser.run()
+
+    (event,) = visit_events(browser)
+    lost = "record:javascript" if second is VisitState.LOST else "file"
+    assert json.loads(event["lost"]) == [lost]
+
+
+def test_event_does_not_wait_for_a_stuck_storage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(visit_event, "REPORT_TIMEOUT", 0.1)
+    with socket.create_server(("127.0.0.1", 0)) as server:  # Never answers
+        sock = DataSocket(server.getsockname(), "BrowserManagerHandle-1")
+        store_record = Mock(wraps=sock.store_record)
+        monkeypatch.setattr(sock, "store_record", store_record)
+        event = VisitEvent(VisitId(7), BrowserId(1))
+        event.finalized_as_failed()
+        event.send(sock, closed_on_purpose=False)
+        store_record.assert_called_once()
+        sock.socket.close()

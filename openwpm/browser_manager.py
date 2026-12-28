@@ -562,7 +562,10 @@ class BrowserManagerHandle:
                 )
             elif isinstance(command, FinalizeCommand):
                 asked_at = time.monotonic()
-                state = self.sock.confirm_visit(visit_id, self.browser_id)
+                report = event.report = self.sock.confirm_visit(
+                    visit_id, self.browser_id
+                )
+                state = report.state
                 event.confirm_ms = ms_since(asked_at)
                 if state is VisitState.SAVED:
                     event.saved = True
@@ -608,6 +611,8 @@ class BrowserManagerHandle:
     def finalize_failed_visit(self, visit_id: VisitId) -> None:
         """Ignored if the visit is finalized already"""
         self.sock.finalize_visit_id(success=False, visit_id=visit_id)
+        if self.visit_event:
+            self.visit_event.finalized_as_failed()
 
     def fail_visit(self, error: BaseException) -> None:
         """For the event of the visit, if one runs"""

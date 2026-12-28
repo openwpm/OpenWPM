@@ -65,7 +65,7 @@ def test_storage_reads_during_a_commit(tmp_path: Path, commit: bool) -> None:
         storage.browser.finalize_visit_id(VisitId(1), True)
     browser.finalize_visit_id(VisitId(2), True)
     for i in (1, 2):
-        state = storage.sock.confirm_visit(VisitId(i), BrowserId(i))
+        state = storage.sock.confirm_visit(VisitId(i), BrowserId(i)).state
         assert state is VisitState.SAVED
     with closing(sqlite3.connect(db)) as con:
         rows = con.execute("SELECT visit_id FROM crawl_history ORDER BY rowid")
