@@ -44,3 +44,4 @@ time-in-test test/test_pages/js_instrument/forged_records.js
 time-in-test test/test_pages/js_instrument/leave_and_return.js
 time-in-test test/test_pages/service_worker_beats.js
 time-in-test test/test_pages/service_worker_not_active.js
+time-in-test test/test_pages/vendor/fingerprintjs-5.2.0.umd.min.js
