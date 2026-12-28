@@ -398,6 +398,47 @@ def test_long_keys_and_values_are_cut(
     ] == [("v", None, old, new) for old, new in zip(recorded, recorded[1:])]
 
 
+class MoveTabToNewWindow(BaseCommand):
+    def __repr__(self) -> str:
+        return "MoveTabToNewWindow"
+
+    def execute(
+        self,
+        webdriver: Firefox,
+        browser_params: BrowserParams,
+        manager_params: ManagerParamsInternal,
+        extension_socket: ClientSocket,
+    ) -> None:
+        with webdriver.context(webdriver.CONTEXT_CHROME):
+            # The only tab of a window cannot leave it.
+            webdriver.execute_script(
+                "const tab = gBrowser.selectedTab;"
+                "gBrowser.addTrustedTab('about:blank');"
+                "gBrowser.replaceTabWithWindow(tab);"
+            )
+        time.sleep(5)
+
+
+def test_window_id_follows_moved_tab(
+    tmp_path: Path, server: ServerUrls, xpi: None
+) -> None:
+    _crawl(
+        _params(tmp_path),
+        SQLiteStorageProvider(tmp_path / "crawl-data.sqlite"),
+        server.base + "/simple_a.html",
+        RunScript(
+            "localStorage.before = 1;"
+            "setTimeout(() => { localStorage.after = 1; }, 3000);"
+        ),
+        MoveTabToNewWindow(),
+    )
+    before, after = _web_storage_rows(tmp_path)
+    assert (before["key"], after["key"]) == ("before", "after")
+    assert after["tab_id"] == before["tab_id"] > 0
+    assert after["window_id"] > 0
+    assert after["window_id"] != before["window_id"]
+
+
 def test_pdf_viewer_is_not_recorded(
     tmp_path: Path, server: ServerUrls, xpi: None
 ) -> None:
