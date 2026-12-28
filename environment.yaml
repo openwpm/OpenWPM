@@ -15,6 +15,8 @@ dependencies:
 - multiprocess=0.70.19
 - mypy=2.5.0
 - nodejs=26.15.1
+- opentelemetry-exporter-otlp-proto-http=1.46.2
+- opentelemetry-sdk=1.46.2
 - pandas=3.1.2
 - pillow=13.0.0
 - pip=26.3.1

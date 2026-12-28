@@ -9,6 +9,8 @@ dependencies:
     - pre-commit
     - pytest
     - mypy
+    - opentelemetry-exporter-otlp-proto-http
+    - opentelemetry-sdk
     - pytest-asyncio
     - sphinx
     - sphinxcontrib-mermaid
