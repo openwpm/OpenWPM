@@ -111,9 +111,10 @@ export class JavascriptInstrument {
     update.value = escapeString(data.value);
     update.time_stamp = data.timeStamp;
 
-    // document_url is the current frame's document href
+    // document_url is the current frame's document href, which sender.url has
+    // from before any history.pushState in legacy
     // top_level_url is the top-level frame's document href
-    update.document_url = escapeUrl(sender.url);
+    update.document_url = escapeUrl(data.documentUrl ?? sender.url);
     if (topLevelUrl === undefined && tab) {
       // The tab's URL follows history.pushState, but also a navigation that has
       // begun since.

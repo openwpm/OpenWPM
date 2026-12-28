@@ -40,6 +40,8 @@ export interface JSLogMessageContent {
   receiver?: string | null;
   /** Legacy: in milliseconds, until the content script formats it. */
   timeStamp?: string | number;
+  /** Legacy only */
+  documentUrl?: string;
 }
 
 /** An envelope queued for delivery to the background page. */
@@ -75,6 +77,7 @@ interface CallContext {
   scriptLocEval: string;
   callStack: string;
   timeStamp: number;
+  documentUrl: string;
 }
 
 /** Why nothing is recorded. `blocked`: by the page, as opposed to a bad request */
@@ -103,8 +106,12 @@ export function getInstrumentJS(
   let inLog = false;
   // To keep track of the original order of events
   let ordinal = 0;
-  // The page can replace it later.
+  // The page can replace these later.
   const now = Date.now;
+  const getDocumentUrl = Object.getOwnPropertyDescriptor(
+    Document.prototype,
+    "URL",
+  )!.get!.bind(document) as () => string;
 
   // Options for JSOperation
   const JSOperation = {
@@ -284,6 +291,7 @@ export function getInstrumentJS(
       callStack: callContext.callStack,
       ordinal: ordinal++,
       timeStamp: callContext.timeStamp,
+      documentUrl: callContext.documentUrl,
     };
 
     try {
@@ -338,6 +346,7 @@ export function getInstrumentJS(
         callStack: callContext.callStack,
         ordinal: ordinal++,
         timeStamp: callContext.timeStamp,
+        documentUrl: callContext.documentUrl,
       };
       send("logCall", msg);
     } catch (error) {
@@ -419,6 +428,7 @@ export function getInstrumentJS(
   // To be called first: an accessor or serializeObject can run the page's code.
   function getOriginatingScriptContext(getCallStack = false): CallContext {
     const timeStamp = now();
+    const documentUrl = getDocumentUrl();
     const trace = getStackTrace().trim().split("\n");
     // return a context object even if there is an error
     const empty_context = {
@@ -429,6 +439,7 @@ export function getInstrumentJS(
       scriptLocEval: "",
       callStack: "",
       timeStamp,
+      documentUrl,
     };
     if (trace.length < 4) {
       return empty_context;
@@ -476,6 +487,7 @@ export function getInstrumentJS(
         scriptLocEval,
         callStack: getCallStack ? trace.slice(3).join("\n").trim() : "",
         timeStamp,
+        documentUrl,
       };
       return callContext;
     } catch (e) {

@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+  <head>
+    <title>Writes to window.name around changes of the URL</title>
+    <script>
+      window.name = "loaded";
+      history.pushState(null, "", "?pushed");
+      window.name = "pushed";
+      Object.defineProperty(document, "URL", { value: "about:shadowed" });
+      Object.defineProperty(Document.prototype, "URL", { get: () => "about:replaced" });
+      location.hash = "hash";
+      window.name = "hash";
+    </script>
+  </head>
+  <body>
+    <script>
+      if (window === top) {
+        document.body.append(document.createElement("iframe"));
+        document.querySelector("iframe").src = "document_url_of_call.html?frame";
+      }
+    </script>
+  </body>
+</html>

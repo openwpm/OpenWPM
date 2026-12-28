@@ -123,8 +123,23 @@ window.addEventListener("pageshow", (e) => {
   }
 });
 
+const originOf = (url: string) => URL.parse(url)?.origin ?? "null";
+
+/** Undefined if the page has forged it with another origin, or has none itself. */
+function sameOriginUrl(url: unknown): string | undefined {
+  const origin = originOf(document.URL);
+  return typeof url === "string" &&
+    origin !== "null" &&
+    originOf(url) === origin
+    ? url
+    : undefined;
+}
+
 /** Undefined if the top-level document is of another origin. */
-function topLevelUrl(): string | undefined {
+function topLevelUrl(documentUrl: string | undefined): string | undefined {
+  if (window === window.top) {
+    return documentUrl ?? document.URL;
+  }
   try {
     return window.top?.document.URL;
   } catch {
@@ -138,13 +153,14 @@ function isoTime(milliseconds: unknown): string {
   return (isNaN(time.getTime()) ? new Date() : time).toISOString();
 }
 
-function emitMsg(type: string, msg: { timeStamp: string | number }) {
+function emitMsg(type: string, msg: InstrumentMessage["content"]) {
+  const documentUrl = sameOriginUrl(msg.documentUrl);
   browser.runtime.sendMessage({
     namespace: "javascript-instrumentation",
     type,
-    data: { ...msg, timeStamp: isoTime(msg.timeStamp) },
+    data: { ...msg, timeStamp: isoTime(msg.timeStamp), documentUrl },
     documentKey,
-    topLevelUrl: topLevelUrl(),
+    topLevelUrl: topLevelUrl(documentUrl),
   });
 }
 
@@ -153,7 +169,7 @@ const eventId = Math.random().toString();
 // listen for messages from the script we are about to insert
 interface InstrumentMessage {
   type: string;
-  content: { timeStamp: string | number };
+  content: { timeStamp: string | number; documentUrl: string };
 }
 
 document.addEventListener(eventId, (e: Event) => {
