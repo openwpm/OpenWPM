@@ -4,12 +4,17 @@ import logging
 import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, Callable, Generator, List
 
 import pytest
 
+from openwpm.command_sequence import CommandSequence
 from openwpm.errors import ConfigError
+from openwpm.types import BrowserId, VisitId
 from openwpm.utilities import tracing
+
+from .test_command_thread import Browser, RaiseCommand, SleepCommand
 
 pytestmark = pytest.mark.pyonly
 
@@ -361,3 +366,171 @@ def test_failing_collector_is_warned_about_once(
     traces.close()
 
     assert warnings(caplog) == ["Losing traces: the collector does not take them"]
+
+
+ERROR = 2  # STATUS_CODE_ERROR
+
+
+def visit_trace(traces: tracing.Tracing) -> tracing.VisitTrace:
+    return traces.visit(VisitId(7), BrowserId(1), "https://example.com")
+
+
+def test_visit_spans(
+    collector: Collector,
+    new_tracing: Callable[[], tracing.Tracing],
+) -> None:
+    traces = new_tracing()
+    trace = visit_trace(traces)
+    trace.start_command("GetCommand")
+    trace.end_command("ok")
+    trace.start_command("FinalizeCommand")
+    trace.end_command("error", "the traceback's last line\n")
+    trace.restart({"reason": "command_failed", "ms": 66_000, "ok": False})
+    trace.end(
+        {
+            "failure_phase": "command",
+            "failure_detail": "FinalizeCommand",
+            "started_at": "2026-12-28",
+            "drain_ms": None,
+            "duration_ms": 5,
+            "settle_ms": 3,
+        }
+    )
+    traces.close()
+
+    get, finalize, restart, visit = collector.spans()
+    children = {s.parent_span_id for s in (get, finalize, restart)}
+    assert children == {visit.span_id} and not visit.parent_span_id
+    assert [(s.status.code, s.status.message) for s in collector.spans()] == [
+        (0, ""),
+        (ERROR, "the traceback's last line"),
+        (ERROR, ""),
+        (ERROR, "command: the traceback's last line"),
+    ]
+    assert attributes(get)["openwpm.visit_id"] == 7
+    assert restart.end_time_unix_nano - restart.start_time_unix_nano == 66 * 10**9
+    assert attributes(restart)["openwpm.reason"] == "command_failed"
+    assert "openwpm.ms" not in attributes(restart)
+    assert attributes(visit)["url.full"] == "https://example.com"
+    assert attributes(visit)["openwpm.settle_ms"] == 3
+    absent = {"openwpm.drain_ms", "openwpm.started_at", "openwpm.duration_ms"}
+    assert not absent & attributes(visit).keys()
+
+
+@pytest.mark.parametrize("mode", ["accept", "silent"])
+def test_visit_of_a_failing_command(
+    mode: str,
+    collector: Collector,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    new_tracing: Callable[[], tracing.Tracing],
+) -> None:
+    collector.mode = mode
+    monkeypatch.setattr(tracing, "CLOSE_TIMEOUT", 0.05 if mode == "silent" else 10)
+    browser = Browser(tmp_path, monkeypatch)
+    traces = browser.handle.tracing = new_tracing()
+    try:
+        browser.run(RaiseCommand(ValueError))
+    finally:
+        browser.handle.kill_browser_manager()
+        traces.close()
+
+    rows = browser.crawl_history()
+    assert [r["command_status"] for r in rows] == ["ok", "error"]
+    assert browser.task_manager.failure_count == 1
+    if mode == "silent":
+        return
+    *commands, restart, visit = collector.spans()
+    assert [s.name for s in commands] == [r["command"] for r in rows]
+    assert commands[1].status.message == rows[1]["error"].strip()
+    assert (restart.name, visit.name) == ("restart", "visit")
+    assert attributes(restart)["openwpm.reason"] == "command_failed"
+    assert visit.status.message == f"command: {rows[1]['error'].strip()}"
+
+
+def test_timed_out_command_says_so(
+    collector: Collector,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    new_tracing: Callable[[], tracing.Tracing],
+) -> None:
+    browser = Browser(tmp_path, monkeypatch)
+    traces = browser.handle.tracing = new_tracing()
+    sequence = CommandSequence("https://example.com")
+    sequence.append_command(SleepCommand(), timeout=0)
+    try:
+        browser.task_manager._start_thread(browser.handle, sequence).join(30)
+    finally:
+        browser.handle.kill_browser_manager()
+        traces.close()
+
+    spans = {s.name: s for s in collector.spans()}
+    assert spans["SleepCommand"].status.message == "timed out after 0 s"
+    assert spans["visit"].status.message == "command: timed out after 0 s"
+
+
+def test_command_span_ends_when_the_command_thread_fails(
+    collector: Collector,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    new_tracing: Callable[[], tracing.Tracing],
+) -> None:
+    browser = Browser(tmp_path, monkeypatch)
+    traces = browser.handle.tracing = new_tracing()
+
+    def store_record(table: str, *_: Any) -> None:
+        if table == "crawl_history":
+            raise RuntimeError("the message")
+
+    browser.sock.store_record.side_effect = store_record
+    try:
+        browser.run()
+    finally:
+        browser.handle.kill_browser_manager()
+        traces.close()
+
+    # Sent in the order in which they ended: the command before the restart
+    command, restart, visit = collector.spans()
+    assert [command.name, restart.name] == ["InitializeCommand", "restart"]
+    assert command.status.message == "RuntimeError: the message"
+    assert command.end_time_unix_nano <= restart.start_time_unix_nano + 10**6
+    assert visit.status.code == ERROR
+
+
+def test_command_span_of_a_saved_visit_says_why_it_failed(
+    collector: Collector,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    new_tracing: Callable[[], tracing.Tracing],
+) -> None:
+    browser = Browser(tmp_path, monkeypatch)
+    traces = browser.handle.tracing = new_tracing()
+
+    def store_record(table: str, _: Any, record: Any) -> None:
+        if table == "crawl_history" and record["command"] == "DumpProfileCommand":
+            raise RuntimeError("the message")
+
+    browser.sock.store_record.side_effect = store_record
+    sequence = CommandSequence("https://example.com")
+    sequence.dump_profile(tmp_path / "profile.tar", close_webdriver=True)
+    try:
+        browser.task_manager._start_thread(browser.handle, sequence).join(30)
+    finally:
+        browser.handle.kill_browser_manager()
+        traces.close()
+
+    spans = {s.name: s for s in collector.spans()}
+    message = spans["DumpProfileCommand"].status.message
+    assert message == "RuntimeError: the message"
+
+
+def test_sdk_disabled_sends_nothing(
+    collector: Collector,
+    monkeypatch: pytest.MonkeyPatch,
+    new_tracing: Callable[[], tracing.Tracing],
+) -> None:
+    monkeypatch.setenv("OTEL_SDK_DISABLED", "true")
+    traces = new_tracing()
+    visit_trace(traces).end({})
+    traces.close()
+    assert not collector.requests

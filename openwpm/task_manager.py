@@ -40,6 +40,7 @@ from .types import VisitId
 from .utilities.multiprocess_utils import kill_process_and_children
 from .utilities.platform_utils import get_configuration_string, get_version
 from .utilities.storage_watchdog import StorageLogger
+from .utilities.tracing import Tracing
 
 tblib.pickling_support.install()
 
@@ -101,6 +102,7 @@ class TaskManager:
                 "BrowserParams.save_content requires an unstructured storage provider."
             )
         check_extension()
+        self.tracing = Tracing() if manager_params.tracing else None
 
         self.manager_params: ManagerParamsInternal = manager_params
         self.browser_params: List[BrowserParamsInternal] = browser_params
@@ -208,6 +210,7 @@ class TaskManager:
                 self.manager_params,
                 params,
                 DataSocket(address, f"BrowserManagerHandle-{params.browser_id}"),
+                self.tracing,
             )
             for params in browser_params
         ]
@@ -319,6 +322,8 @@ class TaskManager:
         try:
             self.storage_controller_handle.launch()
         except Exception:
+            if self.tracing:
+                self.tracing.close()
             self.logging_server.close()
             raise
         self.manager_params.storage_controller_address = (
@@ -372,6 +377,8 @@ class TaskManager:
         finally:
             # Otherwise the callback thread keeps the interpreter alive
             self._storage_closed.set()
+            if self.tracing:
+                self.tracing.close()
         if hasattr(self, "callback_thread"):
             self.callback_thread.join()
         if exit_code != 0:

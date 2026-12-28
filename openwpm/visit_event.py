@@ -26,6 +26,11 @@ def ms_since(start: float) -> int:
     return int((time.monotonic() - start) * 1000)
 
 
+def describe(error: BaseException) -> str:
+    # Unlike str(), copes with an error that cannot be printed
+    return "".join(traceback.format_exception_only(error)).strip()[:500]
+
+
 @dataclass
 class VisitEvent:
     """The visit_events row of the current visit"""
@@ -54,24 +59,23 @@ class VisitEvent:
             self.failure_phase, self.failure_detail = phase, detail
 
     def fail_with(self, error: BaseException, phase: str = "task_manager") -> None:
-        # Unlike str(), copes with an error that cannot be printed
-        message = "".join(traceback.format_exception_only(error)).strip()
-        self.fail(phase, message[:500])
+        self.fail(phase, describe(error))
         if isinstance(error, StorageConnectionError):
             self.storage_gone = True
 
     def restarted(
         self, when: str, reason: str, start: float, attempts: int, ok: bool
-    ) -> None:
-        self.restarts.append(
-            {
-                "when": when,
-                "reason": reason,
-                "ms": ms_since(start),
-                "attempts": attempts,
-                "ok": ok,
-            }
-        )
+    ) -> Dict[str, Any]:
+        """Returns the added entry"""
+        restart = {
+            "when": when,
+            "reason": reason,
+            "ms": ms_since(start),
+            "attempts": attempts,
+            "ok": ok,
+        }
+        self.restarts.append(restart)
+        return restart
 
     def finalized_as_failed(self) -> None:
         self.to_ask = True

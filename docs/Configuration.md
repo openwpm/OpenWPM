@@ -64,6 +64,31 @@ of configurations of `class<BrowserParams>`.
   - The number of command failures tolerated before raising `CommandExecutionError`.
   - Default: `2 * num_browsers + 10`
 
+## Tracing
+
+With `ManagerParams.tracing = True` the TaskManager sends OpenTelemetry traces
+over OTLP/HTTP to a collector on the same machine. It needs two packages that
+OpenWPM does not install: `opentelemetry-sdk` and
+`opentelemetry-exporter-otlp-proto-http`.
+
+Per command sequence there is a `visit` span with the columns of its
+`visit_events` row as `openwpm.*` attributes and the visited URL, query
+included, as `url.full`. Its children are one span per command and one per
+browser restart. The status of a failed span carries the error.
+
+The endpoint is `http://localhost:4318` unless `OTEL_EXPORTER_OTLP_ENDPOINT` or
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` says otherwise. It must be plain HTTP to
+`localhost`, `127.0.0.1` or `[::1]`, without user or password. Forwarding traces
+elsewhere is the collector's job. Proxy variables,
+`OTEL_EXPORTER_OTLP_HEADERS` and resource attributes from the environment are
+ignored. `OTEL_SDK_DISABLED=true` turns tracing off.
+
+A thread of its own sends each span when it ends, without batching, so the crawl
+never waits for the collector. Spans are lost, with one warning in the log, if
+the collector fails or is so slow that 1000 of them wait. Closing the
+TaskManager waits at most 2 s for the rest, so a slow collector can also lose
+the last spans.
+
 ## Browser Configuration Options
 
 Note: Instrumentation configuration options are described in the

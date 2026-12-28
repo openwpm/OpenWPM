@@ -48,7 +48,8 @@ from .utilities.multiprocess_utils import (
     parse_traceback_for_sentry,
 )
 from .utilities.storage_watchdog import profile_size_exceeds_max_size
-from .visit_event import VisitEvent, ms_since
+from .utilities.tracing import Tracing, VisitTrace
+from .visit_event import VisitEvent, describe, ms_since
 
 pickling_support.install()
 
@@ -122,6 +123,7 @@ class BrowserManagerHandle:
     :param browser_params: are per-browser parameter settings (e.g. whether
         this browser is headless, etc.)
     :param sock: takes the records of the visits. No other handle may use it.
+    :param tracing: None unless ManagerParams.tracing is set
     """
 
     def __init__(
@@ -129,6 +131,7 @@ class BrowserManagerHandle:
         manager_params: ManagerParamsInternal,
         browser_params: BrowserParamsInternal,
         sock: DataSocket,
+        tracing: Optional[Tracing] = None,
     ) -> None:
         # Constants
         self._SPAWN_TIMEOUT = 120  # seconds
@@ -141,6 +144,7 @@ class BrowserManagerHandle:
         self.browser_params = browser_params
         self.manager_params = manager_params
         self.sock = sock
+        self.tracing = tracing
 
         # Queues and process IDs for BrowserManager
 
@@ -168,6 +172,8 @@ class BrowserManagerHandle:
         """visit after which the browser has not been restarted yet"""
         self.visit_event: Optional[VisitEvent] = None
         """until send_visit_event"""
+        self.visit_trace: Optional[VisitTrace] = None
+        """until send_visit_event, None without tracing"""
         self._force_closed = False
 
         self.browser_manager: Optional[Process] = None
@@ -353,9 +359,11 @@ class BrowserManagerHandle:
             success = self.launch_browser_manager()
         finally:
             if self.visit_event:
-                self.visit_event.restarted(
+                restart = self.visit_event.restarted(
                     when, reason, start, self._spawn_attempts, success
                 )
+                if self.visit_trace:
+                    self.visit_trace.restart(restart)
         if not success:
             return False
         self.restart_reason = None
@@ -434,6 +442,11 @@ class BrowserManagerHandle:
         self._drained = False
         self._failed_visit = visit_id  # Until it completes
         event = self.visit_event = VisitEvent(visit_id, self.browser_id)
+        trace = self.visit_trace = (
+            self.tracing.visit(visit_id, self.browser_id, command_sequence.url)
+            if self.tracing
+            else None
+        )
         self.sock.store_record(
             TableName("site_visits"),
             visit_id,
@@ -474,6 +487,8 @@ class BrowserManagerHandle:
                 self.require_restart("browser_quit")  # What follows quits Firefox
             command.set_visit_browser_id(visit_id, self.browser_id)
             command.set_start_time(time.time())
+            if trace:
+                trace.start_command(type(command).__name__)
 
             # Adding timer to track performance of commands
             t1 = time.time_ns()
@@ -569,6 +584,11 @@ class BrowserManagerHandle:
                     self.browser_id,
                     exc_info=True,
                 )
+            if trace:  # After the duration above, which is not to include it
+                trace.end_command(
+                    command_status,
+                    f"timed out after {timeout} s" if status is None else error_text,
+                )
 
             if command_status != "ok" and not blocked:
                 event.fail("command", type(command).__name__)
@@ -640,10 +660,14 @@ class BrowserManagerHandle:
         """For the event of the visit, if one runs"""
         if self.visit_event:
             self.visit_event.fail_with(error)
+            if self.visit_trace:
+                # Not the event's failure_detail, unset for a saved visit
+                self.visit_trace.end_command(error=describe(error))
 
     def send_visit_event(self) -> None:
         """Never raises: the visit and its thread must not depend on it"""
         event, self.visit_event = self.visit_event, None
+        trace, self.visit_trace = self.visit_trace, None
         if event is None:
             return
         try:
@@ -651,6 +675,16 @@ class BrowserManagerHandle:
         except BaseException:
             self.logger.error(
                 "BROWSER %i: Could not send the visit event",
+                self.browser_id,
+                exc_info=True,
+            )
+        if not trace:
+            return
+        try:
+            trace.end(event.to_record())
+        except BaseException:
+            self.logger.error(
+                "BROWSER %i: Could not end the visit span",
                 self.browser_id,
                 exc_info=True,
             )
