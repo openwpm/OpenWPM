@@ -1,0 +1,363 @@
+"""Traces, sent to a fake collector in this process."""
+
+import logging
+import socket
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Callable, Generator, List
+
+import pytest
+
+from openwpm.errors import ConfigError
+from openwpm.utilities import tracing
+
+pytestmark = pytest.mark.pyonly
+
+
+class Collector(ThreadingHTTPServer):
+    """An OTLP/HTTP receiver that accepts, refuses, redirects or never answers"""
+
+    daemon_threads = True
+
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), _Receive)
+        self.mode = "accept"
+        self.requests: List[bytes] = []
+        self.headers: List[dict[str, str]] = []
+        self.arrived = threading.Semaphore(0)
+        self.release = threading.Event()
+        self.answered: List[bool] = []
+
+    def resources(self) -> List[Any]:
+        from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
+            ExportTraceServiceRequest,
+        )
+
+        return [
+            resource
+            for body in self.requests
+            for resource in ExportTraceServiceRequest.FromString(body).resource_spans
+        ]
+
+    def spans(self) -> List[Any]:
+        return [
+            span
+            for resource in self.resources()
+            for scope in resource.scope_spans
+            for span in scope.spans
+        ]
+
+
+class _Receive(BaseHTTPRequestHandler):
+    server: Collector
+
+    def do_POST(self) -> None:
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        self.server.requests.append(body)
+        self.server.headers.append({k.lower(): v for k, v in self.headers.items()})
+        self.server.arrived.release()
+        if self.server.mode == "silent":
+            self.server.answered.append(self.server.release.wait(10))
+        self.send_response({"error": 500, "redirect": 307}.get(self.server.mode, 200))
+        if self.server.mode == "redirect":
+            self.send_header("Location", "/elsewhere")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, *_: Any) -> None:
+        pass
+
+
+def attributes(attributed: Any) -> dict[str, Any]:
+    return {
+        a.key: getattr(a.value, a.value.WhichOneof("value"))
+        for a in attributed.attributes
+    }
+
+
+@pytest.fixture
+def collector(monkeypatch: pytest.MonkeyPatch) -> Generator[Collector, None, None]:
+    pytest.importorskip("opentelemetry.exporter.otlp.proto.http")
+    with Collector() as server:
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        url = f"http://127.0.0.1:{server.server_port}"
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", url)
+        yield server
+        server.release.set()
+        server.shutdown()
+        thread.join()
+
+
+@pytest.fixture
+def new_tracing(
+    collector: Collector,
+) -> Generator[Callable[[], tracing.Tracing], None, None]:
+    """Closes every instance, also if the test fails"""
+    made: List[tracing.Tracing] = []
+
+    def new() -> tracing.Tracing:
+        made.append(tracing.Tracing())
+        return made[-1]
+
+    yield new
+    collector.release.set()
+    for traces in made:
+        traces.close()
+        traces._exporter._thread.join(10)
+
+
+def warnings(caplog: pytest.LogCaptureFixture) -> List[str]:
+    return [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://collector.example.com:4318",
+        "http://10.0.0.1:4318",
+        "https://localhost:4318",
+        "local:4318",
+        "http://user:secret@localhost:4318",
+        # urlsplit reads 127.0.0.1, but urllib3 connects to the other host
+        "http://192.0.2.1:9\\@127.0.0.1:4318",
+        "http://localhost:4318?to=elsewhere",
+        "http://localhost.example.com:4318",
+    ],
+)
+def test_only_local_collectors(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", url)
+    with pytest.raises(ConfigError):
+        tracing.Tracing()
+
+
+@pytest.mark.parametrize("host", ["localhost", "127.0.0.1", "[::1]"])
+def test_local_hosts(host: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", f"http://{host}:4318/otel/")
+    assert tracing._endpoint() == f"http://{host}:4318/otel/v1/traces"
+
+
+def test_nothing_from_the_environment_is_sent(
+    collector: Collector,
+    monkeypatch: pytest.MonkeyPatch,
+    new_tracing: Callable[[], tracing.Tracing],
+) -> None:
+    for name in ("OTEL_EXPORTER_OTLP_HEADERS", "OTEL_EXPORTER_OTLP_TRACES_HEADERS"):
+        monkeypatch.setenv(name, "authorization=secret")
+    monkeypatch.setenv("OTEL_RESOURCE_ATTRIBUTES", "user=somebody")
+    monkeypatch.setenv("OTEL_EXPERIMENTAL_RESOURCE_DETECTORS", "*")
+    monkeypatch.setenv("OTEL_SERVICE_NAME", "other")
+    # A proxy would take the spans off this machine
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.invalid:1")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+    traces = new_tracing()
+    traces.tracer.start_span("span").end()
+    traces.close()
+
+    assert "authorization" not in collector.headers[0]
+    [resource] = collector.resources()
+    assert attributes(resource.resource).keys() == {"service.name", "service.version"}
+
+
+def test_redirects_are_not_followed(
+    collector: Collector,
+    caplog: pytest.LogCaptureFixture,
+    new_tracing: Callable[[], tracing.Tracing],
+) -> None:
+    collector.mode = "redirect"
+    traces = new_tracing()
+    traces.tracer.start_span("span").end()
+    traces.close()
+    assert len(collector.requests) == 1
+    assert warnings(caplog) == ["Losing traces: the collector does not take them"]
+
+
+def test_no_thread_until_a_span_ends(
+    new_tracing: Callable[[], tracing.Tracing],
+) -> None:
+    """So that a TaskManager whose start fails leaves none behind"""
+    traces = new_tracing()
+    assert traces._exporter._thread.ident is None
+    traces.tracer.start_span("span").end()
+    assert traces._exporter._thread.ident is not None
+
+
+def test_each_span_is_sent_by_itself_when_it_ends(
+    collector: Collector,
+    new_tracing: Callable[[], tracing.Tracing],
+) -> None:
+    tracer = new_tracing().tracer
+    for name in ("first", "second"):
+        tracer.start_span(name).end()
+        assert collector.arrived.acquire(timeout=10)
+    assert [s.name for s in collector.spans()] == ["first", "second"]
+    assert len(collector.requests) == 2
+
+
+def test_ending_a_span_does_not_wait_for_the_collector(
+    collector: Collector,
+    monkeypatch: pytest.MonkeyPatch,
+    new_tracing: Callable[[], tracing.Tracing],
+) -> None:
+    collector.mode = "silent"
+    monkeypatch.setattr(tracing, "TIMEOUT", 30)
+    new_tracing().tracer.start_span("span").end()
+    assert collector.arrived.acquire(timeout=10)
+    assert not collector.answered
+
+
+def test_full_queue_drops_spans_and_warns_once(
+    collector: Collector,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    new_tracing: Callable[[], tracing.Tracing],
+) -> None:
+    collector.mode = "silent"
+    monkeypatch.setattr(tracing, "TIMEOUT", 30)
+    monkeypatch.setattr(tracing, "QUEUE_SIZE", 1)
+    traces = new_tracing()
+    traces.tracer.start_span("sending").end()
+    assert collector.arrived.acquire(timeout=10)
+    for name in ("queued", "dropped", "dropped too"):
+        traces.tracer.start_span(name).end()
+    collector.release.set()
+    traces.close()
+
+    assert [s.name for s in collector.spans()] == ["sending", "queued"]
+    assert warnings(caplog) == ["Losing traces: the collector is too slow"]
+
+
+def test_close_does_not_wait_for_a_silent_collector(
+    collector: Collector,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    new_tracing: Callable[[], tracing.Tracing],
+) -> None:
+    collector.mode = "silent"
+    monkeypatch.setattr(tracing, "TIMEOUT", 30)
+    monkeypatch.setattr(tracing, "CLOSE_TIMEOUT", 0.05)
+    traces = new_tracing()
+    traces.tracer.start_span("sending").end()
+    assert collector.arrived.acquire(timeout=10)
+    for name in ("queued", "queued too"):
+        traces.tracer.start_span(name).end()
+    traces.close()
+
+    assert not collector.answered
+    assert warnings(caplog) == ["Traces were not sent: 3 spans are left"]
+    collector.release.set()
+    traces._exporter._thread.join(10)
+    assert not traces._exporter._thread.is_alive()
+    assert [s.name for s in collector.spans()] == ["sending"]
+
+
+def test_exporter_is_shut_down_by_the_sending_thread(
+    collector: Collector,
+    monkeypatch: pytest.MonkeyPatch,
+    new_tracing: Callable[[], tracing.Tracing],
+) -> None:
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
+        OTLPSpanExporter,
+    )
+
+    threads = []
+    monkeypatch.setattr(
+        OTLPSpanExporter,
+        "shutdown",
+        lambda _: threads.append(threading.current_thread().name),
+    )
+    new_tracing().close()
+
+    assert threads == [tracing.THREAD_NAME]
+
+
+def test_exports_are_not_instrumented(
+    collector: Collector,
+    monkeypatch: pytest.MonkeyPatch,
+    new_tracing: Callable[[], tracing.Tracing],
+) -> None:
+    from opentelemetry import context
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
+        OTLPSpanExporter,
+    )
+
+    export = OTLPSpanExporter.export
+    suppressed = []
+
+    def probe(self: Any, spans: Any) -> Any:
+        key = context._SUPPRESS_INSTRUMENTATION_KEY
+        suppressed.append(context.get_value(key))
+        return export(self, spans)
+
+    monkeypatch.setattr(OTLPSpanExporter, "export", probe)
+    traces = new_tracing()
+    traces.tracer.start_span("span").end()
+    traces.close()
+
+    assert suppressed == [True]
+
+
+def test_sending_goes_on_after_an_exception(
+    collector: Collector,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    new_tracing: Callable[[], tracing.Tracing],
+) -> None:
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
+        OTLPSpanExporter,
+    )
+
+    export = OTLPSpanExporter.export
+
+    def fail_first(self: Any, spans: Any) -> Any:
+        if spans[0].name == "first":
+            raise RuntimeError("the message")
+        return export(self, spans)
+
+    monkeypatch.setattr(OTLPSpanExporter, "export", fail_first)
+    traces = new_tracing()
+    for name in ("first", "second"):
+        traces.tracer.start_span(name).end()
+    traces.close()
+
+    assert [s.name for s in collector.spans()] == ["second"]
+    assert warnings(caplog) == ["Losing traces: RuntimeError"]
+
+
+def test_spans_after_close_are_warned_about_once(
+    collector: Collector,
+    caplog: pytest.LogCaptureFixture,
+    new_tracing: Callable[[], tracing.Tracing],
+) -> None:
+    traces = new_tracing()
+    traces.close()
+    for _ in range(2):
+        traces.tracer.start_span("late").end()
+
+    assert not collector.requests
+    assert warnings(caplog) == ["Losing traces: a span ended after the close"]
+
+
+@pytest.mark.parametrize("mode", ["absent", "error"])
+def test_failing_collector_is_warned_about_once(
+    mode: str,
+    collector: Collector,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    new_tracing: Callable[[], tracing.Tracing],
+) -> None:
+    collector.mode = mode
+    monkeypatch.setattr(tracing, "TIMEOUT", 0.2)  # No time to try again
+    if mode == "absent":
+        with socket.socket() as unused:
+            unused.bind(("127.0.0.1", 0))
+            port = unused.getsockname()[1]
+        url = f"http://127.0.0.1:{port}"
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", url)
+    traces = new_tracing()
+    for _ in range(3):
+        traces.tracer.start_span("span").end()
+    traces.close()
+
+    assert warnings(caplog) == ["Losing traces: the collector does not take them"]

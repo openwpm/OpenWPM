@@ -99,6 +99,11 @@ warn_return_any = false
 module = "test.storage.fixtures"
 implicit_reexport = true
 
+# Optional dependencies, see openwpm/utilities/tracing.py
+[[tool.mypy.overrides]]
+module = "opentelemetry.*"
+ignore_missing_imports = true
+
 [[tool.mypy.overrides]]
 module = "pyvirtualdisplay.*"
 implicit_reexport = true
