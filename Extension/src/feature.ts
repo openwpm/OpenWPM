@@ -7,7 +7,7 @@ import { NavigationInstrument } from "./background/navigation-instrument";
 import { WebStorageInstrument } from "./background/web-storage-instrument";
 
 import { OpenRequests } from "./lib/open-requests";
-import { trackPages } from "./lib/settling";
+import { noteActivity, trackPages } from "./lib/settling";
 import * as loggingDB from "./loggingdb";
 import { CallstackInstrument } from "./callstack-instrument";
 import { runEchoMode } from "./echo";
@@ -86,7 +86,8 @@ async function main() {
   }
 
   const allRequests = { urls: ["<all_urls>"], types: allTypes };
-  trackPages(allRequests, loggingDB.getVisitId);
+  const openRequests = new OpenRequests(loggingDB, allRequests, noteActivity);
+  trackPages(loggingDB.getVisitId, openRequests);
 
   if (config.navigation_instrument) {
     loggingDB.logDebug("Navigation instrumentation enabled");
@@ -128,11 +129,7 @@ async function main() {
     );
   }
 
-  const openRequests = new OpenRequests(loggingDB, allRequests);
-  const usesRequests = config.http_instrument || config.dns_instrument;
-  if (usesRequests) {
-    openRequests.trackStarted();
-  }
+  openRequests.trackStarted();
 
   if (config.http_instrument) {
     loggingDB.logDebug("HTTP Instrumentation enabled");
@@ -152,9 +149,7 @@ async function main() {
     dnsInstrument.run(config.browser_id);
   }
 
-  if (usesRequests) {
-    openRequests.forgetFinished();
-  }
+  openRequests.forgetFinished();
 
   await browser.profileDirIO.writeFile("OPENWPM_STARTUP_SUCCESS.txt", "");
 }

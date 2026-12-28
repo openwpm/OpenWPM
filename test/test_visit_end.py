@@ -468,6 +468,66 @@ def test_redirect_stays_with_its_visit(
     assert still_open == [["xmlhttprequest request"], []]
 
 
+# Holds back the events of the hop after a redirect: until simple_c.html is
+# requested those up to its headers, until simple_d.html the rest.
+LATE_NEXT_HOP = """
+const held = { "simple_c.html": [], "simple_d.html": [] };
+browser.webRequest.onBeforeRequest.addListener(
+  ({ url }) => {
+    for (const page in held) {
+      if (url.endsWith(page)) {
+        held[page].splice(0).forEach((deliver) => deliver());
+      }
+    }
+  },
+  { urls: ["<all_urls>"] },
+);
+for (const [name, page] of [
+  ["onBeforeRequest", "simple_c.html"],
+  ["onBeforeSendHeaders", "simple_c.html"],
+  ["onHeadersReceived", "simple_d.html"],
+  ["onCompleted", "simple_d.html"],
+]) {
+  const event = browser.webRequest[name];
+  const addListener = event.addListener.bind(event);
+  event.addListener = (listener, ...rest) =>
+    addListener((details) => {
+      if (details.url.endsWith("?next-hop")) {
+        held[page].push(() => listener(details));
+        return {};
+      }
+      return listener(details);
+    }, ...rest);
+}
+"""
+
+
+def test_late_next_hop_stays_with_its_visit(
+    default_params: FullConfig,
+    task_manager_creator: TaskManagerCreator,
+    server: ServerUrls,
+    tmp_path: Path,
+) -> None:
+    """Also after a later visit has settled, and it holds up no later visit."""
+    manager, db = task_manager_creator(_config(default_params, LATE_NEXT_HOP))
+    target = "/test_pages/simple_a.html%3Fnext-hop"
+    urls = [f"{server.base_nopath}/MAGIC_REDIRECT/?dst={target}"]
+    urls += [f"{server.base}/simple_{page}.html" for page in "bcd"]
+    reports = [tmp_path / f"open{i}.json" for i in range(len(urls))]
+    with manager:
+        for url, report in zip(urls, reports, strict=True):
+            sequence = CommandSequence(url)
+            sequence.get()
+            sequence.append_command(SettleCommand(5, report), timeout=60)
+            manager.execute_command_sequence(sequence)
+    assert [json.loads(report.read_text()) for report in reports] == [[]] * 4
+    [redirect] = db_utils.query_db(db, "SELECT visit_id FROM http_redirects")
+    for table in ["http_requests", "http_responses"]:
+        query = f"SELECT visit_id FROM {table} WHERE url LIKE '%?next-hop'"
+        [hop] = db_utils.query_db(db, query)
+        assert hop["visit_id"] == redirect["visit_id"], table
+
+
 def test_redirects_do_not_hold_up_the_next_visit(
     default_params: FullConfig, xpi: None, pages: str
 ) -> None:
