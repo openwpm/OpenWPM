@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+  <head>
+    <title>Responses that are cut off after they started</title>
+  </head>
+  <body>
+    <img src="/CHUNKED/?status=200&part=not&part=an_image" />
+    <img src="/CHUNKED/?status=404&part=not&part=an_image" />
+    <video src="/CHUNKED/?part=not&part=a_video"></video>
+    <!-- Firefox blocks port 1, so no response comes -->
+    <img src="/MAGIC_REDIRECT/?dst=http://localhost:1/blocked" />
+    <script>
+      const controller = new AbortController();
+      fetch("/CHUNKED/?part=stopped&part=fetch", {
+        signal: controller.signal,
+      }).then(() => controller.abort());
+    </script>
+  </body>
+</html>

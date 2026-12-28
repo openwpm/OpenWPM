@@ -71,7 +71,7 @@ export interface HttpRequest {
 }
 
 /**
- * Corresponds to webRequest.onCompleted
+ * Corresponds to webRequest.onCompleted, or onResponseStarted if cut off
  */
 export interface HttpResponse {
   id?: number;

@@ -145,13 +145,17 @@ class MyHandler(SimpleHTTPRequestHandler):
 
         # 3. Send each `part` as its own network packet, or an empty body.
         if self.path.startswith("/CHUNKED/"):
-            parts = parse_qs(urlparse(self.path).query).get("part", [])
-            self.send_response(200)
+            query = parse_qs(urlparse(self.path).query)
+            parts = query.get("part", [])
+            self.send_response(int(query.get("status", ["200"])[0]))
             self.send_header("Content-Type", "text/html")
             self.send_header("Content-Length", str(sum(map(len, parts))))
             self.end_headers()
             for part in parts:
-                self.wfile.write(part.encode("ascii"))
+                try:
+                    self.wfile.write(part.encode("ascii"))
+                except ConnectionError:  # The browser cancelled the request
+                    return
                 time.sleep(0.5)
             return
 
