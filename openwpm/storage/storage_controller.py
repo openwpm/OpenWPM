@@ -56,6 +56,10 @@ MAX_UPLOADS = 8  # files stored at once. botocore opens at most 10 connections
 MAX_UNSAVED_BYTES = 64 * 2**20  # of files per client. Above that, it isn't read
 CLOSE_TIMEOUT = 10  # seconds until a client gives up on an answer when closing
 CONFIRM_TIMEOUT = 300  # seconds to wait for the answer whether a visit is saved
+# Seconds a failing upload is repeated. A visit whose file cannot be stored then usually
+# fails before the manager gives up, and two attempts that time out after 120 s fit in
+UPLOAD_TIMEOUT = CONFIRM_TIMEOUT - 50
+MAX_UPLOAD_PAUSE = 10  # seconds between two attempts
 # A browser from which nothing came during so many checks in a row hangs. Counted,
 # as the clock also runs while a slow disk blocks this process.
 SILENT_CHECKS = 3
@@ -88,6 +92,18 @@ class VisitState(str, Enum):
 
 
 @dataclass
+class _Upload:
+    task: Task[bool]
+    """whether the file is stored in the end"""
+    give_up_at: float
+    """in the event loop's time"""
+    failed: bool = False
+    """whether an attempt has, so it is being repeated"""
+    waiting_records: Set[Optional[Task[None]]] = field(default_factory=set)
+    """tasks of records that refer to it"""
+
+
+@dataclass
 class _Client:
     writer: asyncio.StreamWriter
     answers: Set[Task[None]] = field(default_factory=set)
@@ -102,6 +118,8 @@ class _Client:
     """of the files it has sent"""
     unsaved_bytes: int = 0
     """in these uploads"""
+    confirm_asked_at: Optional[float] = None
+    """in the event loop's time, while an answer about a visit of it is awaited"""
 
 
 class StorageController:
@@ -159,8 +177,10 @@ class StorageController:
         self._lost_files: Set[str] = set()
         """Hashes of files that could not be stored. The extension may not send
         a file again, so any later record can refer to one."""
-        self._uploads: Dict[str, Task[bool]] = {}
-        """Files being stored, by hash. The result is whether that worked"""
+        self._uploads: Dict[str, _Upload] = {}
+        """Files being stored, by hash"""
+        self._closing = asyncio.Event()
+        """Set at shutdown. Failed uploads are not repeated from then on"""
         self._upload_slots = asyncio.Semaphore(MAX_UPLOADS)
         self._incomplete_visits: Set[VisitId] = {INVALID_VISIT_ID}
         """Failed visits, which are not marked as incomplete again. One without any
@@ -289,27 +309,30 @@ class StorageController:
         ):
             await asyncio.wait(client.uploads, return_when=asyncio.FIRST_COMPLETED)
         size = 0
+        asked_at = client.confirm_asked_at or asyncio.get_running_loop().time()
+        give_up_at = asked_at + UPLOAD_TIMEOUT
         upload = self._uploads.get(name)
         if upload is None:
             size = len(content)
-            upload = asyncio.create_task(self._store_file(name, content))
-            self._uploads[name] = upload
-        client.uploads.add(upload)
+            task = asyncio.create_task(self._store_file(name, content))
+            self._uploads[name] = _Upload(task, give_up_at)
+        else:
+            task = upload.task
+            upload.give_up_at = min(upload.give_up_at, give_up_at)
+        client.uploads.add(task)
         client.unsaved_bytes += size
 
-        def ended(upload: Task[bool]) -> None:
-            client.uploads.discard(upload)
+        def ended(task: Task[bool]) -> None:
+            client.uploads.discard(task)
             client.unsaved_bytes -= size
-            if not upload.result():
+            if not task.result():
                 client.lost_message = True
 
-        upload.add_done_callback(ended)
+        task.add_done_callback(ended)
 
     async def _store_file(self, name: str, content: bytes) -> bool:
-        assert self.unstructured_storage is not None
         try:
-            async with self._upload_slots:
-                await self.unstructured_storage.store_blob(filename=name, blob=content)
+            await self._repeat_upload(name, content)
         except Exception:
             self._lost_files.add(name)
             self.logger.error("Lost the file %s", name, exc_info=True)
@@ -318,6 +341,41 @@ class StorageController:
             del self._uploads[name]
         self._lost_files.discard(name)
         return True
+
+    async def _repeat_upload(self, name: str, content: bytes) -> None:
+        """Until the file is stored. Raises if that cannot be expected in time"""
+        assert self.unstructured_storage is not None
+        upload = self._uploads[name]
+        loop = asyncio.get_running_loop()
+        error: Optional[Exception] = None
+        duration = 0.0
+        pause = 1
+        while True:
+            async with self._upload_slots:
+                start = loop.time()
+                if error and (
+                    self._closing.is_set() or start + duration > upload.give_up_at
+                ):
+                    raise error
+                try:
+                    await self.unstructured_storage.store_blob(
+                        filename=name, blob=content
+                    )
+                    return
+                except Exception as e:
+                    if not self.unstructured_storage.may_recover(e):
+                        raise
+                    error = e
+                    duration = loop.time() - start
+                    if not upload.failed:
+                        upload.failed = True
+                        self.logger.warning(
+                            "Could not store the file %s, trying again: %r", name, e
+                        )
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(pause):
+                    await self._closing.wait()
+            pause = min(2 * pause, MAX_UPLOAD_PAUSE)
 
     async def store_record(
         self, table_name: TableName, visit_id: VisitId, data: Dict[str, Any]
@@ -369,8 +427,9 @@ class StorageController:
         for key, value in list(record.items()):
             if not key.endswith("_hash") or not isinstance(value, str):
                 continue
-            if value in self._uploads:
-                await asyncio.wait([self._uploads[value]])
+            if upload := self._uploads.get(value):
+                upload.waiting_records.add(asyncio.current_task())
+                await asyncio.wait([upload.task])
             if value in self._lost_files:
                 raise RuntimeError(f"{key} refers to the lost file {value}")
 
@@ -462,10 +521,15 @@ class StorageController:
         """Answers once the browser has finalized the visit and all records
         received by then are stored, or once that cannot happen any more"""
         finalized = self._confirming[visit_id] = asyncio.Event()
+        browser = self._clients.get(f"Browser-{browser_id}")
+        if browser:
+            browser.confirm_asked_at = asyncio.get_running_loop().time()
         try:
             state = await self._wait_for_visit(visit_id, browser_id, finalized)
         finally:
             del self._confirming[visit_id]
+            if browser:
+                browser.confirm_asked_at = None
         msg = json.dumps({"visit_id": visit_id, "state": state.name}).encode()
         writer.write(struct.pack(">Lc", len(msg), b"j") + msg)
 
@@ -582,9 +646,17 @@ class StorageController:
             await asyncio.sleep(STATUS_UPDATE_INTERVAL)
             visit_id_count = len(self.store_record_tasks.keys())
             task_count = self.structured_storage.waiting_records
+            # Not counted, as a crawl goes on while its store is away
+            now = asyncio.get_running_loop().time()
+            waiting = [
+                u.waiting_records
+                for u in self._uploads.values()
+                if u.failed and now < u.give_up_at  # After that, an attempt hangs
+            ]
+            uncounted = set().union(*waiting)
             for task_list in self.store_record_tasks.values():
                 for task in task_list:
-                    if not task.done():
+                    if not task.done() and task not in uncounted:
                         task_count += 1
             self.status_queue.put(task_count)
             self.logger.debug(
@@ -626,7 +698,7 @@ class StorageController:
 
         if self.unstructured_storage is not None:
             if self._uploads:
-                await asyncio.wait(self._uploads.values())
+                await asyncio.wait([u.task for u in self._uploads.values()])
             await self.unstructured_storage.flush_cache()
             await self.unstructured_storage.shutdown()
 
@@ -760,6 +832,7 @@ class StorageController:
         )
         # Blocks until we should shut down
         await self.should_shutdown()
+        self._closing.set()
         await self._accept_waiting_clients(address)
         self.logger.info("Closing Server")
         server.close()

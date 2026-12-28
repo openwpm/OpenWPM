@@ -5,12 +5,21 @@ import base64
 import time
 from pathlib import Path
 from queue import Queue
-from typing import Any, Callable, Iterator, List, Set
+from typing import Any, Callable, Dict, Iterator, List, Optional, Set
+from unittest.mock import Mock
 
+import aiohttp
+import botocore.exceptions
 import pytest
+from aiohttp import ClientConnectorCertificateError
+from botocore.exceptions import ClientError
 from fsspec.implementations.memory import MemoryFileSystem
+from gcsfs.retry import HttpError
+from google.auth.exceptions import RefreshError, TransportError
+from s3fs.errors import translate_boto_error
 
 from openwpm.storage import storage_controller
+from openwpm.storage.cloud_storage import gcp_storage, s3_storage
 from openwpm.storage.cloud_storage.gcp_storage import GcsUnstructuredProvider
 from openwpm.storage.cloud_storage.s3_storage import S3UnstructuredProvider
 from openwpm.storage.in_memory_storage import (
@@ -41,7 +50,8 @@ pytestmark = pytest.mark.pyonly
 
 
 class Contents(LocalGzipProvider):
-    """Files named slow* take a second, lost* fail after one"""
+    """Files named slow* take a second, lost* fail after one. While the server is
+    away, away* fail"""
 
     async def store_blob(
         self, filename: str, blob: bytes, overwrite: bool = False
@@ -52,7 +62,12 @@ class Contents(LocalGzipProvider):
             await asyncio.sleep(SLOW)
         if filename.startswith("lost"):
             raise OSError("No space left on device")
+        if filename.startswith("away") and (self.storage_path / "is_away").exists():
+            raise ConnectionRefusedError
         await super().store_blob(filename, blob, overwrite)
+
+    def may_recover(self, error: Exception) -> bool:
+        return isinstance(error, ConnectionRefusedError)
 
 
 class Storage(ConfirmStorage):
@@ -74,6 +89,12 @@ class Storage(ConfirmStorage):
 
     def has(self, name: str) -> bool:
         return (self.path / f"{name}.zip").exists()
+
+    def set_away(self, is_away: bool) -> None:
+        if is_away:
+            (self.path / "is_away").touch()
+        else:
+            (self.path / "is_away").unlink()
 
     def calls(self) -> List[str]:
         return (self.path / "calls").read_text().split()
@@ -157,6 +178,208 @@ def test_forced_close_with_a_file_without_a_record(storage: Storage) -> None:
     assert storage.has("slow")
 
 
+def test_upload_is_repeated_until_the_server_is_back(storage: Storage) -> None:
+    storage.set_away(True)
+    files = [f"away{i}" for i in range(2 * storage_controller.MAX_UPLOADS)]
+    storage.visit(storage.browser, 1, files)
+    time.sleep(0.5)
+    # The others do not wait for the pauses
+    storage.visit(storage.second, 2, ["other"])
+    start = time.monotonic()
+    assert storage.confirm(2, browser=2) is VisitState.SAVED
+    assert time.monotonic() - start < 0.5
+    storage.set_away(False)
+    assert storage.confirm(1) is VisitState.SAVED
+    assert all(map(storage.has, files))
+
+
+def test_upload_is_given_up_in_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(storage_controller, "UPLOAD_TIMEOUT", 1.5)
+    storage = Storage(tmp_path, monkeypatch)
+    storage.set_away(True)
+    storage.visit(storage.browser, 1, ["away"])
+    storage.visit(storage.second, 2, ["away"])
+    assert storage.confirm(1) is VisitState.LOST
+    assert storage.confirm(2, browser=2) is VisitState.LOST
+    assert storage.calls() == ["away"] * 2
+    storage.second.close()
+    storage.shutdown()
+
+
+def test_forced_close_ends_the_repetitions(storage: Storage) -> None:
+    storage.set_away(True)
+    storage.visit(storage.browser, 1, ["away"])
+    time.sleep(1.5)  # In the second pause, which takes 2 s
+    storage.second.close()
+    start = time.monotonic()
+    assert storage.shutdown() == [(1, False)]
+    assert time.monotonic() - start < 1
+    assert storage.calls() == ["away"] * 2
+
+
+@pytest.mark.asyncio
+async def test_records_of_repeated_uploads_do_not_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The manager ends the crawl if too many records wait"""
+    monkeypatch.setattr(storage_controller, "STATUS_UPDATE_INTERVAL", 0.01)
+
+    class Contents(MemoryUnstructuredProvider):
+        is_away = False
+
+        async def store_blob(self, *_: Any, **__: Any) -> None:
+            if self.is_away:
+                raise ConnectionRefusedError
+            await asyncio.sleep(0.2)
+
+        def may_recover(self, _: Exception) -> bool:
+            return True
+
+    contents = Contents()
+    status: "Queue[int]" = Queue()
+    controller = StorageController(
+        MemoryStructuredProvider(), contents, status, Queue(), Queue()
+    )
+    update = asyncio.create_task(controller.update_status_queue())
+    client = _Client(None)  # type: ignore[arg-type]
+    for is_away, expected in ((False, 3), (True, 0)):
+        contents.is_away = is_away
+        await controller._receive_file("hash", b"", client)
+        for _ in range(3):
+            row = {**COOKIE_CHANGE, "new_value_hash": "hash"}
+            await controller.store_record(CHANGES, VisitId(1), row)
+        await asyncio.sleep(0.1)
+        assert status.queue[-1] == expected
+        controller._uploads["hash"].give_up_at = 0  # A repetition hangs
+        await asyncio.sleep(0.05)
+        assert status.queue[-1] == 3
+        controller._closing.set()
+        await asyncio.wait(client.uploads)
+        controller._closing.clear()
+        # Else asyncio logs their errors during a later test
+        records = controller.store_record_tasks.pop(VisitId(1))
+        await asyncio.gather(*records, return_exceptions=True)
+    update.cancel()
+
+
+@pytest.mark.asyncio
+async def test_first_attempts_always_run() -> None:
+    controller = StorageController(
+        MemoryStructuredProvider(), MemoryUnstructuredProvider(), *[Queue()] * 3
+    )
+    controller._closing.set()
+    client = _Client(None)  # type: ignore[arg-type]
+    client.confirm_asked_at = -1000
+    await controller._receive_file("hash", b"", client)
+    await asyncio.wait(client.uploads)
+    assert not client.lost_message
+
+
+def test_second_attempt_after_a_timeout() -> None:
+    """The upload to GCS and its cancellation can both time out"""
+    for attempt in (s3_storage.READ_TIMEOUT, 2 * (gcp_storage.TIMEOUT.total or 0)):
+        assert attempt + 1 + attempt < storage_controller.UPLOAD_TIMEOUT
+
+
+@pytest.mark.asyncio
+async def test_late_file_is_given_up_in_time() -> None:
+    controller = StorageController(
+        MemoryStructuredProvider(), MemoryUnstructuredProvider(), *[Queue()] * 3
+    )
+    now = asyncio.get_running_loop().time()
+    clients = [_Client(None) for _ in range(2)]  # type: ignore[arg-type]
+    clients[1].confirm_asked_at = now - 100
+    for client in clients:  # The second one waits for the upload of the first
+        await controller._receive_file("hash", b"", client)
+    limit = now - 100 + storage_controller.UPLOAD_TIMEOUT
+    assert controller._uploads["hash"].give_up_at == limit
+    await asyncio.wait(client.uploads)
+
+
+def failed_refresh(cause: Exception) -> Exception:
+    """as gcsfs reports it"""
+    error: Exception = HttpError({"code": 401, "message": "Invalid Credentials"})
+    error.__cause__ = cause
+    return error
+
+
+def s3_error(status: int, code: str = "") -> Exception:
+    answer = {
+        "Error": {"Code": code or str(status)},
+        "ResponseMetadata": {"HTTPStatusCode": status},
+    }
+    error: Exception = translate_boto_error(ClientError(answer, "PutObject"))
+    return error
+
+
+URL = {"endpoint_url": "http://localhost"}
+
+
+@pytest.mark.parametrize(
+    "error, recovers",
+    [
+        (botocore.exceptions.EndpointConnectionError(**URL), True),
+        (botocore.exceptions.ReadTimeoutError(**URL), True),
+        (s3_error(503), True),
+        (s3_error(502), True),
+        (s3_error(400, "RequestTimeout"), True),
+        (s3_error(400, "Throttling"), True),
+        (s3_error(400, "XAmzContentSHA256Mismatch"), True),
+        (s3_error(509, "BandwidthLimitExceeded"), True),
+        (s3_error(400), False),
+        (s3_error(403), False),
+        (s3_error(404), False),
+        (botocore.exceptions.NoCredentialsError(), False),
+        (botocore.exceptions.SSLError(**URL, error=""), False),
+        (FileNotFoundError("Bucket not found"), False),
+        (TypeError(), False),
+    ],
+    ids=repr,
+)
+def test_s3_errors(error: Exception, recovers: bool) -> None:
+    assert S3UnstructuredProvider("bucket", "s3").may_recover(error) == recovers
+
+
+@pytest.mark.parametrize("config, expected", [(None, 120), ({"read_timeout": 9}, 9)])
+@pytest.mark.asyncio
+async def test_s3_attempt_ends_after_one_timeout(
+    config: Optional[Dict[str, int]], expected: int
+) -> None:
+    provider = S3UnstructuredProvider("bucket", "s3", config_kwargs=config)
+    await provider.init()
+    file_system = provider.file_system
+    assert file_system.config_kwargs["read_timeout"] == expected
+    assert file_system.config_kwargs["retries"] == {"total_max_attempts": 1}
+    assert file_system.retries == 1
+
+
+@pytest.mark.parametrize(
+    "error, recovers",
+    [
+        (aiohttp.ClientConnectionError(), True),
+        (TimeoutError(), True),
+        (HttpError({"code": 503}), True),
+        (TransportError(), True),
+        (TransportError("[SSL: CERTIFICATE_VERIFY_FAILED]"), False),
+        (failed_refresh(TransportError("[SSL: CERTIFICATE_VERIFY_FAILED]")), False),
+        (RefreshError(), False),
+        (RefreshError(retryable=True), True),
+        (failed_refresh(RefreshError()), False),
+        (failed_refresh(RefreshError(retryable=True)), True),
+        (ClientConnectorCertificateError(Mock(), ValueError()), False),
+        (HttpError({"code": 401, "message": "Invalid Credentials"}), False),
+        (OSError("Forbidden: b/o"), False),
+        (FileNotFoundError("b"), False),
+    ],
+    ids=repr,
+)
+def test_gcs_errors(error: Exception, recovers: bool) -> None:
+    provider = GcsUnstructuredProvider("project", "bucket", "gcs")
+    assert provider.may_recover(error) == recovers
+
+
 class WaitingContents(MemoryUnstructuredProvider):
     """Files are stored once `go_on` is set, except lost*"""
 
@@ -214,14 +437,14 @@ async def test_limits(monkeypatch: pytest.MonkeyPatch) -> None:
     running: Set[str] = set()
     go_on = asyncio.Event()
 
-    class Contents:
-        async def store_blob(self, filename: str, blob: bytes) -> None:
+    class Contents(MemoryUnstructuredProvider):
+        async def store_blob(self, filename: str, blob: bytes, *_: Any) -> None:
             running.add(filename)
             await go_on.wait()
             running.remove(filename)
 
     controller = StorageController(
-        MemoryStructuredProvider(), Contents(), Queue(), Queue(), Queue()  # type: ignore
+        MemoryStructuredProvider(), Contents(), Queue(), Queue(), Queue()
     )
     clients = [_Client(None) for _ in range(3)]  # type: ignore[arg-type]
 

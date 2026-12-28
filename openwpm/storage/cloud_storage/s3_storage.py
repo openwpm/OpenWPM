@@ -3,11 +3,20 @@ import logging
 from typing import Any, Set
 
 import pyarrow.parquet as pq
+from botocore.exceptions import ClientError
+from botocore.exceptions import ConnectionError as BotoConnectionError
+from botocore.exceptions import SSLError
 from pyarrow.lib import Table
 from s3fs import S3FileSystem
+from s3fs.core import S3_RETRYABLE_ERRORS
 
 from ..arrow_storage import ArrowProvider
 from ..storage_providers import TableName, UnstructuredStorageProvider
+
+PASSING_STATUSES = {429, 500, 502, 503, 504, 509}
+PASSING_CODES = {"Throttling", "XAmzContentSHA256Mismatch"}  # With status 400
+# It also runs while files are uploaded. 8 at once can be too much for s3fs's 15 s
+READ_TIMEOUT = 120  # seconds
 
 
 class S3StructuredProvider(ArrowProvider):
@@ -86,7 +95,16 @@ class S3UnstructuredProvider(UnstructuredStorageProvider):
         self.logger = logging.getLogger("openwpm")
 
     async def init(self) -> None:
-        self.file_system = S3FileSystem(**self.kwargs)
+        # The libraries' own 15 attempts would take half an hour with a silent server
+        config = {
+            "read_timeout": READ_TIMEOUT,
+            "retries": {"total_max_attempts": 1},
+            **(self.kwargs.get("config_kwargs") or {}),
+        }
+        self.file_system = S3FileSystem(
+            **{**self.kwargs, "config_kwargs": config, "skip_instance_cache": True}
+        )
+        self.file_system.retries = 1
 
     async def store_blob(
         self, filename: str, blob: bytes, overwrite: bool = False
@@ -104,6 +122,19 @@ class S3UnstructuredProvider(UnstructuredStorageProvider):
         self.file_system.pipe_file(target_path, blob)
 
         self.file_name_cache.add(filename)
+
+    def may_recover(self, error: Exception) -> bool:
+        if isinstance(error, SSLError):  # A ConnectionError. The certificate is wrong
+            return False
+        if isinstance(error, (*S3_RETRYABLE_ERRORS, BotoConnectionError, TimeoutError)):
+            return True
+        if not isinstance(error.__cause__, ClientError):
+            return False
+        answer = error.__cause__.response  # s3fs drops it
+        return (
+            answer.get("ResponseMetadata", {}).get("HTTPStatusCode") in PASSING_STATUSES
+            or answer.get("Error", {}).get("Code") in PASSING_CODES
+        )
 
     async def flush_cache(self) -> None:
         pass
