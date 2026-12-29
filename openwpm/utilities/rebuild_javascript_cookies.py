@@ -53,7 +53,6 @@ PARQUET_SCHEMA = pa.schema(
     [
         pa.field("browser_id", pa.uint32()),
         pa.field("visit_id", pa.int64()),
-        pa.field("instance_id", pa.uint32(), nullable=False),
         pa.field("extension_session_uuid", pa.string()),
         pa.field("event_ordinal", pa.int64()),
         pa.field("record_type", pa.string()),
@@ -111,7 +110,7 @@ def rebuild_sqlite(
 def _rebuild_sqlite(source: Path, target: Path, in_place: bool, overwrite: bool) -> int:
     # Attached to itself, the database would block its own commit.
     source_schema = "main" if in_place else "source"
-    columns = [name for name in PARQUET_SCHEMA.names if name != "instance_id"]
+    columns = PARQUET_SCHEMA.names
     expressions = [SQL_EXPRESSIONS.get(name, name) for name in columns]
     # isolation_level=None: the transaction below has to include the DDL
     with closing(

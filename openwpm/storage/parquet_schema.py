@@ -15,7 +15,6 @@ fields = [
     pa.field("manager_params", pa.string(), nullable=False),
     pa.field("openwpm_version", pa.string(), nullable=False),
     pa.field("browser_version", pa.string(), nullable=False),
-    pa.field("instance_id", pa.uint32(), nullable=False),
 ]
 PQ_SCHEMAS["task"] = pa.schema(fields)
 
@@ -23,7 +22,6 @@ fields = [
     pa.field("browser_id", pa.uint32(), nullable=False),
     pa.field("task_id", pa.int64(), nullable=False),
     pa.field("browser_params", pa.string(), nullable=False),
-    pa.field("instance_id", pa.uint32(), nullable=False),
 ]
 PQ_SCHEMAS["crawl"] = pa.schema(fields)
 
@@ -31,7 +29,6 @@ PQ_SCHEMAS["crawl"] = pa.schema(fields)
 fields = [
     pa.field("visit_id", pa.int64(), nullable=False),
     pa.field("browser_id", pa.uint32(), nullable=False),
-    pa.field("instance_id", pa.uint32(), nullable=False),
     pa.field("site_url", pa.string(), nullable=False),
     pa.field("site_rank", pa.uint32()),
 ]
@@ -41,7 +38,6 @@ PQ_SCHEMAS["site_visits"] = pa.schema(fields)
 fields = [
     pa.field("browser_id", pa.uint32(), nullable=False),
     pa.field("visit_id", pa.int64(), nullable=False),
-    pa.field("instance_id", pa.uint32(), nullable=False),
     pa.field("command", pa.string()),
     pa.field("arguments", pa.string()),
     pa.field("retry_number", pa.int8()),
@@ -57,7 +53,6 @@ fields = [
     pa.field("incognito", pa.int32()),
     pa.field("browser_id", pa.uint32()),
     pa.field("visit_id", pa.int64()),
-    pa.field("instance_id", pa.uint32(), nullable=False),
     pa.field("extension_session_uuid", pa.string()),
     pa.field("event_ordinal", pa.int64()),
     pa.field("window_id", pa.int64()),
@@ -90,7 +85,6 @@ fields = [
     pa.field("incognito", pa.int32()),
     pa.field("browser_id", pa.uint32()),
     pa.field("visit_id", pa.int64()),
-    pa.field("instance_id", pa.uint32(), nullable=False),
     pa.field("extension_session_uuid", pa.string()),
     pa.field("event_ordinal", pa.int64()),
     pa.field("window_id", pa.int64()),
@@ -114,7 +108,6 @@ fields = [
     pa.field("incognito", pa.int32()),
     pa.field("browser_id", pa.uint32()),
     pa.field("visit_id", pa.int64()),
-    pa.field("instance_id", pa.uint32(), nullable=False),
     pa.field("old_request_url", pa.string()),
     pa.field("old_request_id", pa.string()),
     pa.field("new_request_url", pa.string()),
@@ -136,7 +129,6 @@ fields = [
     pa.field("incognito", pa.int32()),
     pa.field("browser_id", pa.uint32()),
     pa.field("visit_id", pa.int64()),
-    pa.field("instance_id", pa.uint32(), nullable=False),
     pa.field("extension_session_uuid", pa.string()),
     pa.field("event_ordinal", pa.int64()),
     pa.field("page_scoped_event_ordinal", pa.int64()),
@@ -164,7 +156,6 @@ PQ_SCHEMAS["javascript"] = pa.schema(fields)
 fields = [
     pa.field("browser_id", pa.uint32()),
     pa.field("visit_id", pa.int64()),
-    pa.field("instance_id", pa.uint32(), nullable=False),
     pa.field("extension_session_uuid", pa.string()),
     pa.field("event_ordinal", pa.int64()),
     pa.field("window_id", pa.int64()),
@@ -204,7 +195,6 @@ fields = [
     pa.field("incognito", pa.int32()),
     pa.field("browser_id", pa.uint32()),
     pa.field("visit_id", pa.int64()),
-    pa.field("instance_id", pa.uint32(), nullable=False),
     pa.field("extension_session_uuid", pa.string()),
     pa.field("process_id", pa.int64()),
     pa.field("window_id", pa.int64()),
@@ -234,7 +224,6 @@ fields = [
     pa.field("visit_id", pa.int64(), nullable=False),
     pa.field("request_id", pa.int64(), nullable=False),
     pa.field("browser_id", pa.uint32(), nullable=False),
-    pa.field("instance_id", pa.uint32(), nullable=False),
     pa.field("call_stack", pa.string()),
 ]
 PQ_SCHEMAS["callstacks"] = pa.schema(fields)
@@ -242,7 +231,6 @@ PQ_SCHEMAS["callstacks"] = pa.schema(fields)
 # incomplete_visits
 fields = [
     pa.field("visit_id", pa.int64(), nullable=False),
-    pa.field("instance_id", pa.uint32(), nullable=False),
 ]
 PQ_SCHEMAS["incomplete_visits"] = pa.schema(fields)
 
@@ -259,7 +247,6 @@ fields = [
     pa.field("is_TRR", pa.bool_()),
     pa.field("error", pa.string()),
     pa.field("time_stamp", pa.string(), nullable=False),
-    pa.field("instance_id", pa.uint32(), nullable=False),
 ]
 PQ_SCHEMAS["dns_responses"] = pa.schema(fields)
 
@@ -267,7 +254,6 @@ PQ_SCHEMAS["dns_responses"] = pa.schema(fields)
 fields = [
     pa.field("visit_id", pa.int64(), nullable=False),
     pa.field("browser_id", pa.uint32(), nullable=False),
-    pa.field("instance_id", pa.uint32(), nullable=False),
     pa.field("started_at", pa.string()),
     pa.field("duration_ms", pa.int64()),
     pa.field("failure_phase", pa.string()),

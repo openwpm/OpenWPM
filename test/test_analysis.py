@@ -68,7 +68,6 @@ def write_sqlite(path: Path, records: Records) -> Path:
         for table, rows in records.items():
             for row in rows:
                 values = fill(table, row)
-                del values["instance_id"]
                 db.execute(
                     f"INSERT INTO {table} ({', '.join(values)})"
                     f" VALUES ({', '.join('?' * len(values))})",

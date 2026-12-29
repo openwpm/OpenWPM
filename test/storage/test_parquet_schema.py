@@ -44,8 +44,6 @@ SQL_ONLY: Dict[str, Set[str]] = {
     "crawl": {"start_time"},
     "crawl_history": {"dtg"},
 }
-# ArrowProvider adds instance_id to every record as the partitioning key.
-PARQUET_ONLY: Dict[str, Set[str]] = {table: {"instance_id"} for table in PQ_SCHEMAS}
 
 
 def sql_columns() -> Dict[str, Set[str]]:
@@ -71,7 +69,7 @@ def test_parquet_schema_matches_sql_schema() -> None:
     for table, columns in sql.items():
         parquet = set(PQ_SCHEMAS[table].names)
         assert columns - parquet == SQL_ONLY.get(table, set()), table
-        assert parquet - columns == PARQUET_ONLY[table], table
+        assert parquet - columns == set(), table
 
 
 @pytest.mark.pyonly

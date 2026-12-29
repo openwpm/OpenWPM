@@ -87,7 +87,7 @@ def test_arrow_provider(mp_logger: MPLogger, test_values: dt_test_values) -> Non
     handle = structured.handle
     handle.poll_queue()
     for table, data in test_table.items():
-        t1 = handle.storage[table][0].to_pandas().drop(columns=["instance_id"])
+        t1 = handle.storage[table][0].to_pandas()
         if data["visit_id"] == INVALID_VISIT_ID:
             del data["visit_id"]
         t2 = pd.DataFrame({k: [v] for k, v in data.items()})
@@ -1042,8 +1042,7 @@ def test_visit_events_schemas_match() -> None:
     con = sqlite3.connect(":memory:")
     con.executescript(schema)
     columns = [row[1] for row in con.execute("PRAGMA table_info(visit_events)")]
-    parquet = [n for n in PQ_SCHEMAS["visit_events"].names if n != "instance_id"]
-    assert columns == parquet
+    assert columns == PQ_SCHEMAS["visit_events"].names
 
 
 @pytest.mark.pyonly
