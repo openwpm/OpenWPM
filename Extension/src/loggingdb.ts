@@ -16,6 +16,8 @@ interface VisitControlMessage {
   /** Of Settle, returned with its answer. */
   request?: number;
   unfinished_handlers?: string[];
+  /** Of the visit's span, only with tracing. */
+  traceparent?: string;
   /** Of Settle, in ms. */
   timeout?: number;
 }
@@ -26,6 +28,8 @@ const HANDLERS_TIMEOUT = 5000;
 let crawlID: number | null = null;
 let visitID: number | null = null;
 let debugging = false;
+/** Sent along with the log messages of a visit. */
+let traceparent: string | undefined;
 let storageController: socket.SendingSocket | null = null;
 let logAggregator: socket.SendingSocket | null = null;
 let listeningSocket: socket.ListeningSocket | null = null;
@@ -65,6 +69,7 @@ const listeningSocketCallback = async (
         logWarn("Set visit_id while another visit_id was set");
       }
       visitID = newVisitID;
+      traceparent = message.traceparent;
       message.browser_id = crawlID ?? null;
       storageController?.send(JSON.stringify(["meta_information", message]));
       break;
@@ -99,6 +104,7 @@ const listeningSocketCallback = async (
       storageController?.send(JSON.stringify(["meta_information", message]));
       if (visitID === newVisitID) {
         visitID = null;
+        traceparent = undefined;
       }
       break;
     }
@@ -178,6 +184,7 @@ const makeLogJSON = function (lvl: number, msg: string) {
     args: null,
     exc_info: null,
     func: null,
+    traceparent,
   };
   return log_json;
 };

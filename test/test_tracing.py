@@ -897,3 +897,24 @@ def test_driver_lines_are_in_the_command_span(
     [command] = [s for s in collector.spans() if s.name == "DriverLineCommand"]
     assert during.span_id == command.span_id
     assert not outside.span_id
+
+
+def test_extension_messages_bring_their_span(
+    collector: Collector, tmp_path: Path, new_tracing: Callable[[], tracing.Tracing]
+) -> None:
+    logger = MPLogger(tmp_path / "openwpm.log")
+    traces = new_tracing()
+    traces.start_logs()
+    trace = visit_trace(traces)  # Not what the message is about
+    message = {"level": 20, "pathname": "FirefoxExtension", "lineno": 1, "args": None}
+    message |= {"exc_info": None, "func": None}
+    traceparent = f"00-{'1' * 32}-{'2' * 16}-01"
+    for text, sent in [("in a visit", {"traceparent": traceparent}), ("between", {})]:
+        message |= {"msg": text}
+        logger._handle_extension_log(["EXT", json.dumps(message | sent)])
+    trace.end({})
+    traces.close()
+    logger.close()
+
+    records = [record for _, record in collector.logs()]
+    assert [r.span_id for r in records] == [bytes.fromhex("2" * 16), b""]
