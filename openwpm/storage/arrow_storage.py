@@ -1,7 +1,6 @@
 import asyncio
 import inspect
 import logging
-import random
 import uuid
 from abc import abstractmethod
 from asyncio import Task
@@ -79,7 +78,6 @@ class ArrowProvider(StructuredStorageProvider):
         # The arguments of a write_table() that has not returned. A failed attempt
         # may have stored the file, or still may, so all attempts have to be equal.
         self._unwritten_file: Optional[Tuple[TableName, Table, str]] = None
-        self._instance_id = random.getrandbits(32)
 
         self._waiting_records = 0
         self._write_began_at = 0.0
@@ -110,8 +108,6 @@ class ArrowProvider(StructuredStorageProvider):
         for item in schema.names:
             if item not in record:
                 record[item] = None
-        # Add instance_id (for partitioning)
-        record["instance_id"] = self._instance_id
         records[table].append(record)
         if self.storing_lock.locked():
             self._waiting_records += 1

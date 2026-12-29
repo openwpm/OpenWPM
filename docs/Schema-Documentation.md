@@ -24,7 +24,6 @@ update the description of the field here.
 | ----------- | ------ | -------- | ----------- |
 | visit_id    | int64  | False    |             |
 | crawl_id    | uint32 | False    |             |
-| instance_id | uint32 | False    |             |
 | site_url    | string | False    |             |
 | site_rank   | uint32 |          |
 
@@ -34,7 +33,6 @@ update the description of the field here.
 | -------------- | ------ | -------- | ----------- |
 | crawl_id       | uint32 | False    |
 | visit_id       | int64  | False    |             |
-| instance_id    | uint32 | False    |             |
 | command        | string |          |
 | arguments      | string |          |
 | retry_number   | int8   |          |             |
@@ -50,7 +48,6 @@ update the description of the field here.
 | incognito                    | int32  |          |             |
 | crawl_id                     | uint32 |          |             |
 | visit_id                     | int64  |          |             |
-| instance_id                  | uint32 | False    |             |
 | extension_session_uuid       | string |          |             |
 | event_ordinal                | int64  |          |             |
 | window_id                    | int64  |          |             |
@@ -85,7 +82,6 @@ A response that started has a row even if it was cut off, e.g. because its tab c
 | incognito              | int32  |          |             |
 | crawl_id               | uint32 |          |             |
 | visit_id               | int64  |          |             |
-| instance_id            | uint32 | False    |             |
 | extension_session_uuid | string |          |             |
 | event_ordinal          | int64  |          |             |
 | window_id              | int64  |          |             |
@@ -109,7 +105,6 @@ A response that started has a row even if it was cut off, e.g. because its tab c
 | incognito              | int32  |          |             |
 | crawl_id               | uint32 |          |             |
 | visit_id               | int64  |          |             |
-| instance_id            | uint32 | False    |             |
 | old_request_url        | string |          |             |
 | old_request_id         | string |          |             |
 | new_request_url        | string |          |             |
@@ -131,7 +126,6 @@ A response that started has a row even if it was cut off, e.g. because its tab c
 | incognito                 | int32  |          |             |
 | crawl_id                  | uint32 |          |             |
 | visit_id                  | int64  |          |             |
-| instance_id               | uint32 | False    |             |
 | extension_session_uuid    | string |          |             |
 | event_ordinal             | int64  |          |             |
 | page_scoped_event_ordinal | int64  |          |             |
@@ -161,7 +155,6 @@ Replaced by `storage_changes` (see `openwpm/storage/schema.sql`), from which `op
 | ---------------------- | ------ | -------- | ----------- |
 | crawl_id               | uint32 |          |             |
 | visit_id               | int64  |          |             |
-| instance_id            | uint32 | False    |             |
 | extension_session_uuid | string |          |             |
 | event_ordinal          | int64  |          |             |
 | record_type            | string |          |             |
@@ -191,7 +184,6 @@ Older Parquet files have `time_stamp` instead of `committed_time_stamp`: when re
 | incognito                     | int32  |          |             |
 | crawl_id                      | uint32 |          |             |
 | visit_id                      | int64  |          |             |
-| instance_id                   | uint32 | False    |             |
 | extension_session_uuid        | string |          |             |
 | process_id                    | int64  |          | Always NULL: Firefox does not supply it. |
 | window_id                     | int64  |          |             |
@@ -221,7 +213,6 @@ Older Parquet files have `time_stamp` instead of `committed_time_stamp`: when re
 | visit_id    | int64  | False    |             |
 | request_id  | int64  | False    |             |
 | crawl_id    | uint32 | False    |             |
-| instance_id | uint32 | False    |             |
 | call_stack  | string |          |
 
 ## incomplete_visits
@@ -233,7 +224,6 @@ If the disk is full, a visit may be missing here although its callback got `Fals
 | Column Name | Type   | nullable | Description |
 | ----------- | ------ | -------- | ----------- |
 | visit_id    | int64  | False    |             |
-| instance_id | uint32 | False    |
 
 ## visit_events
 
@@ -256,7 +246,6 @@ what the browser sends later to the next visit.
 | ------------------- | ------ | -------- | --------------------------------------------------------------------------------- |
 | visit_id            | int64  | False    |                                                                                   |
 | browser_id          | uint32 | False    |                                                                                   |
-| instance_id         | uint32 | False    | Parquet only                                                                      |
 | started_at          | string |          | UTC, ISO 8601                                                                     |
 | duration_ms         | int64  |          | Including restarts and draining                                                   |
 | failure_phase       | string |          | NULL if counted good, else `launch`, `command`, `storage` or `task_manager`       |

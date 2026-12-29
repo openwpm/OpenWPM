@@ -227,7 +227,7 @@ a failed upload. Without it, one lost answer can block all later Parquet files o
 The structured providers use the Parquet format.
 
 **NOTE:** The Parquet and SQL schemas should be kept in sync except
-output-specific columns (e.g., `instance_id` in the Parquet output). You can compare
+output-specific columns (e.g., `id` in the SQLite output). You can compare
 the two schemas by running
 `diff -y openwpm/storage/schema.sql openwpm/storage/parquet_schema.py`.
 
