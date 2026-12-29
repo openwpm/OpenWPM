@@ -73,6 +73,13 @@ class StructuredStorageProvider(StorageProvider):
         """The last flush, so no later one makes up for it if it fails"""
         await self.flush_cache()
 
+    def defer_optional_writes(self) -> None:
+        """The shutdown begins. What nothing depends on waits for flush_optional()"""
+
+    async def flush_optional(self) -> None:
+        """The last call, after shutdown() and that of the unstructured storage.
+        Must not raise or take long."""
+
     @property
     def waiting_records(self) -> int:
         """How many records wait for a write that is running. The crawl ends if they
