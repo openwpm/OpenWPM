@@ -1,10 +1,11 @@
 """The tables of the structured storage, for SQLite and Parquet alike.
 
-IF YOU CHANGE THIS FILE ALSO CHANGE schema.sql, test_values.py
-AND Schema-Documentation.md
+IF YOU CHANGE THIS FILE run `python -m openwpm.storage.schema` to regenerate
+schema.sql, and also change test_values.py AND Schema-Documentation.md
 """
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Optional, Tuple
 
 import pyarrow as pa
@@ -45,6 +46,18 @@ class Column:
             nullable = self.nullable and not self.primary_key
         return pa.field(self.name, self.type.arrow, nullable=nullable)
 
+    def sql(self) -> str:
+        words = [self.name, self.type.sql]
+        if self.primary_key:
+            words.append("PRIMARY KEY")
+        if self.autoincrement:
+            words.append("AUTOINCREMENT")
+        if not self.nullable:
+            words.append("NOT NULL")
+        if self.default:
+            words.append(f"DEFAULT {self.default}")
+        return " ".join(words)
+
 
 @dataclass(frozen=True)
 class Table:
@@ -59,6 +72,21 @@ class Table:
         if self.parquet_order:
             columns.sort(key=lambda c: self.parquet_order.index(c.name))
         return pa.schema([c.arrow() for c in columns])
+
+    def sql(self) -> str:
+        lines = [c.sql() for c in self.columns]
+        lines += [
+            f"FOREIGN KEY({c.name}) REFERENCES {c.references}"
+            for c in self.columns
+            if c.references
+        ]
+        body = ",\n".join(f"    {line}" for line in lines)
+        statement = f"CREATE TABLE IF NOT EXISTS {self.name} (\n{body}\n);\n"
+        if not self.comment:
+            return statement
+        # Outside the statement: SQLite stores what is inside it
+        comment = "".join(f" * {line}\n" for line in self.comment.splitlines())
+        return f"/*\n{comment} */\n{statement}"
 
 
 TABLES: Tuple[Table, ...] = (
@@ -356,3 +384,15 @@ unstructured storage.""",
         ),
     ),
 )
+
+
+def to_sql() -> str:
+    header = (
+        "/* Generated from schema.py by `python -m openwpm.storage.schema`."
+        " Do not edit. */\n"
+    )
+    return "\n".join([header, *(table.sql() for table in TABLES)])
+
+
+if __name__ == "__main__":
+    Path(__file__).with_name("schema.sql").write_text(to_sql())

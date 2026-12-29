@@ -226,10 +226,9 @@ On GCS, the account needs `storage.objects.delete` (e.g. `roles/storage.objectUs
 a failed upload. Without it, one lost answer can block all later Parquet files of the crawl.
 The structured providers use the Parquet format.
 
-**NOTE:** The Parquet and SQL schemas should be kept in sync except
-output-specific columns (e.g., `id` in the SQLite output). You can compare
-the two schemas by running
-`diff -y openwpm/storage/schema.sql openwpm/storage/schema.py`.
+**NOTE:** The tables of both the Parquet and the SQL output are defined in
+`openwpm/storage/schema.py`. After changing it, run
+`python -m openwpm.storage.schema` to regenerate `schema.sql`.
 
 ## Docker Deployment for OpenWPM
 

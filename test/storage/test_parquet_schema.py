@@ -1,13 +1,8 @@
-"""Guard parquet_schema.py against drifting from schema.sql.
-
-Browser tests store via SQLite and the parquet round-trip tests use values
-generated from parquet_schema.py itself, so neither notices a misnamed column.
-"""
+"""Guard the generated schema.sql and compare what both outputs record."""
 
 import logging
 import sqlite3
 from pathlib import Path
-from typing import Dict, Set
 
 import pyarrow.parquet as pq
 import pytest
@@ -15,61 +10,19 @@ import pytest
 from openwpm.config import BrowserParams, ManagerParams
 from openwpm.storage.local_storage import LocalArrowProvider
 from openwpm.storage.parquet_schema import PQ_SCHEMAS
-from openwpm.storage.sql_provider import SQLiteStorageProvider
+from openwpm.storage.schema import to_sql
+from openwpm.storage.sql_provider import SCHEMA_FILE, SQLiteStorageProvider
 from openwpm.storage.storage_providers import StructuredStorageProvider, TableName
 from openwpm.task_manager import TaskManager
 from openwpm.types import VisitId
 from test.utilities import ServerUrls
 
-SCHEMA_SQL = Path(__file__).parents[2] / "openwpm" / "storage" / "schema.sql"
-
-# SQLite-side row ids (navigations.id is never set) and insert timestamps;
-# records never carry them.
-SQL_ONLY: Dict[str, Set[str]] = {
-    **{
-        table: {"id"}
-        for table in (
-            "callstacks",
-            "dns_responses",
-            "http_redirects",
-            "http_requests",
-            "http_responses",
-            "javascript",
-            "javascript_cookies",
-            "navigations",
-            "storage_changes",
-        )
-    },
-    "task": {"start_time"},
-    "crawl": {"start_time"},
-    "crawl_history": {"dtg"},
-}
-
-
-def sql_columns() -> Dict[str, Set[str]]:
-    with sqlite3.connect(":memory:") as db:
-        db.executescript(SCHEMA_SQL.read_text())
-        tables = [
-            name
-            for (name,) in db.execute(
-                "SELECT name FROM sqlite_master"
-                " WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
-            )
-        ]
-        return {
-            table: {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
-            for table in tables
-        }
-
 
 @pytest.mark.pyonly
-def test_parquet_schema_matches_sql_schema() -> None:
-    sql = sql_columns()
-    assert sql.keys() == PQ_SCHEMAS.keys()
-    for table, columns in sql.items():
-        parquet = set(PQ_SCHEMAS[table].names)
-        assert columns - parquet == SQL_ONLY.get(table, set()), table
-        assert parquet - columns == set(), table
+def test_schema_sql_is_current() -> None:
+    assert (
+        Path(SCHEMA_FILE).read_text() == to_sql()
+    ), "Run `python -m openwpm.storage.schema`"
 
 
 @pytest.mark.pyonly
@@ -127,10 +80,10 @@ def test_parquet_crawl_matches_sqlite_crawl(
 
     missing = []
     with sqlite3.connect(sqlite_db) as db:
-        for table, columns in sql_columns().items():
+        for table, schema in PQ_SCHEMAS.items():
             written = {
                 column
-                for column in columns - SQL_ONLY.get(table, set())
+                for column in schema.names
                 if db.execute(f"SELECT COUNT({column}) FROM {table}").fetchone()[0]
             }
             if not written:
