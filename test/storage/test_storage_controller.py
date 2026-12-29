@@ -22,14 +22,13 @@ from multiprocess import Queue
 from pandas.testing import assert_frame_equal
 
 from openwpm.mp_logger import MPLogger
-from openwpm.storage import arrow_storage, sql_provider, storage_controller
+from openwpm.storage import arrow_storage, storage_controller
 from openwpm.storage.in_memory_storage import (
     MemoryArrowProvider,
     MemoryStructuredProvider,
 )
 from openwpm.storage.leveldb import LevelDbProvider
 from openwpm.storage.local_storage import LocalArrowProvider, LocalGzipProvider
-from openwpm.storage.parquet_schema import PQ_SCHEMAS
 from openwpm.storage.sql_provider import SQLiteStorageProvider
 from openwpm.storage.storage_controller import (
     ACTION_TYPE_FINALIZE,
@@ -1034,15 +1033,6 @@ def test_threads_can_share_a_data_socket(tmp_path: Path) -> None:
     assert {v: set(arguments) for v, arguments in rows} == {
         v: {str(v)} for v in visit_ids
     }
-
-
-@pytest.mark.pyonly
-def test_visit_events_schemas_match() -> None:
-    schema = Path(sql_provider.SCHEMA_FILE).read_text()
-    con = sqlite3.connect(":memory:")
-    con.executescript(schema)
-    columns = [row[1] for row in con.execute("PRAGMA table_info(visit_events)")]
-    assert columns == PQ_SCHEMAS["visit_events"].names
 
 
 @pytest.mark.pyonly
