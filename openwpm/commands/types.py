@@ -28,6 +28,9 @@ class BaseCommand(ABC):
     _traceparent: Optional[str] = None
     """Internal: W3C trace context of the visit's span"""
 
+    _command_traceparent: Optional[str] = None
+    """Internal: that of the command's span, for what the BrowserManager logs"""
+
     def set_visit_browser_id(self, visit_id: VisitId, browser_id: BrowserId) -> None:
         self.visit_id = visit_id
         self.browser_id = browser_id

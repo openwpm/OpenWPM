@@ -67,9 +67,9 @@ of configurations of `class<BrowserParams>`.
 ## Tracing
 
 With `ManagerParams.tracing = True` the TaskManager sends OpenTelemetry traces
-over OTLP/HTTP to a collector on the same machine. It needs two packages that
-OpenWPM does not install: `opentelemetry-sdk` and
-`opentelemetry-exporter-otlp-proto-http`.
+over OTLP/HTTP to a collector on the same machine. It uses the packages
+`opentelemetry-sdk` and `opentelemetry-exporter-otlp-proto-http`, which
+`environment.yaml` installs.
 
 Per command sequence there is a `visit` span with the columns of its
 `visit_events` row as `openwpm.*` attributes and the visited URL, query
@@ -88,6 +88,14 @@ never waits for the collector. Spans are lost, with one warning in the log, if
 the collector fails or is so slow that 1000 of them wait. Closing the
 TaskManager waits at most 2 s for the rest, so a slow collector can also lose
 the last spans.
+
+Tracing also sends what the `openwpm` logger of every process writes to the log
+file, as OpenTelemetry log records to the same collector
+(`/v1/logs`, or `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`), each with the span it was
+logged in, if any. Console, file and Sentry get the same with and without. Log
+texts can contain URLs and page data. Records are lost like spans. When it ends,
+the TaskManager waits at most 2 s for its last ones and any other process 0.5 s.
+This needs version 1.46 or later of the packages.
 
 ## Browser Configuration Options
 

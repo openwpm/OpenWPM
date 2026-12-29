@@ -32,6 +32,7 @@ from .commands.utils.firefox_profile import is_checkpointed
 from .commands.utils.webdriver_utils import parse_neterror
 from .config import BrowserParamsInternal, ManagerParamsInternal
 from .deploy_browsers import deploy_firefox
+from .deploy_browsers.selenium_firefox import FirefoxLogInterceptor
 from .errors import (
     BrowserConfigError,
     BrowserCrashError,
@@ -48,7 +49,7 @@ from .utilities.multiprocess_utils import (
     parse_traceback_for_sentry,
 )
 from .utilities.storage_watchdog import profile_size_exceeds_max_size
-from .utilities.tracing import Tracing, VisitTrace
+from .utilities.tracing import Tracing, VisitTrace, current_traceparent
 from .visit_event import VisitEvent, describe, ms_since
 
 pickling_support.install()
@@ -115,7 +116,8 @@ def _command_data(command: object) -> Optional[Dict[str, Any]]:
 
 def _arguments(command: BaseCommand) -> Dict[str, Any]:
     """The command's attributes, which are recorded the same with tracing"""
-    return {k: v for k, v in command.__dict__.items() if k != "_traceparent"}
+    internal = ("_traceparent", "_command_traceparent")
+    return {k: v for k, v in command.__dict__.items() if k not in internal}
 
 
 class ExtensionSocket(ClientSocket):
@@ -504,8 +506,9 @@ class BrowserManagerHandle:
             command.set_visit_browser_id(visit_id, self.browser_id)
             command.set_start_time(time.time())
             command._traceparent = trace.traceparent if trace else None
-            if trace:
-                trace.start_command(type(command).__name__)
+            command._command_traceparent = (
+                trace.start_command(type(command).__name__) if trace else None
+            )
 
             # Adding timer to track performance of commands
             t1 = time.time_ns()
@@ -990,10 +993,14 @@ class BrowserManager(Process):
             while True:
                 # no command for now -> sleep to avoid pegging CPU on blocking get
                 if self.command_queue.empty():
+                    FirefoxLogInterceptor.in_span(None)
                     time.sleep(0.001)
                     continue
 
                 command = self.command_queue.get()
+                traceparent = getattr(command, "_command_traceparent", None)
+                current_traceparent.set(traceparent)
+                FirefoxLogInterceptor.in_span(traceparent)
 
                 if isinstance(command, ShutdownSignal):
                     driver.quit()

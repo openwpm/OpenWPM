@@ -1,4 +1,4 @@
-"""Traces, sent to a fake collector in this process."""
+"""Traces and log records, sent to a fake collector in this process."""
 
 import json
 import logging
@@ -10,14 +10,20 @@ from typing import Any, Callable, Generator, List
 
 import pytest
 
+from openwpm import mp_logger
 from openwpm.browser_manager import BrowserManager, ExtensionSocket
 from openwpm.command_sequence import CommandSequence
 from openwpm.commands.types import BaseCommand
+from openwpm.deploy_browsers.selenium_firefox import FirefoxLogInterceptor
 from openwpm.errors import ConfigError
+from openwpm.mp_logger import MPLogger
+from openwpm.task_manager import TaskManager
 from openwpm.types import BrowserId, VisitId
 from openwpm.utilities import tracing
+from openwpm.utilities.multiprocess_utils import Process
 
 from .test_command_thread import Browser, RaiseCommand, SleepCommand
+from .test_mp_logger import send_extension_log
 
 pytestmark = pytest.mark.pyonly
 
@@ -31,6 +37,7 @@ class Collector(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), _Receive)
         self.mode = "accept"
         self.requests: List[bytes] = []
+        self.log_requests: List[bytes] = []
         self.headers: List[dict[str, str]] = []
         self.arrived = threading.Semaphore(0)
         self.release = threading.Event()
@@ -47,6 +54,27 @@ class Collector(ThreadingHTTPServer):
             for resource in ExportTraceServiceRequest.FromString(body).resource_spans
         ]
 
+    def logs(self) -> List[Any]:
+        """(service.name, record)"""
+        from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
+            ExportLogsServiceRequest,
+        )
+
+        return [
+            (attributes(resource.resource)["service.name"], record)
+            for body in self.log_requests
+            for resource in ExportLogsServiceRequest.FromString(body).resource_logs
+            for scope in resource.scope_logs
+            for record in scope.log_records
+        ]
+
+    def wait_for_log(self, text: str) -> Any:
+        while True:
+            for service, record in self.logs():
+                if text in record.body.string_value:
+                    return service, record
+            assert self.arrived.acquire(timeout=10), text
+
     def spans(self) -> List[Any]:
         return [
             span
@@ -61,7 +89,8 @@ class _Receive(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         body = self.rfile.read(int(self.headers["Content-Length"]))
-        self.server.requests.append(body)
+        logs = self.path.endswith("/v1/logs")
+        (self.server.log_requests if logs else self.server.requests).append(body)
         self.server.headers.append({k.lower(): v for k, v in self.headers.items()})
         self.server.arrived.release()
         if self.server.mode == "silent":
@@ -581,3 +610,290 @@ def test_context_is_added_to_dicts_only() -> None:
     assert b'{"action": "Finalize", "traceparent": "00-ab-cd-01"}' in data
     assert data.endswith(b"j7")
     assert message == {"action": "Finalize"}
+
+
+@pytest.fixture
+def log_all(caplog: pytest.LogCaptureFixture) -> logging.Logger:
+    caplog.set_level(logging.DEBUG, "openwpm")
+    return logging.getLogger("openwpm")
+
+
+def test_log_records_carry_the_span_they_were_logged_in(
+    collector: Collector,
+    log_all: logging.Logger,
+    new_tracing: Callable[[], tracing.Tracing],
+) -> None:
+    from opentelemetry.sdk.trace import TracerProvider
+
+    traces = new_tracing()
+    traces.start_logs()
+    application = TracerProvider().get_tracer("application")
+    with application.start_as_current_span("not ours"):
+        log_all.info("before \udcff")
+    log_all.debug("a debug record")  # The log file gets it at every level
+    trace = visit_trace(traces)
+    log_all.info("in the visit")
+    trace.start_command("GetCommand")
+    log_all.info("in the %s", "command")
+    extension = f"00-{'1' * 32}-{'2' * 16}-01"
+    log_all.info("from the extension", extra={"traceparent": extension})
+    log_all.info("from the extension, late", extra={"traceparent": None})
+    trace.end_command("ok")
+    try:
+        raise ValueError("the message")
+    except ValueError:
+        log_all.error("after the command", exc_info=True)
+    trace.end({})
+    log_all.info("after the visit")
+    traces.close()
+
+    get, visit = collector.spans()
+    records = [record for _, record in collector.logs()]
+    assert [(r.body.string_value, r.span_id) for r in records] == [
+        ("before ?", b""),
+        ("a debug record", b""),
+        ("in the visit", visit.span_id),
+        ("in the command", get.span_id),
+        ("from the extension", bytes.fromhex("2" * 16)),
+        ("from the extension, late", b""),
+        ("after the command", visit.span_id),
+        ("after the visit", b""),
+    ]
+    assert records[3].trace_id == visit.trace_id
+    error = records[6]
+    assert (error.severity_text, error.severity_number) == ("ERROR", 17)
+    assert attributes(error)["exception.type"] == "ValueError"
+    assert "Traceback" in attributes(error)["exception.stacktrace"]
+    assert attributes(error)["code.file.path"] == __file__
+    assert not any(isinstance(h, tracing.LogHandler) for h in log_all.handlers)
+
+
+def test_a_forked_process_sends_its_own_records(
+    collector: Collector,
+    log_all: logging.Logger,
+    new_tracing: Callable[[], tracing.Tracing],
+) -> None:
+    traces = new_tracing()
+    traces.start_logs()
+    trace = visit_trace(traces)  # A restart forks in a visit
+    child = Process(name="StorageController", target=log_all.info, args=("in child",))
+    child.start()
+    child.join(30)
+    trace.end({})
+    traces.close()
+
+    assert child.exitcode == 0
+    service, record = collector.wait_for_log("in child")
+    assert service == "openwpm-storage-controller"
+    assert not record.span_id
+    assert attributes(record)["process.pid"] == child.pid
+
+
+def test_a_child_process_does_not_wait_long_for_the_collector(
+    collector: Collector,
+    log_all: logging.Logger,
+    monkeypatch: pytest.MonkeyPatch,
+    new_tracing: Callable[[], tracing.Tracing],
+) -> None:
+    collector.mode = "silent"  # For 10 s
+    monkeypatch.setattr(tracing, "TIMEOUT", 30)
+    monkeypatch.setattr(tracing, "CLOSE_TIMEOUT", 30)
+    monkeypatch.setattr(tracing, "CHILD_CLOSE_TIMEOUT", 0.05)
+    new_tracing().start_logs()
+    child = Process(name="StorageController", target=log_all.info, args=("in child",))
+    child.start()
+    child.join(8)
+
+    assert child.exitcode == 0
+
+
+def test_the_browser_manager_logs_in_the_command_span(
+    collector: Collector,
+    log_all: logging.Logger,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    new_tracing: Callable[[], tracing.Tracing],
+) -> None:
+    traces = new_tracing()
+    traces.start_logs()
+    browser = Browser(tmp_path, monkeypatch)  # Forks the BrowserManager
+    browser.handle.tracing = traces
+    try:
+        browser.run(SendCommand())
+        # While the BrowserManager is alive, as a kill does not wait for it
+        service, executing = collector.wait_for_log("COMMAND: <test.test_tracing.Send")
+    finally:
+        browser.handle.kill_browser_manager()
+        traces.close()
+
+    assert service == "openwpm-browser-manager"
+    [command] = [s for s in collector.spans() if s.name == "SendCommand"]
+    assert executing.span_id == command.span_id
+
+
+def test_failing_to_send_logs_is_not_sent(
+    collector: Collector,
+    log_all: logging.Logger,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    new_tracing: Callable[[], tracing.Tracing],
+) -> None:
+    collector.mode = "error"
+    monkeypatch.setattr(tracing, "TIMEOUT", 0.2)  # No time to try again
+    traces = new_tracing()
+    traces.start_logs()
+    log_all.info("first")
+    log_all.info("second")
+    traces.close()
+
+    assert warnings(caplog) == ["Losing logs: the collector does not take them"]
+    assert [r.body.string_value for _, r in collector.logs()] == ["first", "second"]
+
+
+def test_close_waits_once_for_traces_and_logs(
+    collector: Collector,
+    log_all: logging.Logger,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    new_tracing: Callable[[], tracing.Tracing],
+) -> None:
+    collector.mode = "silent"
+    monkeypatch.setattr(tracing, "TIMEOUT", 30)
+    monkeypatch.setattr(tracing, "CLOSE_TIMEOUT", 0.05)
+    traces = new_tracing()
+    traces.start_logs()
+    traces.tracer.start_span("span").end()
+    log_all.info("record")
+    for _ in range(2):
+        assert collector.arrived.acquire(timeout=10)
+    traces.close()
+
+    assert not collector.answered
+    assert warnings(caplog) == [
+        "Traces were not sent: 1 spans are left",
+        "Logs were not sent: 1 records are left",
+    ]
+
+
+@pytest.mark.parametrize("mode", ["accept", "silent"])
+def test_extension_messages_still_on_their_way_at_close(
+    mode: str,
+    collector: Collector,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    log_all: logging.Logger,
+    new_tracing: Callable[[], tracing.Tracing],
+) -> None:
+    collector.mode = mode
+    monkeypatch.setattr(tracing, "TIMEOUT", 30)
+    monkeypatch.setattr(tracing, "CLOSE_TIMEOUT", 0.05 if mode == "silent" else 10)
+    # Which the warnings of the close are written in spite of
+    logger = MPLogger(tmp_path / "openwpm.log", log_level_file=logging.ERROR)
+    process, drain = logger._process_record, logger._server.drain
+    closing = threading.Event()
+
+    def late(obj: Any) -> None:
+        if isinstance(obj, list):  # From the extension
+            closing.wait(10)
+        process(obj)
+
+    def draining(timeout: float) -> bool:
+        closing.set()
+        return drain(timeout)
+
+    monkeypatch.setattr(logger, "_process_record", late)
+    monkeypatch.setattr(logger._server, "drain", draining)
+    manager = TaskManager.__new__(TaskManager)
+    manager.closing = False
+    manager.logging_server = logger
+    manager.tracing = new_tracing()
+    manager.tracing.start_logs()
+
+    def shut_down_components(*_: Any) -> None:
+        send_extension_log(logger.logger_address, "on its way").close()
+
+    monkeypatch.setattr(manager, "_shutdown_components", shut_down_components)
+    manager._shutdown_manager()
+
+    if mode == "accept":
+        collector.wait_for_log("on its way")
+    else:  # What closing the traces logs is in the file
+        assert "were not sent" in (tmp_path / "openwpm.log").read_text()
+
+
+def test_stuck_log_listener_does_not_hang_the_close(
+    collector: Collector,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    log_all: logging.Logger,
+    new_tracing: Callable[[], tracing.Tracing],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    collector.mode = "silent"
+    monkeypatch.setattr(tracing, "TIMEOUT", 30)
+    monkeypatch.setattr(tracing, "CLOSE_TIMEOUT", 0.05)
+    monkeypatch.setattr(mp_logger, "CLOSE_TIMEOUT", 0.1)
+    stuck, release = threading.Event(), threading.Event()
+
+    def block(*_: Any) -> None:  # With the console handler's lock, as if in emit()
+        console_lock = log_all.handlers[0].lock
+        assert console_lock is not None
+        with console_lock:
+            stuck.set()
+            release.wait(30)
+
+    monkeypatch.setattr(MPLogger, "_process_record", block)
+    manager = TaskManager.__new__(TaskManager)
+    manager.closing = False
+    manager.logging_server = MPLogger(tmp_path / "openwpm.log")
+    manager.tracing = new_tracing()
+    manager.tracing.start_logs()
+    monkeypatch.setattr(manager, "_shutdown_components", lambda *_: None)
+    log_all.debug("a record")
+    closer = threading.Thread(target=manager._shutdown_manager, daemon=True)
+    try:
+        assert stuck.wait(10)
+        closer.start()
+        closer.join(10)
+        assert not closer.is_alive()
+    finally:
+        release.set()
+    assert "Logs were not sent" in capsys.readouterr().err
+
+
+def driver_line(browser_id: BrowserId, line: str) -> None:
+    interceptor = FirefoxLogInterceptor(browser_id)
+    with interceptor.log_output as log_output:
+        log_output.write(line + "\\n")
+    interceptor.start()  # A thread of its own, as beside a real browser
+    interceptor.join(10)
+
+
+class DriverLineCommand(BaseCommand):
+    def execute(self, *args: Any) -> None:
+        driver_line(self.browser_id, "during the command")
+
+
+def test_driver_lines_are_in_the_command_span(
+    collector: Collector,
+    log_all: logging.Logger,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    new_tracing: Callable[[], tracing.Tracing],
+) -> None:
+    traces = new_tracing()
+    traces.start_logs()
+    browser = Browser(tmp_path, monkeypatch)
+    browser.handle.tracing = traces
+    try:
+        driver_line(BrowserId(1), "outside a command")
+        browser.run(DriverLineCommand())
+        _, during = collector.wait_for_log("driver: during the command")
+    finally:
+        browser.handle.kill_browser_manager()
+        traces.close()
+
+    _, outside = collector.wait_for_log("driver: outside a command")
+    [command] = [s for s in collector.spans() if s.name == "DriverLineCommand"]
+    assert during.span_id == command.span_id
+    assert not outside.span_id

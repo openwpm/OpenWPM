@@ -7,6 +7,7 @@ import logging
 import os
 import tempfile
 import threading
+from typing import Any, Dict, Optional
 
 from openwpm.types import BrowserId
 
@@ -45,6 +46,14 @@ class FirefoxLogInterceptor(threading.Thread):
     instance.
     """
 
+    _traceparent: Optional[str] = None
+
+    @classmethod
+    def in_span(cls, traceparent: Optional[str]) -> None:
+        """For the command the browser is running, None between commands. Its
+        BrowserManager calls this, whose process has only the one browser."""
+        cls._traceparent = traceparent
+
     def __init__(self, browser_id: BrowserId) -> None:
         threading.Thread.__init__(
             self,
@@ -69,8 +78,12 @@ class FirefoxLogInterceptor(threading.Thread):
         try:
             with self._reader as f:
                 for line in f:
+                    extra: Dict[str, Any] = {}
+                    if self._traceparent:
+                        extra["extra"] = {"traceparent": self._traceparent}
                     self.logger.debug(
-                        "BROWSER %i: driver: %s" % (self.browser_id, line.strip())
+                        "BROWSER %i: driver: %s" % (self.browser_id, line.strip()),
+                        **extra,
                     )
         except Exception:
             self.logger.error("Error in LogInterceptor", exc_info=True)
