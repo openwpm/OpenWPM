@@ -9,6 +9,8 @@ from typing import Any
 import multiprocess as mp
 import psutil
 
+from . import tracing
+
 
 def parse_traceback_for_sentry(tb: list[str]) -> dict[str, str]:
     """Parse traceback to send Sentry-compatible strings
@@ -69,7 +71,9 @@ class Process(mp.Process):
 
             coverage.process_startup()
 
+        log_handler = None
         try:
+            log_handler = tracing.restart_log_handler(self.name)
             self.run_impl()
         except Exception as e:
             tb = traceback.format_exception(*sys.exc_info())
@@ -78,6 +82,8 @@ class Process(mp.Process):
             self.logger.error("Exception in child process.", exc_info=True, extra=extra)
             raise e
         finally:
+            if log_handler:
+                log_handler.finish(time.monotonic() + tracing.CHILD_CLOSE_TIMEOUT)
             # Save coverage data before the process exits, since
             # multiprocess.Process uses os._exit() which skips atexit handlers.
             if "COVERAGE_PROCESS_START" in os.environ:

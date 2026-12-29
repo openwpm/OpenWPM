@@ -127,6 +127,8 @@ class TaskManager:
         )
         self.manager_params.logger_address = self.logging_server.logger_address
         self.logger = logging.getLogger("openwpm")
+        if self.tracing:
+            self.tracing.start_logs()
 
         # Initialize the storage controller
         self._launch_storage_controller(
@@ -353,6 +355,21 @@ class TaskManager:
             return
         self.closing = True
 
+        try:
+            error = self._shutdown_components(during_init, relaxed)
+        except BaseException:
+            if self.tracing:
+                self.tracing.close()
+            raise
+        # Traces close after the last message, which may still be on its way
+        self.logging_server.close(self.tracing.close if self.tracing else None)
+        if error:
+            raise error
+
+    def _shutdown_components(
+        self, during_init: bool, relaxed: bool
+    ) -> Optional[Exception]:
+        """Closes browsers and storage. Returns what close() is to raise"""
         error: Optional[Exception] = None
         try:
             for browser in self.browsers:
@@ -377,8 +394,6 @@ class TaskManager:
         finally:
             # Otherwise the callback thread keeps the interpreter alive
             self._storage_closed.set()
-            if self.tracing:
-                self.tracing.close()
         if hasattr(self, "callback_thread"):
             self.callback_thread.join()
         if exit_code != 0:
@@ -391,9 +406,7 @@ class TaskManager:
             self.logger.critical(message)
             # Matters more than a browser's error, which is in the log
             error = StorageConnectionError(message)
-        self.logging_server.close()
-        if error:
-            raise error
+        return error
 
     def _check_failure_status(self) -> None:
         """Check the status of command failures. Raise exceptions as necessary

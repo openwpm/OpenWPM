@@ -7,7 +7,7 @@ import struct
 import sys
 import threading
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import dill
 import sentry_sdk
@@ -291,8 +291,24 @@ class MPLogger(object):
             if record.levelno >= self._event_handler.level:
                 self._event_handler.handle(record)
 
-    def close(self) -> None:
-        """Returns once everything sent before is written, or after a timeout"""
+    def _write_last(self, message: str) -> None:
+        sys.stderr.write(message + "\n")
+        if not self._listener.is_alive():  # Else it may hold the file's lock
+            self._write(
+                logging.LogRecord(
+                    "openwpm", logging.WARNING, __file__, 0, message, None, None
+                )
+            )
+
+    def close(
+        self,
+        after_drain: Optional[Callable[[Callable[[str], None]], None]] = None,
+    ) -> None:
+        """Returns once everything sent before is written, or after a timeout
+
+        <after_drain> is called then, with a function for its last warnings, which
+        must not go through the logger: a stuck thread may hold a handler's lock.
+        """
         logging.getLogger("openwpm").removeHandler(self._socket_handler)
         # Threads that are already waiting for its lock must not connect again
         self._socket_handler.createSocket = lambda: None
@@ -311,3 +327,5 @@ class MPLogger(object):
                 "The log is incomplete: could not write it within "
                 f"{CLOSE_TIMEOUT} seconds\n"
             )
+        if after_drain:
+            after_drain(self._write_last)
