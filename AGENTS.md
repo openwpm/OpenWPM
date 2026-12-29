@@ -95,7 +95,7 @@ TaskManager (orchestrator)
 
 Schema files must be kept in sync:
 - `openwpm/storage/schema.sql` (SQLite)
-- `openwpm/storage/parquet_schema.py` (Parquet)
+- `openwpm/storage/schema.py` (Parquet)
 
 ## Writing Style
 
