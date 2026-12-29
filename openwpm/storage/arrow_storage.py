@@ -286,6 +286,8 @@ class ArrowProvider(StructuredStorageProvider):
         self._write_began_at = asyncio.get_running_loop().time()
         try:
             await self.write_table(*file)
+            if self.on_file_written:
+                self.on_file_written()
         finally:
             # Also after a failure: a crawl goes on while its store is away
             self._waiting_records = 0

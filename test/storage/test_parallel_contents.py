@@ -365,7 +365,6 @@ async def test_first_attempts_always_run() -> None:
     )
     controller._closing.set()
     client = _Client(None)  # type: ignore[arg-type]
-    client.confirm_asked_at = -1000
     await controller._receive_file("hash", b"", client)
     await asyncio.wait(client.uploads)
     assert not client.lost_message
@@ -378,18 +377,55 @@ def test_second_attempt_after_a_timeout() -> None:
 
 
 @pytest.mark.asyncio
-async def test_late_file_is_given_up_in_time() -> None:
-    controller = StorageController(
-        MemoryStructuredProvider(), MemoryUnstructuredProvider(), *[Queue()] * 3
-    )
-    now = asyncio.get_running_loop().time()
-    clients = [_Client(None) for _ in range(2)]  # type: ignore[arg-type]
-    clients[1].confirm_asked_at = now - 100
-    for client in clients:  # The second one waits for the upload of the first
-        await controller._receive_file("hash", b"", client)
-    limit = now - 100 + storage_controller.UPLOAD_TIMEOUT
-    assert controller._uploads["hash"].give_up_at == limit
+@pytest.mark.parametrize(
+    "failures,lasted,wait,attempts",
+    [
+        (1, 0, 1, 2),
+        # For the slot of the retry, past the time uploads are repeated
+        (1, 0, 2 * storage_controller.UPLOAD_TIMEOUT, 2),
+        (5, 0, 2 * storage_controller.UPLOAD_TIMEOUT, 2),
+        # A slow failure gets no time beyond that
+        (1, 120, 2 * storage_controller.UPLOAD_TIMEOUT, 1),
+    ],
+)
+async def test_quick_failure_gets_a_retry_however_long_it_waits(
+    monkeypatch: pytest.MonkeyPatch,
+    failures: int,
+    lasted: float,
+    wait: float,
+    attempts: int,
+) -> None:
+    """Nor does the wait for the first attempt count"""
+    loop = asyncio.get_running_loop()
+    real_time, ahead = loop.time, [0.0]
+    monkeypatch.setattr(loop, "time", lambda: real_time() + ahead[0])
+
+    def advance(seconds: float) -> None:
+        ahead[0] += seconds
+
+    class Fails(MemoryUnstructuredProvider):
+        attempts = 0
+
+        async def store_blob(self, *args: Any, **kwargs: Any) -> None:
+            self.attempts += 1
+            if self.attempts <= failures:
+                advance(lasted)
+                loop.call_soon(advance, wait)  # Ends the pause
+                raise OSError("away")
+
+        def may_recover(self, error: Exception) -> bool:
+            return True
+
+    contents = Fails()
+    controller = StorageController(MemoryStructuredProvider(), contents, *[Queue()] * 3)
+    client = _Client(None)  # type: ignore[arg-type]
+    await controller._receive_file("hash", b"", client)
+    advance(2 * storage_controller.UPLOAD_TIMEOUT)
+
     await asyncio.wait(client.uploads)
+
+    assert contents.attempts == attempts
+    assert client.lost_message == (attempts <= failures)
 
 
 def failed_refresh(cause: Exception) -> Exception:

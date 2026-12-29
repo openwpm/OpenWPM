@@ -1,5 +1,4 @@
 import asyncio
-import contextlib
 import errno
 import json
 import socket
@@ -260,12 +259,21 @@ class ClientSocket:
             self._received += chunk
 
     def close_after_answers(self, timeout: float) -> None:
-        """Closing with a message unread would discard what the server has not read"""
-        with contextlib.suppress(OSError):
+        """Closing with a message unread would discard what the server has not read.
+        So if it has not closed after timeout seconds, the socket stays open"""
+        deadline = time.monotonic() + timeout
+        try:
             self.sock.shutdown(socket.SHUT_WR)
-            self.sock.settimeout(timeout)
-            while self.sock.recv(4096):
-                pass
+            while True:
+                self.sock.settimeout(max(0.001, deadline - time.monotonic()))
+                if not self.sock.recv(4096):
+                    break
+                if time.monotonic() >= deadline:
+                    return
+        except TimeoutError:
+            return
+        except OSError:
+            pass
         self.close()
 
     def close(self):
