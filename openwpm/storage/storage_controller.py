@@ -793,6 +793,7 @@ class StorageController:
 
     async def shutdown(self, completion_queue_task: Task[None]) -> None:
         self.logger.info("Entering self.shutdown")
+        self.structured_storage.defer_optional_writes()
         completion_tokens = {}
         await asyncio.gather(
             *(t for t, v in self._late_flush_tasks.items() if v is not None)
@@ -827,6 +828,8 @@ class StorageController:
                 await asyncio.wait([u.task for u in self._uploads.values()])
             await self.unstructured_storage.flush_cache()
             await self.unstructured_storage.shutdown()
+        # Last, as a store that hangs on it can get this process killed
+        await self.structured_storage.flush_optional()
 
     async def should_shutdown(self) -> None:
         """Returns when we should shut down"""

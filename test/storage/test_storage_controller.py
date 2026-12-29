@@ -10,9 +10,10 @@ import socket
 import sqlite3
 import struct
 import time
+from asyncio import Task
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from unittest.mock import AsyncMock
 
 import pandas as pd
@@ -20,9 +21,11 @@ import pyarrow.parquet as pq
 import pytest
 from multiprocess import Queue
 from pandas.testing import assert_frame_equal
+from pyarrow import Table
 
 from openwpm.mp_logger import MPLogger
 from openwpm.storage import arrow_storage, storage_controller
+from openwpm.storage.arrow_storage import ArrowProvider
 from openwpm.storage.in_memory_storage import (
     MemoryArrowProvider,
     MemoryStructuredProvider,
@@ -1095,7 +1098,7 @@ async def test_visit_event_does_not_hold_the_completion(tmp_path: Path) -> None:
 
 @pytest.mark.pyonly
 @pytest.mark.asyncio
-async def test_unwritable_visit_events_are_dropped(
+async def test_unwritable_visit_events_hold_up_no_other_table(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     provider = LocalArrowProvider(tmp_path)
@@ -1120,6 +1123,187 @@ async def test_unwritable_visit_events_are_dropped(
 
     await token
     assert (tmp_path / "callstacks").exists()
+
+
+class EventFailingProvider(MemoryArrowProvider):
+    """Raises on the first `failures` writes of visit_events"""
+
+    def __init__(self, failures: int) -> None:
+        super().__init__()
+        self.failures = failures
+        self.written: List[Tuple[str, int]] = []
+        self.event_files: List[str] = []
+
+    async def write_table(
+        self, table_name: TableName, table: Table, basename_template: str
+    ) -> None:
+        if table_name == "visit_events":
+            self.event_files.append(basename_template)
+            if self.failures:
+                self.failures -= 1
+                raise OSError
+        self.written.append((table_name, table.num_rows))
+
+
+async def finalize_with_event(provider: ArrowProvider, visit_id: int) -> Task[None]:
+    row = {"visit_id": visit_id, "browser_id": 1}
+    await provider.store_record(TableName("visit_events"), VisitId(visit_id), {**row})
+    await provider.store_record(
+        TableName("callstacks"), VisitId(visit_id), {**row, "request_id": 1}
+    )
+    return await provider.finalize_visit_id(VisitId(visit_id))
+
+
+def event_rows(provider: EventFailingProvider) -> List[int]:
+    return [rows for table, rows in provider.written if table == "visit_events"]
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+async def test_visit_events_wait_until_their_file_is_stored() -> None:
+    provider = EventFailingProvider(3)
+    await provider.init()
+    for visit_id in (1, 2, 3):
+        token = await finalize_with_event(provider, visit_id)
+        await provider.flush_cache()
+        await token
+        # One attempt per flush: none after a failed one
+        assert len(provider.event_files) == visit_id
+
+    await provider.flush_cache()
+
+    # The file of visit 1, the same under each attempt, then the others
+    assert len(set(provider.event_files[:4])) == 1
+    assert event_rows(provider) == [1, 2]
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+async def test_no_events_file_is_begun_once_the_shutdown_has(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = EventFailingProvider(1)
+    await provider.init()
+    await finalize_with_event(provider, 1)
+    await provider.flush_cache()
+    write_table = provider.write_table
+
+    async def shut_down_meanwhile(table_name: TableName, *args: Any) -> None:
+        if table_name == "visit_events":
+            provider.defer_optional_writes()
+        await write_table(table_name, *args)
+
+    monkeypatch.setattr(provider, "write_table", shut_down_meanwhile)
+    await finalize_with_event(provider, 2)
+
+    await provider.flush_cache()
+
+    assert event_rows(provider) == [1]
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+async def test_only_waiting_visit_events_do_not_fill_the_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(arrow_storage, "CACHE_SIZE", 0)
+    provider = EventFailingProvider(1)
+    await provider.init()
+
+    async def finalize_event(visit_id: int) -> None:
+        row = {"visit_id": visit_id, "browser_id": 1}
+        await provider.store_record(TableName("visit_events"), VisitId(visit_id), row)
+        await provider.finalize_visit_id(VisitId(visit_id))
+
+    await finalize_event(1)
+    assert len(provider.event_files) == 1  # A full cache, which is flushed
+    await finalize_event(2)
+
+    assert len(provider.event_files) == 1
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hangs", [False, True])
+async def test_visit_events_come_last_at_shutdown(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, hangs: bool
+) -> None:
+    monkeypatch.setattr(arrow_storage, "EVENTS_RETRY_PAUSE", 0)
+    if hangs:
+        monkeypatch.setattr(arrow_storage, "EVENTS_SHUTDOWN_LIMIT", 0)
+    provider = EventFailingProvider(1)
+    await provider.init()
+    write_table, order = provider.write_table, []
+
+    async def record(table_name: TableName, *args: Any) -> None:
+        order.append(str(table_name))
+        if table_name == "visit_events" and hangs:
+            await asyncio.Event().wait()
+        await write_table(table_name, *args)
+
+    monkeypatch.setattr(provider, "write_table", record)
+    files = AsyncMock()
+    files.shutdown.side_effect = lambda: order.append("unstructured")
+    controller = StorageController(provider, files, Queue(), Queue(), Queue())
+    row = {"visit_id": 1, "browser_id": 1}
+    for table in ("visit_events", "callstacks"):
+        data = {**row, "request_id": 1} if table == "callstacks" else {**row}
+        await controller.store_record(TableName(table), VisitId(1), data)
+    await controller._handle_meta(VisitId(1), FINALIZE)
+
+    assert await shut_down(controller, 1) == [(1, True)]
+
+    # A failing one is tried again
+    assert "cached entries for table visit_events" not in caplog.text
+    attempts = 1 if hangs else 2
+    assert order == ["callstacks", "unstructured"] + ["visit_events"] * attempts
+    assert caplog.text.count("Lost 1 visit events") == (1 if hangs else 0)
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+async def test_waiting_visit_events_are_capped(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(arrow_storage, "MAX_WAITING_EVENTS", 2)
+    provider = EventFailingProvider(0)
+    await provider.init()
+    for visit_id in range(4):
+        await finalize_with_event(provider, visit_id)
+
+    await provider.flush_cache()
+
+    assert ("visit_events", 2) in provider.written
+    assert ("callstacks", 4) in provider.written
+    assert caplog.text.count("Dropping visit events") == 1
+    await provider.flush_optional()
+    assert "Lost 2 visit events" in caplog.text
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+async def test_a_slow_write_of_visit_events_does_not_hold_the_completion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = EventFailingProvider(0)
+    await provider.init()
+    write_table, release = provider.write_table, asyncio.Event()
+
+    async def block_events(table_name: TableName, *args: Any) -> None:
+        if table_name == "visit_events":
+            await release.wait()
+        await write_table(table_name, *args)
+
+    monkeypatch.setattr(provider, "write_table", block_events)
+    token = await finalize_with_event(provider, 1)
+    flush = asyncio.create_task(provider.flush_cache())
+
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+    assert token.done() and not flush.done()
+    release.set()
+    await flush
 
 
 @pytest.mark.pyonly
