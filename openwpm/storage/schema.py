@@ -1,12 +1,14 @@
 """The tables of the structured storage, for SQLite and Parquet alike.
 
 IF YOU CHANGE THIS FILE run `python -m openwpm.storage.schema` to regenerate
-schema.sql, and also change test_values.py AND Schema-Documentation.md
+schema.sql and the tables of docs/Schema-Documentation.md, and also change
+test_values.py
 """
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 
 import pyarrow as pa
 
@@ -36,6 +38,7 @@ class Column:
     autoincrement: bool = False
     default: Optional[str] = None
     references: Optional[str] = None
+    description: str = ""
     # Where SQLite and Parquet differ, along with Table.parquet_order
     sql_only: bool = False
     parquet_nullable: Optional[bool] = None
@@ -72,6 +75,36 @@ class Table:
         if self.parquet_order:
             columns.sort(key=lambda c: self.parquet_order.index(c.name))
         return pa.schema([c.arrow() for c in columns])
+
+    def markdown(self) -> str:
+        descriptions = {c.name: c.description for c in self.columns}
+        rows: List[Tuple[str, ...]] = [
+            ("Column Name", "Type", "nullable", "Description")
+        ]
+        for field in self.arrow():
+            nullable = "" if field.nullable else "False"
+            description = descriptions[field.name]
+            if "|" in description or description.splitlines() not in (
+                [],
+                [description],
+            ):
+                raise ValueError(
+                    f"{self.name}.{field.name}: a description can't contain"
+                    " '|' or a line break"
+                )
+            row = (field.name, str(field.type), nullable, description)
+            rows.append(row)
+        # Descriptions are not padded: a long one would reflow the whole table
+        widths = [max(len(row[i]) for row in rows) for i in range(3)]
+        rows.insert(1, (*("-" * width for width in widths), "-" * 11))
+        lines = []
+        for *cells, description in rows:
+            padded = [
+                cell.ljust(width) for cell, width in zip(cells, widths, strict=True)
+            ]
+            end = f"{description} |" if description else "|"
+            lines.append(f"| {' | '.join(padded)} | {end}\n")
+        return "".join(lines)
 
     def sql(self) -> str:
         lines = [c.sql() for c in self.columns]
@@ -136,7 +169,11 @@ TABLES: Tuple[Table, ...] = (
             Column("command_status", TEXT),
             Column("error", TEXT),
             Column("traceback", TEXT),
-            Column("duration", INT64),
+            Column(
+                "duration",
+                INT64,
+                description="A timer that logs how long a command took (in milliseconds)",
+            ),
             Column("dtg", TIMESTAMP, default="(CURRENT_TIMESTAMP)", sql_only=True),
         ),
     ),
@@ -153,9 +190,17 @@ TABLES: Tuple[Table, ...] = (
             Column("tab_id", INT64),
             Column("frame_id", INT64),
             Column("url", TEXT, nullable=False),
-            Column("top_level_url", TEXT),
+            Column(
+                "top_level_url",
+                TEXT,
+                description="NULL if Firefox names no document, as for subresources of a sandboxed top-level page.",
+            ),
             Column("parent_frame_id", INT64),
-            Column("frame_ancestors", TEXT),
+            Column(
+                "frame_ancestors",
+                TEXT,
+                description="NULL if Firefox does not supply them.",
+            ),
             Column("method", TEXT, nullable=False),
             Column("referrer", TEXT, nullable=False),
             Column("headers", TEXT, nullable=False),
@@ -163,9 +208,21 @@ TABLES: Tuple[Table, ...] = (
             Column("is_XHR", BOOL),
             Column("is_third_party_channel", BOOL),
             Column("is_third_party_to_top_window", BOOL),
-            Column("triggering_origin", TEXT),
-            Column("loading_origin", TEXT),
-            Column("loading_href", TEXT),
+            Column(
+                "triggering_origin",
+                TEXT,
+                description="NULL if Firefox names no origin: the crawler's own navigations and requests from opaque-origin (sandboxed, data:, file:) documents.",
+            ),
+            Column(
+                "loading_origin",
+                TEXT,
+                description="NULL for top-level requests and for requests from opaque-origin (sandboxed, data:, file:) documents.",
+            ),
+            Column(
+                "loading_href",
+                TEXT,
+                description="NULL for top-level requests and for requests from opaque-origin (sandboxed, data:) documents.",
+            ),
             Column("req_call_stack", TEXT),
             Column("resource_type", TEXT, nullable=False),
             Column("post_body", TEXT),
@@ -238,12 +295,22 @@ TABLES: Tuple[Table, ...] = (
             Column("func_name", TEXT),
             Column("script_loc_eval", TEXT),
             Column("document_url", TEXT),
-            Column("top_level_url", TEXT),
+            Column(
+                "top_level_url",
+                TEXT,
+                description="Legacy: in a frame of another origin than the top-level page, a record made while leaving can have the next page's URL.",
+            ),
             Column("call_stack", TEXT),
             Column("symbol", TEXT),
-            Column("receiver", TEXT),
+            Column(
+                "receiver",
+                TEXT,
+                description="Stealth only: interface of the object the member was called, read or set on (`GainNode` for `AudioNode.connect`). `openwpm.utilities.db_utils.legacy_symbol` maps `symbol` and `receiver` to legacy's `symbol`.",
+            ),
             Column("operation", TEXT),
-            Column("value", TEXT),
+            Column(
+                "value", TEXT, description=r"Lone surrogates are written as `\uXXXX`."
+            ),
             Column("arguments", TEXT),
             Column("time_stamp", TIMESTAMP, nullable=False),
         ),
@@ -305,7 +372,11 @@ unstructured storage.""",
             Column("browser_id", UINT32, nullable=False, parquet_nullable=True),
             Column("visit_id", INT64, nullable=False, parquet_nullable=True),
             Column("extension_session_uuid", TEXT),
-            Column("process_id", INT64),
+            Column(
+                "process_id",
+                INT64,
+                description="Always NULL: Firefox does not supply it.",
+            ),
             Column("window_id", INT64),
             Column("tab_id", INT64),
             Column("tab_opener_tab_id", INT64),
@@ -348,21 +419,51 @@ unstructured storage.""",
         (
             Column("visit_id", INT64, primary_key=True),
             Column("browser_id", UINT32, nullable=False),
-            Column("started_at", TIMESTAMP),
-            Column("duration_ms", INT64),
-            Column("failure_phase", TEXT),
-            Column("failure_detail", TEXT),
-            Column("confirm_ms", INT64),
-            Column("drain_ms", INT64),
-            Column("restarts", TEXT),
-            Column("settle_ms", INT64),
-            Column("still_open", TEXT),
-            Column("unfinished_handlers", TEXT),
-            Column("records", TEXT),
-            Column("files", INT64),
-            Column("file_bytes", INT64),
-            Column("lost", TEXT),
-            Column("storage_finalize_ms", INT64),
+            Column("started_at", TIMESTAMP, description="UTC, ISO 8601"),
+            Column("duration_ms", INT64, description="Including restarts and draining"),
+            Column(
+                "failure_phase",
+                TEXT,
+                description="NULL if counted good, else `launch`, `command`, `storage` or `task_manager`",
+            ),
+            Column(
+                "failure_detail",
+                TEXT,
+                description="Command's class name, storage's answer or the exception",
+            ),
+            Column(
+                "confirm_ms",
+                INT64,
+                description="Time storage took to confirm the visit",
+            ),
+            Column(
+                "drain_ms",
+                INT64,
+                description="Wait for late records, NULL for confirmed visits",
+            ),
+            Column(
+                "restarts",
+                TEXT,
+                description="JSON list of `{when, reason, ms, attempts, ok}`",
+            ),
+            Column(
+                "settle_ms", INT64, description="Sum of the waits for pages to settle"
+            ),
+            Column("still_open", TEXT, description="JSON of what was still open"),
+            Column(
+                "unfinished_handlers",
+                TEXT,
+                description="JSON list of extension handlers still running at the end",
+            ),
+            Column("records", TEXT, description="JSON `{table: received}`"),
+            Column("files", INT64, description="Files received"),
+            Column("file_bytes", INT64, description="Their size"),
+            Column("lost", TEXT, description="JSON list of what was lost"),
+            Column(
+                "storage_finalize_ms",
+                INT64,
+                description="Time storage took to write the visit",
+            ),
         ),
         comment="One row per visit about how it went",
     ),
@@ -394,5 +495,30 @@ def to_sql() -> str:
     return "\n".join([header, *(table.sql() for table in TABLES)])
 
 
+DOCS = Path(__file__).parents[2] / "docs" / "Schema-Documentation.md"
+
+
+def update_docs(docs: str) -> str:
+    """Replace what is between each table's markers"""
+    names = {table.name for table in TABLES}
+    for name in re.findall(r"<!-- (?:begin|end) (\w+)", docs):
+        if name not in names:
+            raise ValueError(f"{DOCS.name} has a marker for {name}, which is no table")
+    for table in TABLES:
+        begin = f"<!-- begin {table.name}: generated from openwpm/storage/schema.py -->"
+        end = f"<!-- end {table.name} -->"
+        if (
+            docs.count(begin) != 1
+            or docs.count(end) != 1
+            or docs.index(end) < docs.index(begin)
+        ):
+            raise ValueError(f"{DOCS.name} needs one {begin!r} followed by one {end!r}")
+        head, rest = docs.split(begin)
+        _, tail = rest.split(end)
+        docs = f"{head}{begin}\n\n{table.markdown()}\n{end}{tail}"
+    return docs
+
+
 if __name__ == "__main__":
     Path(__file__).with_name("schema.sql").write_text(to_sql())
+    DOCS.write_text(update_docs(DOCS.read_text()))

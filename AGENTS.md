@@ -94,7 +94,8 @@ TaskManager (orchestrator)
 ### Data Schema
 
 Tables are defined in `openwpm/storage/schema.py`, for SQLite and Parquet.
-`openwpm/storage/schema.sql` is generated from it: run `python -m openwpm.storage.schema`.
+`openwpm/storage/schema.sql` and the column tables in `docs/Schema-Documentation.md` are
+generated from it: run `python -m openwpm.storage.schema`.
 
 ## Writing Style
 

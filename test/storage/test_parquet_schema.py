@@ -1,7 +1,8 @@
-"""Guard the generated schema.sql and compare what both outputs record."""
+"""Guard the generated schema files and compare what both outputs record."""
 
 import logging
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 
 import pyarrow.parquet as pq
@@ -10,7 +11,14 @@ import pytest
 from openwpm.config import BrowserParams, ManagerParams
 from openwpm.storage.local_storage import LocalArrowProvider
 from openwpm.storage.parquet_schema import PQ_SCHEMAS
-from openwpm.storage.schema import to_sql
+from openwpm.storage.schema import (
+    DOCS,
+    TEXT,
+    Column,
+    Table,
+    to_sql,
+    update_docs,
+)
 from openwpm.storage.sql_provider import SCHEMA_FILE, SQLiteStorageProvider
 from openwpm.storage.storage_providers import StructuredStorageProvider, TableName
 from openwpm.task_manager import TaskManager
@@ -23,6 +31,36 @@ def test_schema_sql_is_current() -> None:
     assert (
         Path(SCHEMA_FILE).read_text() == to_sql()
     ), "Run `python -m openwpm.storage.schema`"
+
+
+@pytest.mark.pyonly
+def test_schema_docs_are_current() -> None:
+    docs = DOCS.read_text()
+    assert docs == update_docs(docs), "Run `python -m openwpm.storage.schema`"
+
+
+@pytest.mark.pyonly
+@pytest.mark.parametrize("description", ["a | b", "a\nb", "a\n"])
+def test_description_that_would_break_the_docs(description: str) -> None:
+    column = Column("url", TEXT)
+    Table("t", (column,)).markdown()
+    with pytest.raises(ValueError, match="t.url"):
+        Table("t", (replace(column, description=description),)).markdown()
+
+
+@pytest.mark.pyonly
+@pytest.mark.parametrize(
+    "marker, replacement",
+    [
+        ("<!-- end crawl -->", ""),
+        ("<!-- begin crawl:", "<!-- start crawl:"),
+        ("<!-- end crawl -->", "<!-- end crawl -->\n<!-- end gone -->"),
+    ],
+)
+def test_bad_docs_marker_names_the_table(marker: str, replacement: str) -> None:
+    docs = DOCS.read_text().replace(marker, replacement)
+    with pytest.raises(ValueError, match="gone" if "gone" in replacement else "crawl"):
+        update_docs(docs)
 
 
 @pytest.mark.pyonly
