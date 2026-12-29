@@ -228,7 +228,8 @@ The structured providers use the Parquet format.
 
 **NOTE:** The tables of both the Parquet and the SQL output are defined in
 `openwpm/storage/schema.py`. After changing it, run
-`python -m openwpm.storage.schema` to regenerate `schema.sql`.
+`python -m openwpm.storage.schema` to regenerate `schema.sql` and the column
+tables of the [schema documentation](docs/Schema-Documentation.md).
 
 ## Docker Deployment for OpenWPM
 

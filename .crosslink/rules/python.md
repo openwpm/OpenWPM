@@ -36,7 +36,7 @@ def read_config(path):
 #### Process boundaries (important here)
 - `TaskManager`, each `BrowserManager`, and the `StorageController` run in **separate processes**. You **cannot** pass data back via object attributes — return it through the DB, a file, or the command's documented channel.
 - Firefox is driven via Selenium/geckodriver; the extension ships collected data over sockets to the `StorageController`.
-- Tables are defined in `openwpm/storage/schema.py`; after changing it run `python -m openwpm.storage.schema` to regenerate `schema.sql`.
+- Tables are defined in `openwpm/storage/schema.py`; after changing it run `python -m openwpm.storage.schema` to regenerate `schema.sql` and the tables in `docs/Schema-Documentation.md`.
 
 #### Security
 - Never `eval()`/`exec()` on external input.
