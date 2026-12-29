@@ -148,6 +148,7 @@ module = "openwpm.js_instrumentation"
 warn_return_any = false
 
 [tool.coverage.run]
+source = ["openwpm"]
 concurrency = ["multiprocessing"]
 parallel = true
 sigterm = true
