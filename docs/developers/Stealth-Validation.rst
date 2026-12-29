@@ -268,5 +268,5 @@ Re-running
 
    pytest test/test_stealth.py -v
 
-#1225's experiments run from its branch:
+#1225's experiments:
 ``pytest test/test_bot_detection.py test/test_fingerprintjs_stamp.py``.
