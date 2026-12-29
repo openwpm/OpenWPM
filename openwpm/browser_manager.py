@@ -6,7 +6,6 @@ import pickle
 import shutil
 import signal
 import sys
-import tempfile
 import threading
 import time
 import traceback
@@ -26,7 +25,7 @@ from .commands.browser_commands import (
     EndServiceWorkersCommand,
     FinalizeCommand,
 )
-from .commands.profile_commands import dump_profile
+from .commands.profile_commands import REQUIRED_PROFILE_ITEMS, dump_profile
 from .commands.types import BaseCommand, ShutdownSignal
 from .commands.utils.firefox_profile import is_checkpointed
 from .commands.utils.webdriver_utils import parse_neterror
@@ -214,25 +213,17 @@ class BrowserManagerHandle:
         sets up the BrowserManager and gets the process id, browser pid and,
         if applicable, screen pid. loads associated user profile if necessary
         """
-        tempdir: Optional[str] = None
         crash_recovery = False
-        # if this is restarting from a crash, update the tar location
-        # to be a tar of the crashed browser's history
+        # A restart after a crash continues with the crashed browser's profile
         if self.current_profile_path is not None:
-            # tar contents of crashed profile to a temp dir
-            tempdir = tempfile.mkdtemp(prefix="openwpm_profile_archive_")
-            tar_path = Path(tempdir) / "profile.tar"
-
-            dump_profile(
-                browser_profile_path=self.current_profile_path,
-                tar_path=tar_path,
-                compress=False,
-                browser_params=self.browser_params,
-            )
-
-            # make sure browser loads crashed profile
-            self.browser_params.recovery_tar = tar_path
-
+            for item in REQUIRED_PROFILE_ITEMS:
+                if not (self.current_profile_path / item).exists():
+                    self.logger.critical(
+                        "BROWSER %i: %s NOT FOUND IN profile folder"
+                        % (self.browser_id, item)
+                    )
+                    raise RuntimeError("Profile recovery not successful")
+            self.browser_params.recovery_profile = self.current_profile_path
             crash_recovery = True
 
         self.logger.info("BROWSER %i: Launching browser..." % self.browser_id)
@@ -322,8 +313,7 @@ class BrowserManagerHandle:
                     shutil.rmtree(browser_profile_path, ignore_errors=True)
 
         # If the browser spawned successfully, we should update the
-        # current profile path class variable and clean up the tempdir
-        # and previous profile path.
+        # current profile path class variable and clean up the previous one.
         if success:
             self.logger.debug("BROWSER %i: Browser spawn successful!" % self.browser_id)
             previous_profile_path = self.current_profile_path
@@ -331,8 +321,6 @@ class BrowserManagerHandle:
             self.is_fresh = not crash_recovery
             if previous_profile_path is not None:
                 shutil.rmtree(previous_profile_path, ignore_errors=True)
-            if tempdir is not None:
-                shutil.rmtree(tempdir, ignore_errors=True)
 
         return success
 
@@ -370,7 +358,7 @@ class BrowserManagerHandle:
             if clear_profile and self.current_profile_path is not None:
                 shutil.rmtree(self.current_profile_path, ignore_errors=True)
                 self.current_profile_path = None
-                self.browser_params.recovery_tar = None
+                self.browser_params.recovery_profile = None
 
             success = self.launch_browser_manager()
         finally:

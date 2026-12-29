@@ -317,7 +317,7 @@ To activate a given instrument set `browser_params[i].instrument_name = True`
 
 By default OpenWPM performs a "stateful" crawl, in that it keeps a consistent
 browser profile between page visits in the same browser. If the browser
-freezes or crashes during the crawl, the profile is saved to disk and restored
+freezes or crashes during the crawl, the profile is copied to the new browser
 before the next page visit.
 
 It's also possible to run "stateless" crawls, in which each new page visit uses

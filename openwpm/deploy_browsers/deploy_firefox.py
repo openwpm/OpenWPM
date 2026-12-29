@@ -13,7 +13,7 @@ from selenium import webdriver
 from selenium.webdriver.firefox.options import Options
 from selenium.webdriver.firefox.service import Service
 
-from ..commands.profile_commands import load_profile
+from ..commands.profile_commands import copy_profile, load_profile
 from ..config import BrowserParamsInternal, ConfigEncoder, ManagerParamsInternal
 from ..errors import ConfigError
 from ..utilities.platform_utils import get_firefox_binary_path
@@ -84,15 +84,11 @@ def deploy_firefox(
             browser_params,
             browser_params.seed_tar,
         )
-    elif browser_params.recovery_tar:
-        logger.debug(
-            "BROWSER %i: Loading recovered browser profile from: %s"
-            % (browser_params.browser_id, browser_params.recovery_tar)
-        )
-        load_profile(
+    elif browser_params.recovery_profile:
+        copy_profile(
+            browser_params.recovery_profile,
             browser_profile_path,
-            browser_params,
-            browser_params.recovery_tar,
+            browser_params.browser_id,
         )
     status_queue.put(("STATUS", "Profile Tar", None))
 

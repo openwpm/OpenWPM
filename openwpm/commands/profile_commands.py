@@ -1,4 +1,7 @@
 import logging
+import os
+import shutil
+import stat
 import tarfile
 from pathlib import Path
 
@@ -12,6 +15,12 @@ from .types import BaseCommand
 from .utils.firefox_profile import quit_firefox
 
 logger = logging.getLogger("openwpm")
+
+REQUIRED_PROFILE_ITEMS = [
+    "cookies.sqlite",  # cookies
+    "places.sqlite",  # history
+    "storage.sqlite",  # localStorage
+]
 
 
 def dump_profile(
@@ -37,11 +46,6 @@ def dump_profile(
         "BROWSER %i: Backing up full profile from %s to %s"
         % (browser_params.browser_id, browser_profile_path, tar_path)
     )
-    required_items = [
-        "cookies.sqlite",  # cookies
-        "places.sqlite",  # history
-        "storage.sqlite",  # localStorage
-    ]
     # What a killed process leaves behind must not look like an archive
     partial_path = tar_path.with_name(
         f"{tar_path.name}.{browser_params.browser_id}.partial"
@@ -50,7 +54,7 @@ def dump_profile(
         with tarfile.open(partial_path, "w:gz" if compress else "w") as tar:
             tar.add(browser_profile_path, arcname="")
             archived_items = tar.getnames()
-        for item in required_items:
+        for item in REQUIRED_PROFILE_ITEMS:
             if item not in archived_items:
                 logger.critical(
                     "BROWSER %i: %s NOT FOUND IN profile folder"
@@ -60,6 +64,51 @@ def dump_profile(
         partial_path.replace(tar_path)
     finally:
         partial_path.unlink(missing_ok=True)
+
+
+def _copy_file(source: str, destination: str) -> None:
+    try:
+        # Unlike shutil, Path.copy reflinks with conda's Python too
+        Path(source).copy(destination, preserve_metadata=True)
+    except OSError:
+        # A failed reflink is not always caught there, e.g. EAGAIN on ZFS
+        shutil.copy2(source, destination)
+
+
+def _special_files(directory: str, names: list[str]) -> list[str]:
+    """Sockets cannot be copied, and reading a pipe blocks"""
+    modes = {n: os.lstat(Path(directory, n)).st_mode for n in names}
+    return [
+        n
+        for n, m in modes.items()
+        if not (stat.S_ISREG(m) or stat.S_ISDIR(m) or stat.S_ISLNK(m))
+    ]
+
+
+def copy_profile(source: Path, destination: Path, browser_id: int) -> None:
+    """Copies the profile of a closed browser into the directory of a new one.
+
+    The source is left alone, so that a failed launch can be retried.
+    """
+    logger.debug(
+        "BROWSER %i: Copying profile from %s to %s" % (browser_id, source, destination)
+    )
+    try:
+        shutil.copytree(
+            source,
+            destination,
+            symlinks=True,
+            ignore=_special_files,
+            copy_function=_copy_file,
+            dirs_exist_ok=True,
+        )
+    except OSError as ex:  # shutil.Error is one
+        # Every retry would leave another partial copy, on a disk that may be full
+        shutil.rmtree(destination, ignore_errors=True)
+        logger.critical(
+            "BROWSER %i: Error: %s while attempting to copy profile" % (browser_id, ex)
+        )
+        raise ProfileLoadError("Profile Load not successful")
 
 
 class DumpProfileCommand(BaseCommand):
