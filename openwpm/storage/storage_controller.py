@@ -18,7 +18,19 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from enum import Enum
 from types import TracebackType
-from typing import Any, DefaultDict, Dict, List, NoReturn, Optional, Set, Tuple, Type
+from typing import (
+    Any,
+    ContextManager,
+    DefaultDict,
+    Dict,
+    Iterator,
+    List,
+    NoReturn,
+    Optional,
+    Set,
+    Tuple,
+    Type,
+)
 
 from multiprocess import Queue
 
@@ -56,9 +68,12 @@ ACCEPT_TIMEOUT = 60  # seconds to accept the clients still waiting at shutdown
 MAX_UPLOADS = 8  # files stored at once. botocore opens at most 10 connections
 MAX_UNSAVED_BYTES = 64 * 2**20  # of files per client. Above that, it isn't read
 CLOSE_TIMEOUT = 10  # seconds until a client gives up on an answer when closing
-CONFIRM_TIMEOUT = 300  # seconds to wait for the answer whether a visit is saved
-# Seconds a failing upload is repeated. A visit whose file cannot be stored then usually
-# fails before the manager gives up, and two attempts that time out after 120 s fit in
+# Seconds without an answer or progress after which a question whether a visit is
+# saved goes unanswered
+CONFIRM_TIMEOUT = 300
+# Seconds a failing upload is repeated, from its first failed attempt. A visit whose file
+# cannot be stored then usually fails before the manager gives up, and two attempts that
+# time out after 120 s fit in
 UPLOAD_TIMEOUT = CONFIRM_TIMEOUT - 50
 MAX_UPLOAD_PAUSE = 10  # seconds between two attempts
 # A browser from which nothing came during so many checks in a row hangs. Counted,
@@ -132,12 +147,24 @@ class _Received:
 class _Upload:
     task: Task[bool]
     """whether the file is stored in the end"""
-    give_up_at: float
-    """in the event loop's time"""
-    failed: bool = False
-    """whether an attempt has, so it is being repeated"""
+    give_up_at: float = 0
+    """in the event loop's time, once an attempt has failed"""
     waiting_records: Set[Optional[Task[None]]] = field(default_factory=set)
     """tasks of records that refer to it"""
+    visits: Set[VisitId] = field(default_factory=set)
+    """that wait for it"""
+    running: bool = False
+    """whether it has an upload slot"""
+
+
+@dataclass(eq=False)
+class _Waiter:
+    """A BrowserManagerHandle that waits for storage, to be told of progress"""
+
+    visit_id: VisitId
+    writer: asyncio.StreamWriter
+    browser: str
+    """the name of the browser whose visit it is"""
 
 
 @dataclass
@@ -158,8 +185,10 @@ class _Client:
     """of the files it has sent"""
     unsaved_bytes: int = 0
     """in these uploads"""
-    confirm_asked_at: Optional[float] = None
-    """in the event loop's time, while an answer about a visit of it is awaited"""
+
+
+def _browser_of(handle: str) -> str:
+    return handle.replace("BrowserManagerHandle-", "Browser-")
 
 
 class StorageController:
@@ -226,6 +255,9 @@ class StorageController:
         a file again, so any later record can refer to one."""
         self._uploads: Dict[str, _Upload] = {}
         """Files being stored, by hash"""
+        self._waiting: Set[_Waiter] = set()
+        self._flushing: Counter[VisitId] = Counter()
+        """Finalizes of a visit that the structured storage is working on"""
         self._closing = asyncio.Event()
         """Set at shutdown. Failed uploads are not repeated from then on"""
         self._upload_slots = asyncio.Semaphore(MAX_UPLOADS)
@@ -367,16 +399,13 @@ class StorageController:
         ):
             await asyncio.wait(client.uploads, return_when=asyncio.FIRST_COMPLETED)
         size = 0
-        asked_at = client.confirm_asked_at or asyncio.get_running_loop().time()
-        give_up_at = asked_at + UPLOAD_TIMEOUT
         upload = self._uploads.get(name)
         if upload is None:
             size = len(content)
             task = asyncio.create_task(self._store_file(name, content))
-            self._uploads[name] = _Upload(task, give_up_at)
+            self._uploads[name] = _Upload(task)
         else:
             task = upload.task
-            upload.give_up_at = min(upload.give_up_at, give_up_at)
         client.uploads.add(task)
         client.unsaved_bytes += size
         # After the wait above: an answer may have taken the entry meanwhile
@@ -400,6 +429,8 @@ class StorageController:
             self._lost_files.add(name)
             self.logger.error("Lost the file %s", name, exc_info=True)
             return False
+        else:
+            self._report_upload(self._uploads[name])
         finally:
             del self._uploads[name]
         self._lost_files.discard(name)
@@ -413,13 +444,20 @@ class StorageController:
         error: Optional[Exception] = None
         duration = 0.0
         pause = 1
+        retried = False
         while True:
             async with self._upload_slots:
                 start = loop.time()
                 if error and (
-                    self._closing.is_set() or start + duration > upload.give_up_at
+                    self._closing.is_set()
+                    or start + duration > upload.give_up_at
+                    # A quick failure gets one retry: the wait for a slot may
+                    # have used up the time
+                    and (retried or duration > MAX_UPLOAD_PAUSE)
                 ):
                     raise error
+                retried = error is not None
+                upload.running = True
                 try:
                     await self.unstructured_storage.store_blob(
                         filename=name, blob=content
@@ -430,15 +468,61 @@ class StorageController:
                         raise
                     error = e
                     duration = loop.time() - start
-                    if not upload.failed:
-                        upload.failed = True
+                    if not upload.give_up_at:
+                        upload.give_up_at = start + UPLOAD_TIMEOUT
                         self.logger.warning(
                             "Could not store the file %s, trying again: %r", name, e
                         )
+                finally:
+                    upload.running = False
             with contextlib.suppress(TimeoutError):
                 async with asyncio.timeout(pause):
                     await self._closing.wait()
             pause = min(2 * pause, MAX_UPLOAD_PAUSE)
+
+    @contextlib.contextmanager
+    def _reporting(
+        self, visit_id: VisitId, writer: asyncio.StreamWriter, browser: str
+    ) -> Iterator[None]:
+        """Sends progress on the visit to the writer meanwhile"""
+        waiter = _Waiter(visit_id, writer, browser)
+        self._waiting.add(waiter)
+        try:
+            yield
+        finally:
+            self._waiting.remove(waiter)
+
+    def _report_upload(self, stored: _Upload) -> None:
+        """An upload is progress for who waits for it, or has no upload of its own
+        running yet. Anything more would hide an upload that hangs."""
+        for waiter in self._waiting:
+            browser = self._clients.get(waiter.browser)
+            # What the browser sends before it ends the visit delays that
+            sending: Set[Task[bool]] = set()
+            if browser and waiter.visit_id not in self._finalized_visits:
+                sending = browser.uploads
+            if waiter.visit_id in stored.visits or stored.task in sending:
+                self._send_progress(waiter)  # Without looking at all the others
+                continue
+            awaited = [
+                u
+                for u in self._uploads.values()
+                if waiter.visit_id in u.visits or u.task in sending
+            ]
+            if awaited and not any(u.running for u in awaited):
+                self._send_progress(waiter)
+
+    def _report_file(self) -> None:
+        """A file of records is written, which those who wait for a flush follow"""
+        for waiter in self._waiting:
+            if waiter.visit_id in self._flushing:
+                self._send_progress(waiter)
+
+    @staticmethod
+    def _send_progress(waiter: _Waiter) -> None:
+        if not waiter.writer.is_closing():
+            msg = json.dumps({"visit_id": waiter.visit_id, "progress": True}).encode()
+            waiter.writer.write(struct.pack(">Lc", len(msg), b"j") + msg)
 
     async def store_record(
         self, table_name: TableName, visit_id: VisitId, data: Dict[str, Any]
@@ -495,6 +579,7 @@ class StorageController:
                 continue
             if upload := self._uploads.get(value):
                 upload.waiting_records.add(asyncio.current_task())
+                upload.visits.add(visit_id)
                 await asyncio.wait([upload.task])
             if value in self._lost_files:
                 raise RuntimeError(f"{key} refers to the lost file {value}")
@@ -536,8 +621,7 @@ class StorageController:
         was of it. Running uploads are not awaited: the next visit of the handle
         would wait with them"""
         if handle and not success and handle.name.startswith("BrowserManagerHandle-"):
-            browser = handle.name.replace("BrowserManagerHandle-", "Browser-")
-            received.add(self._unassigned.pop(browser, None))
+            received.add(self._unassigned.pop(_browser_of(handle.name), None))
 
     def _take_sent(self, visit_id: VisitId, client: Optional[_Client]) -> _Received:
         """Counts what the client sent since its last finalize to this visit"""
@@ -545,6 +629,21 @@ class StorageController:
         if client is not None:
             received.add(self._unassigned.pop(client.name, None))
         return received
+
+    def _finalizing(
+        self, visit_id: VisitId, client: Optional[_Client], success: bool
+    ) -> ContextManager[None]:
+        """Has to be entered before anything of the finalize is awaited"""
+        if client is None:
+            return contextlib.nullcontext()
+        for upload in self._uploads.values():
+            if upload.task in client.uploads:
+                upload.visits.add(visit_id)
+        # A handle reads its socket only for answers. Until this is done, its
+        # next question is not read
+        if success or not client.name.startswith("BrowserManagerHandle-"):
+            return contextlib.nullcontext()
+        return self._reporting(visit_id, client.writer, _browser_of(client.name))
 
     async def _handle_meta(
         self, visit_id: VisitId, data: Dict[str, Any], client: Optional[_Client] = None
@@ -592,24 +691,25 @@ class StorageController:
                 )
                 del self._finalized_visits[oldest]
                 self._visits.pop(oldest, None)
-            start = time.monotonic()
-            # The entry keeps a record that arrives meanwhile from being flushed as
-            # a late one, before this finalize has its token
-            self.store_record_tasks[visit_id]
-            # A browser has one visit at a time, so they were of this one
-            if await self._has_lost_messages(client):
-                success = False
-            if not self.store_record_tasks[visit_id]:
-                del self.store_record_tasks[visit_id]
-            received = self._take_sent(visit_id, client)
-            self._take_from_its_browser(received, client, data["success"])
-            received.unfinished_handlers = data.get("unfinished_handlers", [])
-            completion_token = await self.finalize_visit_id(visit_id, success)
-            received.finalize_ms = int((time.monotonic() - start) * 1000)
-            self.finalize_tasks.append((visit_id, completion_token, success))
-            self._finalized_visits[visit_id] = True
-            if visit_id in self._confirming:
-                self._confirming[visit_id].set()
+            with self._finalizing(visit_id, client, success):
+                start = time.monotonic()
+                # The entry keeps a record that arrives meanwhile from being flushed as
+                # a late one, before this finalize has its token
+                self.store_record_tasks[visit_id]
+                # A browser has one visit at a time, so they were of this one
+                if await self._has_lost_messages(client):
+                    success = False
+                if not self.store_record_tasks[visit_id]:
+                    del self.store_record_tasks[visit_id]
+                received = self._take_sent(visit_id, client)
+                self._take_from_its_browser(received, client, data["success"])
+                received.unfinished_handlers = data.get("unfinished_handlers", [])
+                completion_token = await self.finalize_visit_id(visit_id, success)
+                received.finalize_ms = int((time.monotonic() - start) * 1000)
+                self.finalize_tasks.append((visit_id, completion_token, success))
+                self._finalized_visits[visit_id] = True
+                if visit_id in self._confirming:
+                    self._confirming[visit_id].set()
         else:
             raise ValueError("Unexpected action: %s", action)
 
@@ -619,15 +719,11 @@ class StorageController:
         """Answers once the browser has finalized the visit and all records
         received by then are stored, or once that cannot happen any more"""
         finalized = self._confirming[visit_id] = asyncio.Event()
-        browser = self._clients.get(f"Browser-{browser_id}")
-        if browser:
-            browser.confirm_asked_at = asyncio.get_running_loop().time()
         try:
-            state = await self._wait_for_visit(visit_id, browser_id, finalized)
+            with self._reporting(visit_id, writer, f"Browser-{browser_id}"):
+                state = await self._wait_for_visit(visit_id, browser_id, finalized)
         finally:
             del self._confirming[visit_id]
-            if browser:
-                browser.confirm_asked_at = None
         received = self._visits[visit_id]
         msg = json.dumps(
             {
@@ -676,6 +772,21 @@ class StorageController:
         if visit_id in self._incomplete_visits:
             return VisitState.LOST
         return VisitState.SAVED
+
+    @contextlib.contextmanager
+    def _flush_of(self, visit_id: VisitId) -> Iterator[None]:
+        """Counted, as a late record flushes a visit again meanwhile"""
+        # Only meanwhile: the cycle would leave both to the garbage collector
+        self.structured_storage.on_file_written = self._report_file
+        self._flushing[visit_id] += 1
+        try:
+            yield
+        finally:
+            self._flushing[visit_id] -= 1
+            if not self._flushing[visit_id]:
+                del self._flushing[visit_id]
+            if not self._flushing:
+                self.structured_storage.on_file_written = None
 
     async def finalize_visit_id(
         self, visit_id: VisitId, success: bool
@@ -739,25 +850,28 @@ class StorageController:
                     exc_info=True,
                 )
 
-        # A failed attempt still keeps what it could convert. The second returns
-        # the token for that.
-        for _ in range(2):
-            interrupted = (
-                not (asked if only_event else success)
-                and visit_id not in self._incomplete_visits
-            )
-            if interrupted:
-                self._incomplete_visits.add(visit_id)
-            try:
-                completion_token = await self.structured_storage.finalize_visit_id(
-                    visit_id, interrupted=interrupted
+        with self._flush_of(visit_id):
+            # A failed attempt still keeps what it could convert. The second returns
+            # the token for that.
+            for _ in range(2):
+                interrupted = (
+                    not (asked if only_event else success)
+                    and visit_id not in self._incomplete_visits
                 )
-                return completion_token
-            except Exception:
-                success = False
-                received.lost.add("finalize")
-                self.logger.error("Lost data of visit_id %d", visit_id, exc_info=True)
-        return None
+                if interrupted:
+                    self._incomplete_visits.add(visit_id)
+                try:
+                    completion_token = await self.structured_storage.finalize_visit_id(
+                        visit_id, interrupted=interrupted
+                    )
+                    return completion_token
+                except Exception:
+                    success = False
+                    received.lost.add("finalize")
+                    self.logger.error(
+                        "Lost data of visit_id %d", visit_id, exc_info=True
+                    )
+            return None
 
     async def update_status_queue(self) -> NoReturn:
         """Send manager process a status update.
@@ -774,7 +888,7 @@ class StorageController:
             waiting = [
                 u.waiting_records
                 for u in self._uploads.values()
-                if u.failed and now < u.give_up_at  # After that, an attempt hangs
+                if now < u.give_up_at  # Failed, and no attempt hangs since
             ]
             uncounted = set().union(*waiting)
             for task_list in self.store_record_tasks.values():
@@ -994,6 +1108,8 @@ class DataSocket:
         self.logger = logging.getLogger("openwpm")
         self._send_lock = threading.Lock()
         self._unanswered = 0
+        self._failed_visits: Set[VisitId] = set()
+        """Finalized as failed since the last answer"""
         self._send(client_name)
 
     def _send(self, msg: Any) -> None:
@@ -1016,6 +1132,8 @@ class DataSocket:
         )
 
     def finalize_visit_id(self, visit_id: VisitId, success: bool) -> None:
+        if not success:
+            self._failed_visits.add(visit_id)
         self._send(
             (
                 RECORD_TYPE_META,
@@ -1032,7 +1150,10 @@ class DataSocket:
     ) -> VisitReport:
         """Waits until all records of a visit that browser and this socket have
         sent are stored. Not for a socket that threads share, and only one
-        question at a time for a visit."""
+        question at a time for a visit.
+
+        Gives up after timeout seconds. Without one, after CONFIRM_TIMEOUT seconds
+        in which storage reported no progress."""
         self._unanswered += 1
         self._send(
             (
@@ -1044,20 +1165,47 @@ class DataSocket:
                 },
             )
         )
-        deadline = time.monotonic() + (timeout or CONFIRM_TIMEOUT)
+        limit = timeout or CONFIRM_TIMEOUT
+        start = time.monotonic()
+        deadline = start + limit
+        slow = False
         while True:
             try:
                 answer = self.socket.receive(deadline - time.monotonic())
             except TimeoutError:
-                return VisitReport(VisitState.UNKNOWN)
+                answer = None
             except OSError as e:
                 raise StorageConnectionError("The storage controller is gone") from e
+            # Not after nothing but silence
+            heard = answer is not None or deadline > start + limit
+            if not slow and heard and time.monotonic() - start > CONFIRM_TIMEOUT:
+                slow = True
+                self.logger.info(
+                    "Storage is slow: visit_id %d has waited over %d s to be saved",
+                    visit_id,
+                    CONFIRM_TIMEOUT,
+                )
+            if answer is None:
+                return VisitReport(VisitState.UNKNOWN)
+            if answer.pop("progress", False):
+                # Of this visit, or of what storage has to do before it reads on
+                about = answer["visit_id"]
+                if timeout is None and (
+                    about == visit_id or about in self._failed_visits
+                ):
+                    deadline = time.monotonic() + limit
+                # Buffered progress is received even after the deadline
+                if time.monotonic() >= deadline:
+                    return VisitReport(VisitState.UNKNOWN)
+                continue
             self._unanswered -= 1
             if answer.pop("visit_id") == visit_id:  # Not a late one
+                self._failed_visits.clear()  # Storage has read past them
                 return VisitReport(VisitState[answer.pop("state")], **answer)
 
     def close(self) -> None:
-        if self._unanswered:
+        # Unread progress of a finalize would reset the connection just as well
+        if self._unanswered or self._failed_visits:
             self.socket.close_after_answers(CLOSE_TIMEOUT)
         else:
             self.socket.close()

@@ -8,7 +8,7 @@ import gzip
 import io
 from abc import ABC, abstractmethod
 from asyncio import Task
-from typing import Any, Dict, NewType, Optional
+from typing import Any, Callable, Dict, NewType, Optional
 
 from openwpm.types import VisitId
 
@@ -56,6 +56,10 @@ class StructuredStorageProvider(StorageProvider):
     See docs/Schema-Documentation.md to see what an unmodified OpenWPM will attempt
     to store
     """
+
+    on_file_written: Optional[Callable[[], None]] = None
+    """Set by the storage controller while it matters. To be called after each file that is
+    stored while finalize_visit_id() waits, as that shows it is making progress"""
 
     def __init__(self) -> None:
         super().__init__()

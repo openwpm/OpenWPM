@@ -380,7 +380,7 @@ it can get `True`.
 
 `records`, `files`, `file_bytes`, `lost` and `storage_finalize_ms` are NULL if
 storage gave no report: it was gone, or did not answer in time, as for a failed
-visit while its uploads hang. Of a failed visit, `files`, `file_bytes` and `lost`
+visit while its uploads run. Of a failed visit, `files`, `file_bytes` and `lost`
 are lower bounds: storage does not wait for its browser's uploads, and counts
 what the browser sends later to the next visit.
 
