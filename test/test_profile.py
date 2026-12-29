@@ -1,6 +1,10 @@
 import contextlib
 import errno
 import logging
+import os
+import shutil
+import socket
+import stat
 import subprocess
 import tarfile
 import time
@@ -18,6 +22,7 @@ from selenium.webdriver.support.wait import WebDriverWait
 from openwpm.command_sequence import CommandSequence
 from openwpm.commands.profile_commands import (
     DumpProfileCommand,
+    copy_profile,
     dump_profile,
     load_profile,
 )
@@ -498,3 +503,70 @@ def test_profile_recovery(
         " command='AssertConfigSetCommand'",
     )
     assert rows[0][0] == "ok"
+
+
+def test_copy_profile_keeps_files_as_they_are(tmp_path):
+    source, destination = tmp_path / "old", tmp_path / "new"
+    (source / "cache2").mkdir(parents=True)
+    (source / "cache2" / "entry").write_bytes(b"cached")
+    (source / "lock").symlink_to("127.0.0.1:+1")
+    os.utime(source / "cache2" / "entry", ns=(1, 1_234_567_890_123_456_789))
+    os.utime(source / "cache2", ns=(1, 1_000_000_000_000_000_001))
+    (source / "cache2").chmod(0o700)
+    with socket.socket(socket.AF_UNIX) as sock, contextlib.chdir(source):
+        sock.bind("socket")  # A full path may be too long for a socket
+    os.mkfifo(source / "pipe")
+    destination.mkdir()
+
+    copy_profile(source, destination, 1)
+
+    assert sorted(p.name for p in destination.iterdir()) == ["cache2", "lock"]
+    assert os.readlink(destination / "lock") == "127.0.0.1:+1"
+    assert (destination / "cache2" / "entry").read_bytes() == b"cached"
+    for name in ("cache2", "cache2/entry"):
+        before, after = (source / name).stat(), (destination / name).stat()
+        assert after.st_mtime_ns == before.st_mtime_ns
+        assert stat.S_IMODE(after.st_mode) == stat.S_IMODE(before.st_mode)
+
+
+def test_copy_profile_falls_back_if_reflink_fails(monkeypatch, tmp_path):
+    source, destination = tmp_path / "old", tmp_path / "new"
+    source.mkdir()
+    (source / "entry").write_bytes(b"cached")
+    os.utime(source / "entry", ns=(1, 1_000_000_000_000_000_001))
+    reflink = MagicMock(side_effect=OSError(errno.EAGAIN, "Try again"))
+    monkeypatch.setattr(Path, "copy", reflink)
+
+    copy_profile(source, destination, 1)
+
+    reflink.assert_called_once()
+    assert (destination / "entry").read_bytes() == b"cached"
+    assert (destination / "entry").stat().st_mtime_ns == 1_000_000_000_000_000_001
+
+
+def test_failed_copy_profile_leaves_nothing(monkeypatch, caplog, tmp_path):
+    source, destination = tmp_path / "old", tmp_path / "new"
+    source.mkdir()
+    for i in range(4):
+        (source / str(i)).write_bytes(b"cached")
+    destination.mkdir()
+    copied: list[bytes] = []
+    copy2 = shutil.copy2
+
+    def copy_until_full(src, dst, **kwargs):  # Path.copy takes preserve_metadata
+        if len(copied) == 2:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        copy2(src, dst)
+        copied.append(Path(dst).read_bytes())
+
+    monkeypatch.setattr(Path, "copy", copy_until_full)
+    monkeypatch.setattr(shutil, "copy2", copy_until_full)
+
+    with pytest.raises(ProfileLoadError) as error:
+        copy_profile(source, destination, 1)
+
+    assert copied == [b"cached"] * 2
+    assert f"[Errno {errno.ENOSPC}]" in str(error.value.__context__)
+    assert "No space left on device" in caplog.text
+    assert not destination.exists()
+    assert len(list(source.iterdir())) == 4

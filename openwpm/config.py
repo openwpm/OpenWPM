@@ -192,7 +192,6 @@ class BrowserParams(DataClassJsonMixin):
 
     """
 
-    recovery_tar: Optional[Path] = None
     donottrack: bool = False
     tracking_protection: bool = False
     custom_params: Dict[Any, Any] = field(default_factory=lambda: {})
@@ -299,6 +298,7 @@ class ManagerParams(DataClassJsonMixin):
 class BrowserParamsInternal(BrowserParams):
     browser_id: Optional[BrowserId] = None
     profile_path: Optional[Path] = None
+    recovery_profile: Optional[Path] = None
     cleaned_js_instrument_settings: Optional[List[Dict[str, Any]]] = None
     cleaned_stealth_js_instrument_settings: Optional[List[Dict[str, Any]]] = None
 
