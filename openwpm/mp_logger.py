@@ -265,6 +265,8 @@ class MPLogger(object):
             exc_info=obj["exc_info"],
             func=obj["func"],
         )
+        # The visit's span, or None, which keeps it apart from this thread's
+        record.traceparent = obj.get("traceparent")
         logger = logging.getLogger("openwpm")
         logger.handle(record)
         # Sent to the socket, it could arrive after the end of the log
