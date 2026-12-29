@@ -2,7 +2,7 @@
 so that we can test storing and loading for every single entry
 for every structured storage provider.
 
-IF YOU CHANGE THIS FILE ALSO CHANGE schema.sql and parquet_schema.py
+IF YOU CHANGE THIS FILE ALSO CHANGE schema.py and schema.sql
 AND Schema-Documentation.md
 """
 

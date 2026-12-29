@@ -229,7 +229,7 @@ The structured providers use the Parquet format.
 **NOTE:** The Parquet and SQL schemas should be kept in sync except
 output-specific columns (e.g., `id` in the SQLite output). You can compare
 the two schemas by running
-`diff -y openwpm/storage/schema.sql openwpm/storage/parquet_schema.py`.
+`diff -y openwpm/storage/schema.sql openwpm/storage/schema.py`.
 
 ## Docker Deployment for OpenWPM
 
