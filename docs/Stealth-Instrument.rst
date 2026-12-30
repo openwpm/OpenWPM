@@ -11,6 +11,8 @@ values it would in an uninstrumented Firefox. Internals:
 Why use the stealth instrument
 ------------------------------
 
+The instrument builds on the code of `WPMhide
+<https://github.com/bkrumnow/OpenWPM/tree/stealth_extension/Extension/firefox/stealth.js>`_ by Krumnow, Jonker and Karsch.
 It addresses the reliability problems found in [Krumnow2022]_:
 
 - **Much harder to detect.** A page that notices it is being measured can
@@ -113,6 +115,7 @@ turns the two into the ``symbol`` legacy would have recorded
 (:ref:`stealth-what-changes`). What is lost is never the call, only the path by
 which the page arrived at the member.
 
-.. [Krumnow2022] Krumnow, Jonker & Karsch, *"Analysing and strengthening
-   OpenWPM's reliability"*, `arXiv:2205.08890
-   <https://arxiv.org/abs/2205.08890>`_, 2022.
+.. [Krumnow2022] Krumnow, Jonker & Karsch, *"How gullible are web measurement
+   tools? A case study analysing and strengthening OpenWPM's reliability"*,
+   CoNEXT 2022, `doi:10.1145/3555050.3569131
+   <https://doi.org/10.1145/3555050.3569131>`_.

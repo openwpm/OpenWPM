@@ -1,3 +1,6 @@
+// Derived from WPMhide by Benjamin Krumnow, Hugo Jonker and Stefan Karsch (MPL-2.0):
+// https://github.com/bkrumnow/OpenWPM/tree/stealth_extension/Extension/firefox/stealth.js
+
 import { isOwnFrame } from "./host";
 
 /*
