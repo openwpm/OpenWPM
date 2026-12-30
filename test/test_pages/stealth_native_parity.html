@@ -41,6 +41,10 @@ function describeError(e) {
 }
 const canvas = document.getElementById("canvas");
 const anchor = document.getElementById("anchor");
+// Reached through the prototypes: a context may not be available.
+const WEBGL_MEMBERS = ["getParameter", "getExtension", "getSupportedExtensions",
+    "getContextAttributes", "getShaderPrecisionFormat", "readPixels", "shaderSource"];
+const WEBGL_INTERFACES = ["WebGLRenderingContext", "WebGL2RenderingContext"];
 
 // Touches a slice of the default surface and the frame-creation members.
 function workload() {
@@ -103,7 +107,8 @@ for (const name of ["wrappedJSObject", "toJSON", "then", "length"]) {
 // ---- ctor: non-instrumented own properties keep their identity ----
 for (const name of ["Navigator", "Screen", "Storage", "HTMLCanvasElement",
     "HTMLElement", "CanvasRenderingContext2D", "RTCPeerConnection",
-    "AudioContext", "OscillatorNode", "Node", "Element", "Document"]) {
+    "AudioContext", "OscillatorNode", "Node", "Element", "Document",
+    ...WEBGL_INTERFACES]) {
     rec("ctor.identity:" + name,
         () => window[name].prototype.constructor === window[name]);
 }
@@ -128,6 +133,18 @@ const FUNCS = {
     innerHTML_set: () => Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML").set,
     name_set: () => Object.getOwnPropertyDescriptor(window, "name").set,
 };
+for (const name of WEBGL_INTERFACES) {
+    for (const member of WEBGL_MEMBERS) {
+        FUNCS[name + "." + member] = () => window[name].prototype[member];
+        rec("construct.descriptor:" + name + "." + member, () => {
+            const { value, ...flags } =
+                Object.getOwnPropertyDescriptor(window[name].prototype, member);
+            return typeof value + JSON.stringify(flags);
+        });
+    }
+    rec("construct.prototypeKeys:" + name,
+        () => Reflect.ownKeys(window[name].prototype).map(String).join(","));
+}
 for (const [k, get] of Object.entries(FUNCS)) {
     rec("construct.isCtor:" + k, () => isCtor(get()));
     rec("construct.new:" + k, () => { const F = get(); new F(); return "nothrow"; });
@@ -164,6 +181,16 @@ const ERROR_CASES = {
     getImageData_zero: () => canvas.getContext("2d").getImageData(0, 0, 0, 0),
     getContext_no_args: () => canvas.getContext(),
 };
+for (const name of WEBGL_INTERFACES) {
+    for (const member of WEBGL_MEMBERS) {
+        const native = () => window[name].prototype[member];
+        const label = name + "." + member;
+        ERROR_CASES[label + "_wrong_this"] = () => native().call({}, 37446);
+        ERROR_CASES[label + "_null_this"] = () => native().call(null, 37446);
+        ERROR_CASES[label + "_prototype_this"] = () => window[name].prototype[member](37446);
+        ERROR_CASES[label + "_2d_this"] = () => native().call(canvas.getContext("2d"), 37446);
+    }
+}
 for (const [k, fn] of Object.entries(ERROR_CASES)) {
     rec("errors.shape:" + k, () => { fn(); return "nothrow"; });
 }
@@ -257,6 +284,8 @@ const REALM_TARGETS = {
     write: (w) => w.Document.prototype.write,
     open: (w) => w.open,
     contentWindow_get: (w) => w.Object.getOwnPropertyDescriptor(w.HTMLIFrameElement.prototype, "contentWindow").get,
+    webgl_getParameter: (w) => w.WebGLRenderingContext.prototype.getParameter,
+    webgl2_getParameter: (w) => w.WebGL2RenderingContext.prototype.getParameter,
 };
 function realmOf(label, w) {
     for (const [k, get] of Object.entries(REALM_TARGETS)) {
@@ -280,6 +309,8 @@ const XREALM_TARGETS = {
     contentWindow_get: (w) => Object.getOwnPropertyDescriptor(w.HTMLIFrameElement.prototype, "contentWindow").get,
     toDataURL: (w) => w.HTMLCanvasElement.prototype.toDataURL,
     userAgent_get: (w) => Object.getOwnPropertyDescriptor(w.Navigator.prototype, "userAgent").get,
+    webgl_getParameter: (w) => w.WebGLRenderingContext.prototype.getParameter,
+    webgl2_getParameter: (w) => w.WebGL2RenderingContext.prototype.getParameter,
 };
 function crossRealm(label, other) {
     for (const [k, get] of Object.entries(XREALM_TARGETS)) {

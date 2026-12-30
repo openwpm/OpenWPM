@@ -86,7 +86,11 @@ requires every legacy ``symbol`` among the mapped stealth ones.
   ``AudioContext.close``).
 - **Additionally by stealth:** ``AudioWorkletNode`` (the modern replacement
   legacy lacks); all ``Screen`` properties (legacy: only
-  ``colorDepth``/``pixelDepth``); the ``receiver`` column, the interface of the
+  ``colorDepth``/``pixelDepth``); ``getParameter``, ``getExtension``,
+  ``getSupportedExtensions``, ``getContextAttributes``,
+  ``getShaderPrecisionFormat``, ``readPixels`` and ``shaderSource`` of
+  ``WebGLRenderingContext`` and ``WebGL2RenderingContext`` (the results
+  only with ``logCallResults``); the ``receiver`` column, the interface of the
   object each call, get or set was made on (:ref:`stealth-receiver`), which
   legacy leaves NULL.
 - **By legacy only:** ``window.navigator.sendBeacon``, left to

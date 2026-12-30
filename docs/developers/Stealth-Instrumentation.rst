@@ -245,12 +245,14 @@ as CanvasBlocker.
   getter again.
 - **Uninstrumented realms and surface.** Workers and worklets are not window
   globals, so their APIs are not instrumented and a page can fingerprint there
-  unrecorded; ``OffscreenCanvas`` is not in the default surface, so canvas
-  fingerprinting through it goes unrecorded on the main thread too.
+  unrecorded; ``OffscreenCanvas`` is not in the default surface, so on the main
+  thread canvas fingerprinting through it goes unrecorded too, except for the
+  WebGL members called on its context.
   Fingerprinting counts are lower bounds
   (`#1245 <https://github.com/openwpm/OpenWPM/issues/1245>`_).
   ``navigator.webdriver`` is not exposed in workers.
-- **Recorded values.** Only plain objects, arrays and typed arrays are copied
+- **Recorded values.** Arguments are read before the call, so a ``readPixels``
+  row holds the buffer as it was, not the pixels. Only plain objects, arrays and typed arrays are copied
   (own data properties; typed arrays up to the value cap). Any other object is
   recorded as its brand (``[object Storage]``, ``[object Date]``), a ``Proxy``
   as ``[object Proxy]``: reading a host object's named properties can change
@@ -283,6 +285,9 @@ The instrument adds overhead to every window it instruments, synchronously
 while the window global is created (a frame's ``appendChild``, ``window.open``),
 and to every instrumented call, which captures a JavaScript stack and reads
 the receiver's interface; both grow with the instrumented surface.
+
+Each ``getParameter`` call costs about 8 to 24 µs, also past the 500-row limit,
+so a page calling it thousands of times per frame slows down and could notice.
 
 The data path across the Xray membrane:
 
