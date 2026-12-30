@@ -234,6 +234,13 @@ as CanvasBlocker.
   page-realm ``InternalError`` or the ``InvalidStateError`` ``DOMException``
   Firefox substitutes at the sandbox boundary, never an object of the
   instrument's realms (``TestStealthOverflowErrors``).
+- **Accessor key order after hot reads.** A native function's ``name`` and
+  ``length`` become own keys when first resolved. After about 10 reads in a
+  loop, Firefox's inline cache returns ``.name`` without resolving it for an
+  ``exportFunction`` forwarder, but still resolves a native accessor's
+  (``get width``, built lazily). A loop that reads ``.name`` of many getters or
+  setters and then lists ``Reflect.ownKeys`` sees ``length,name`` instead of
+  ``name,length``; methods read by the same code afterwards can differ too.
 - **Argument count limit.** The forwarder passes the receiver as an extra
   argument, so a call near SpiderMonkey's argument limit
   (``localStorage.getItem.apply(localStorage, new Array(500000))``) throws an
