@@ -245,9 +245,7 @@ as CanvasBlocker.
   getter again.
 - **Uninstrumented realms and surface.** Workers and worklets are not window
   globals, so their APIs are not instrumented and a page can fingerprint there
-  unrecorded; ``OffscreenCanvas`` is not in the default surface, so on the main
-  thread canvas fingerprinting through it goes unrecorded too, except for the
-  WebGL members called on its context.
+  unrecorded, ``OffscreenCanvas`` used in a worker included.
   Fingerprinting counts are lower bounds
   (`#1245 <https://github.com/openwpm/OpenWPM/issues/1245>`_).
   ``navigator.webdriver`` is not exposed in workers.
@@ -288,6 +286,8 @@ the receiver's interface; both grow with the instrumented surface.
 
 Each ``getParameter`` call costs about 8 to 24 µs, also past the 500-row limit,
 so a page calling it thousands of times per frame slows down and could notice.
+Sprite-heavy pages on an ``OffscreenCanvas`` slow down as with a normal canvas
+(4,500 recorded calls per frame: 59 to 20 fps).
 
 The data path across the Xray membrane:
 

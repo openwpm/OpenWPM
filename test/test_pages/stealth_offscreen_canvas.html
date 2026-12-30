@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>OpenWPM Stealth OffscreenCanvas probe</title>
+</head>
+<body>
+<div id="results"></div>
+<script>
+/* Compared with a pristine Firefox and against the recorded rows
+ * (TestStealthOffscreenCanvas). */
+function dataUrl(blob) {
+    return new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.readAsDataURL(blob);
+    });
+}
+(async () => {
+    const R = {};
+    const canvas = new OffscreenCanvas(16, 16);
+    canvas.width = 32;
+    R.width = canvas.width;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#c03";
+    ctx.fillRect(0, 0, 32, 16);
+    ctx.lineTo(1, 1);  // excluded from the default
+    ctx.font = "12px serif";
+    ctx.fillText("x", 1, 12);
+    R.measured = ctx.measureText("fingerprint").width;
+    R.pixel = Array.from(ctx.getImageData(31, 0, 1, 1).data).join();
+    R.first = await dataUrl(await canvas.convertToBlob());
+    const second = canvas.convertToBlob();
+    R.promise = Object.getPrototypeOf(second) === Promise.prototype;
+    R.second = await dataUrl(await second);
+    R.bitmap = canvas.transferToImageBitmap().width;
+    const transferred = document.createElement("canvas").transferControlToOffscreen();
+    transferred.getContext("2d").fillText("x", 1, 1);
+    // A promise-returning member rejects instead of throwing.
+    try {
+        const rejected = OffscreenCanvas.prototype.convertToBlob.call(canvas, 1);
+        R.rejectedPromise = rejected instanceof Promise;
+        await rejected;
+        R.rejection = "none";
+    } catch (e) {
+        R.rejection = [e.constructor.name, e.name, e.message].join("|");
+    }
+    document.getElementById("results").setAttribute("data-results", JSON.stringify(R));
+})();
+</script>
+</body>
+</html>
