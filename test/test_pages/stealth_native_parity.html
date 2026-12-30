@@ -45,6 +45,14 @@ const anchor = document.getElementById("anchor");
 const WEBGL_MEMBERS = ["getParameter", "getExtension", "getSupportedExtensions",
     "getContextAttributes", "getShaderPrecisionFormat", "readPixels", "shaderSource"];
 const WEBGL_INTERFACES = ["WebGLRenderingContext", "WebGL2RenderingContext"];
+const OFFSCREEN_MEMBERS = {
+    OffscreenCanvas: ["getContext", "convertToBlob", "transferToImageBitmap"],
+    OffscreenCanvasRenderingContext2D: ["fillText", "measureText", "getImageData"],
+};
+const DESCRIBED_MEMBERS = {
+    ...Object.fromEntries(WEBGL_INTERFACES.map((name) => [name, WEBGL_MEMBERS])),
+    ...OFFSCREEN_MEMBERS,
+};
 
 // Touches a slice of the default surface and the frame-creation members.
 function workload() {
@@ -108,7 +116,7 @@ for (const name of ["wrappedJSObject", "toJSON", "then", "length"]) {
 for (const name of ["Navigator", "Screen", "Storage", "HTMLCanvasElement",
     "HTMLElement", "CanvasRenderingContext2D", "RTCPeerConnection",
     "AudioContext", "OscillatorNode", "Node", "Element", "Document",
-    ...WEBGL_INTERFACES]) {
+    ...WEBGL_INTERFACES, ...Object.keys(OFFSCREEN_MEMBERS)]) {
     rec("ctor.identity:" + name,
         () => window[name].prototype.constructor === window[name]);
 }
@@ -133,8 +141,8 @@ const FUNCS = {
     innerHTML_set: () => Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML").set,
     name_set: () => Object.getOwnPropertyDescriptor(window, "name").set,
 };
-for (const name of WEBGL_INTERFACES) {
-    for (const member of WEBGL_MEMBERS) {
+for (const [name, members] of Object.entries(DESCRIBED_MEMBERS)) {
+    for (const member of members) {
         FUNCS[name + "." + member] = () => window[name].prototype[member];
         rec("construct.descriptor:" + name + "." + member, () => {
             const { value, ...flags } =
@@ -189,6 +197,12 @@ for (const name of WEBGL_INTERFACES) {
         ERROR_CASES[label + "_null_this"] = () => native().call(null, 37446);
         ERROR_CASES[label + "_prototype_this"] = () => window[name].prototype[member](37446);
         ERROR_CASES[label + "_2d_this"] = () => native().call(canvas.getContext("2d"), 37446);
+    }
+}
+for (const [name, members] of Object.entries(OFFSCREEN_MEMBERS)) {
+    for (const member of members.filter((m) => m !== "convertToBlob")) {
+        ERROR_CASES[name + "." + member + "_wrong_this"] =
+            () => window[name].prototype[member].call({});
     }
 }
 for (const [k, fn] of Object.entries(ERROR_CASES)) {
@@ -286,6 +300,7 @@ const REALM_TARGETS = {
     contentWindow_get: (w) => w.Object.getOwnPropertyDescriptor(w.HTMLIFrameElement.prototype, "contentWindow").get,
     webgl_getParameter: (w) => w.WebGLRenderingContext.prototype.getParameter,
     webgl2_getParameter: (w) => w.WebGL2RenderingContext.prototype.getParameter,
+    convertToBlob: (w) => w.OffscreenCanvas.prototype.convertToBlob,
 };
 function realmOf(label, w) {
     for (const [k, get] of Object.entries(REALM_TARGETS)) {
@@ -311,6 +326,7 @@ const XREALM_TARGETS = {
     userAgent_get: (w) => Object.getOwnPropertyDescriptor(w.Navigator.prototype, "userAgent").get,
     webgl_getParameter: (w) => w.WebGLRenderingContext.prototype.getParameter,
     webgl2_getParameter: (w) => w.WebGL2RenderingContext.prototype.getParameter,
+    convertToBlob: (w) => w.OffscreenCanvas.prototype.convertToBlob,
 };
 function crossRealm(label, other) {
     for (const [k, get] of Object.entries(XREALM_TARGETS)) {

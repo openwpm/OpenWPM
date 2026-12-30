@@ -58,7 +58,7 @@ as it does not depend on knowing in advance what a page might look at.
      -
    * - The window's interface key order
      - ``TestStealthNativeParity::test_global_names_differ_only_by_early_resolved_interfaces``
-     - The 20 default-surface interfaces in ``RESOLVED_BEFORE_PAGE_SCRIPT`` are
+     - The 22 default-surface interfaces in ``RESOLVED_BEFORE_PAGE_SCRIPT`` are
        resolved before the first page script (issue
        `#1240 <https://github.com/openwpm/OpenWPM/issues/1240>`_)
    * - Error message of a failed argument conversion

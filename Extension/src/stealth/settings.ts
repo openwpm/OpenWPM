@@ -3,6 +3,22 @@
 
 import { StealthJSInstrumentSettings } from "../types/stealth_js_instrument_settings";
 
+// Frequent members, left out as legacy does.
+const CONTEXT_2D_EXCLUDED = [
+  "transform",
+  "globalAlpha",
+  "clearRect",
+  "closePath",
+  "canvas",
+  "quadraticCurveTo",
+  "lineTo",
+  "moveTo",
+  "setTransform",
+  "drawImage",
+  "beginPath",
+  "translate",
+];
+
 export const jsInstrumentationSettings: StealthJSInstrumentSettings = [
   {
     object: "ScriptProcessorNode", // Deprecated. Replaced by AudioWorkletNode
@@ -228,20 +244,37 @@ export const jsInstrumentationSettings: StealthJSInstrumentSettings = [
     logSettings: {
       propertiesToInstrument: [],
       nonExistingPropertiesToInstrument: [],
-      excludedProperties: [
-        "transform",
-        "globalAlpha",
-        "clearRect",
-        "closePath",
-        "canvas",
-        "quadraticCurveTo",
-        "lineTo",
-        "moveTo",
-        "setTransform",
-        "drawImage",
-        "beginPath",
-        "translate",
-      ],
+      excludedProperties: CONTEXT_2D_EXCLUDED,
+      overwrittenProperties: [],
+      logCallStack: false,
+      logFunctionsAsStrings: false,
+      logFunctionGets: false,
+    },
+  },
+
+  {
+    object: "OffscreenCanvas",
+    instrumentedName: "OffscreenCanvas",
+    depth: 0,
+    logSettings: {
+      propertiesToInstrument: [],
+      nonExistingPropertiesToInstrument: [],
+      excludedProperties: [],
+      overwrittenProperties: [],
+      logCallStack: false,
+      logFunctionsAsStrings: false,
+      logFunctionGets: false,
+    },
+  },
+
+  {
+    object: "OffscreenCanvasRenderingContext2D",
+    instrumentedName: "OffscreenCanvasRenderingContext2D",
+    depth: 0,
+    logSettings: {
+      propertiesToInstrument: [],
+      nonExistingPropertiesToInstrument: [],
+      excludedProperties: CONTEXT_2D_EXCLUDED,
       overwrittenProperties: [],
       logCallStack: false,
       logFunctionsAsStrings: false,

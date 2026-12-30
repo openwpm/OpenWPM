@@ -87,6 +87,7 @@ IFRAME_PAGE = "/stealth_disruption_iframe.html"
 NATIVE_PARITY_PAGE = "/stealth_native_parity.html"
 # Reads a fixed canvas image back twice through the instrumented toDataURL.
 CANVAS_READBACK_PAGE = "/stealth_canvas_readback.html"
+OFFSCREEN_CANVAS_PAGE = "/stealth_offscreen_canvas.html"
 # Page-initiated calls that a stealth crawl must record exactly once.
 RECORD_INTEGRITY_PAGE = "/stealth_record_integrity.html"
 POPUP_PAGE = "/stealth_popup.html"
@@ -787,6 +788,8 @@ RESOLVED_BEFORE_PAGE_SCRIPT = {
     "CanvasRenderingContext2D",
     "WebGLRenderingContext",
     "WebGL2RenderingContext",
+    "OffscreenCanvas",
+    "OffscreenCanvasRenderingContext2D",
     "Screen",
 }
 
@@ -890,6 +893,59 @@ class TestStealthCanvasReadback:
                 "fingerprinting protection is off, or the readback ran with "
                 "the extension's principal"
             )
+
+
+@pytest.mark.usefixtures("xpi", "server")
+class TestStealthOffscreenCanvas:
+    """The default surface records canvas use on ``OffscreenCanvas``, unnoticed."""
+
+    def test_recorded_and_native(
+        self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls
+    ) -> None:
+        url = _page_url(server, OFFSCREEN_CANVAS_PAGE)
+        clean = _collect_results(
+            _uninstrumented_params(tmp_path_factory.mktemp("offscreen_clean")), url
+        )
+        data_dir = tmp_path_factory.mktemp("offscreen_stealth")
+        stealth = _collect_results(_stealth_params(data_dir), url)
+        assert clean and stealth
+        # The PNG differs between sessions, see TestStealthCanvasReadback.
+        pngs = [r.pop(key) for r in (clean, stealth) for key in ("first", "second")]
+        assert stealth == clean
+        assert pngs[2] == pngs[3]
+        chunks = [_png_chunk_types(png) for png in pngs]
+        assert "deBG" in chunks[0]
+        assert chunks[2] == chunks[0]
+
+        rows = db_utils.query_db(
+            data_dir / "crawl-data.sqlite",
+            "SELECT symbol, operation, receiver FROM javascript "
+            "WHERE symbol LIKE 'OffscreenCanvas%' ORDER BY id",
+            as_tuple=True,
+        )
+        canvas, context = "OffscreenCanvas", "OffscreenCanvasRenderingContext2D"
+        assert rows == [
+            (f"{interface}.{member}", operation, interface)
+            for interface, member, operation in (
+                (canvas, "width", "set"),
+                (canvas, "width", "get"),
+                (canvas, "getContext", "call"),
+                (context, "fillStyle", "set"),
+                (context, "fillRect", "call"),
+                (context, "font", "set"),
+                (context, "fillText", "call"),
+                (context, "measureText", "call"),
+                (context, "getImageData", "call"),
+                (canvas, "convertToBlob", "call"),
+                (canvas, "convertToBlob", "call"),
+                (canvas, "transferToImageBitmap", "call"),
+                # On the canvas of transferControlToOffscreen.
+                (canvas, "getContext", "call"),
+                (context, "fillText", "call"),
+                # The rejected call.
+                (canvas, "convertToBlob", "call"),
+            )
+        ]
 
 
 @pytest.mark.usefixtures("xpi", "server")
