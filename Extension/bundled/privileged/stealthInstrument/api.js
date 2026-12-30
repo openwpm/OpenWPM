@@ -264,6 +264,7 @@ async function enable(context, settings) {
       // including the uncommitted initial about:blank that content
       // scripts skip.
       observers: ["content-document-global-created"],
+      // With free cores, also saves most beacons sent from a closing frame's handler.
       events: { pagehide: { capture: true, createActor: false } },
     },
     allFrames: true,
