@@ -54,6 +54,7 @@ const DESCRIBED_MEMBERS = {
     AudioBuffer: AUDIO_BUFFER_MEMBERS,
     ...Object.fromEntries(WEBGL_INTERFACES.map((name) => [name, WEBGL_MEMBERS])),
     ...OFFSCREEN_MEMBERS,
+    Worklet: ["addModule"],
 };
 
 // Touches a slice of the default surface and the frame-creation members.

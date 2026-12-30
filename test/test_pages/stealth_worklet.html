@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>OpenWPM Stealth AudioWorklet probe</title>
+</head>
+<body>
+<div id="results"></div>
+<script>
+/* Compared with a pristine Firefox and against the recorded rows
+ * (TestStealthWorklet). */
+(async () => {
+    const R = {};
+    const audio = new OfflineAudioContext(1, 128, 44100);
+    const addModule = Worklet.prototype.addModule;
+    // Worklet interfaces share the member.
+    R.subclasses = Object.getOwnPropertyNames(window).filter((n) =>
+        typeof window[n] === "function" && window[n].prototype instanceof Worklet).join();
+    R.shape = [addModule.name, addModule.length, String(addModule),
+        Reflect.ownKeys(Worklet.prototype).map(String).join(),
+        Object.hasOwn(AudioWorklet.prototype, "addModule")].join("|");
+    async function outcome(key, call) {
+        try {
+            const promise = call();
+            R[key + ":promise"] = promise instanceof Promise;
+            R[key] = String(await promise);
+        } catch (e) {
+            R[key] = [e.constructor.name, e.name, e.message].join("|");
+        }
+    }
+    const crossOrigin = location.href.replace("//localhost:", "//127.0.0.1:")
+        .replace(/[^/]*$/, "stealth_worklet_processor.js");
+    await outcome("relative", () => audio.audioWorklet.addModule("stealth_worklet_processor.js"));
+    R.registered = new AudioWorkletNode(audio, "from-file") instanceof AudioWorkletNode;
+    // Another realm's member resolves a relative URL the same way.
+    const frame = document.body.appendChild(document.createElement("iframe"));
+    const borrowed = frame.contentWindow.Worklet.prototype.addModule;
+    await outcome("borrowed", () => borrowed.call(
+        new OfflineAudioContext(1, 128, 44100).audioWorklet, "stealth_worklet_processor.js"));
+    await outcome("url_object", () => new OfflineAudioContext(1, 128, 44100).audioWorklet.addModule(
+        new URL("stealth_worklet_processor.js?url", location.href)));
+    await outcome("missing", () => audio.audioWorklet.addModule("no_such_module.js"));
+    await outcome("cross_origin", () => audio.audioWorklet.addModule(crossOrigin + "?cors"));
+    await outcome("bad_url", () => audio.audioWorklet.addModule("http://["));
+    await outcome("bad_options", () => audio.audioWorklet.addModule("x.js", { credentials: "x" }));
+    await outcome("no_argument", () => audio.audioWorklet.addModule());
+    await outcome("wrong_this", () => addModule.call({}, "x.js"));
+    document.getElementById("results").setAttribute("data-results", JSON.stringify(R));
+})();
+</script>
+</body>
+</html>

@@ -50,6 +50,23 @@ export const jsInstrumentationSettings: StealthJSInstrumentSettings = [
     },
   },
 
+  // AudioWorklet inherits it from Worklet. Records where an uninstrumented
+  // worklet's code is loaded from; a blob: address says nothing about it.
+  {
+    object: "Worklet",
+    instrumentedName: "Worklet",
+    depth: 0,
+    logSettings: {
+      propertiesToInstrument: ["addModule"],
+      nonExistingPropertiesToInstrument: [],
+      excludedProperties: [],
+      overwrittenProperties: [],
+      logCallStack: false,
+      logFunctionsAsStrings: false,
+      logFunctionGets: false,
+    },
+  },
+
   {
     object: "GainNode",
     instrumentedName: "GainNode",

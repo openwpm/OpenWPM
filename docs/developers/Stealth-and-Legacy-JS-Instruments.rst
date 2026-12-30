@@ -85,7 +85,7 @@ requires every legacy ``symbol`` among the mapped stealth ones.
   ``AnalyserNode.frequencyBinCount``, ``AnalyserNode.getFloatFrequencyData``,
   ``AudioContext.close``).
 - **Additionally by stealth:** ``AudioWorkletNode`` (the modern replacement
-  legacy lacks); ``AudioBuffer.getChannelData`` and ``copyFromChannel``;
+  legacy lacks) and ``Worklet.addModule``; ``AudioBuffer.getChannelData`` and ``copyFromChannel``;
   ``OffscreenCanvas`` and ``OffscreenCanvasRenderingContext2D``; all ``Screen``
   properties (legacy: only ``colorDepth``/``pixelDepth``); ``getParameter``, ``getExtension``,
   ``getSupportedExtensions``, ``getContextAttributes``,

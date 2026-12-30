@@ -18,6 +18,7 @@ const canvas = document.createElement("canvas");
 
 function host_description(pc) { return pc.localDescription; }
 function host_plugins() { return navigator.plugins; }
+function host_url(a, b) { canvas.toDataURL("image/png", a, b); }
 function host_no_budget(plugins) { canvas.toDataURL("image/png", Array(126).fill(0), plugins); }
 function host_low_budget(plugins) { canvas.toDataURL("image/png", Array(123).fill(0), plugins); }
 function host_invented(object) { canvas.toDataURL("image/png", object); }
@@ -44,6 +45,16 @@ async function probe() {
         accessor(c.prototype, "constructor");
     });
 
+    const url = new URL("x.js?q#f", "https://example.com/a/");
+    const subclassed = new (class extends URL {})("https://example.com/sub");
+    for (const o of [URL.prototype, url, subclassed]) {
+        accessor(o, "href");
+        method(o, "toString");
+        method(o, "toJSON");
+    }
+    accessor(URL.prototype, Symbol.toStringTag);
+
+    host_url(url, subclassed);
     host_description(pc);
     host_plugins();
     host_no_budget(navigator.plugins);
@@ -54,7 +65,7 @@ async function probe() {
 
     const recording = ran.splice(0).map(String);
     // Control: the page's own reads do reach the spies.
-    void [desc.sdp, navigator.plugins.item(0)];
+    void [desc.sdp, navigator.plugins.item(0), url.href];
     document.getElementById("results").setAttribute(
         "data-results", JSON.stringify({ ran: recording, control: ran, type, sdp, plugins }));
 }

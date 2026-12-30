@@ -107,6 +107,7 @@ WINDOW_NAME_PAGE = "/stealth_window_name.html"
 HOST_OBJECTS_PAGE = "/stealth_host_objects.html"
 WEBGL_PAGE = "/stealth_webgl.html"
 AUDIO_READBACK_PAGE = "/stealth_audio_readback.html"
+WORKLET_PAGE = "/stealth_worklet.html"
 # Provokes errors THROUGH instrumented methods (a native DOMException, a built-in
 # TypeError, a page custom Error subclass, and an async rejection) and
 # self-reports each observed error's identity and shape, so a stealth run can be
@@ -781,6 +782,7 @@ RESOLVED_BEFORE_PAGE_SCRIPT = {
     "AudioBuffer",
     "ScriptProcessorNode",
     "AudioWorkletNode",
+    "Worklet",
     "GainNode",
     "AnalyserNode",
     "AudioScheduledSourceNode",
@@ -1467,12 +1469,19 @@ class TestStealthHostObjects:
             "WHERE func_name LIKE 'host_%'",
             as_tuple=True,
         )
-        assert len({r[0] for r in rows}) == len(rows) == 5, rows
+        assert len({r[0] for r in rows}) == len(rows) == 6, rows
         return results, {name: (value, args) for name, value, args in rows}
 
     def test_no_page_code_runs(self, run: Tuple[Dict, Dict]) -> None:
-        assert run[0]["control"] == ["sdp", "item"]
+        assert run[0]["control"] == ["sdp", "item", "href"]
         assert run[0]["ran"] == []
+
+    def test_url(self, run: Tuple[Dict, Dict]) -> None:
+        args = json.loads(run[1]["host_url"][1])
+        assert [json.loads(arg) for arg in args[1:]] == [
+            {"href": "https://example.com/a/x.js?q#f"},
+            {"href": "https://example.com/sub"},
+        ]
 
     def test_session_description(self, run: Tuple[Dict, Dict]) -> None:
         results, rows = run
@@ -2717,6 +2726,44 @@ class TestStealthAudioReadback:
             for member in ("getChannelData", "getChannelData", "copyFromChannel")
         ]
         assert [json.loads(row[3])[0] for row in rows[:2]] == [0, 0]
+
+
+@pytest.mark.usefixtures("xpi", "server")
+class TestStealthWorklet:
+    """The default surface records loading an ``AudioWorklet``, unnoticed."""
+
+    def test_recorded_and_native(
+        self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls
+    ) -> None:
+        url = _page_url(server, WORKLET_PAGE)
+        clean = _collect_results(
+            _uninstrumented_params(tmp_path_factory.mktemp("worklet_clean")), url
+        )
+        data_dir = tmp_path_factory.mktemp("worklet_stealth")
+        stealth = _collect_results(_stealth_params(data_dir), url)
+        assert clean and stealth == clean
+        assert (
+            clean["relative"] == clean["borrowed"] == clean["url_object"] == "undefined"
+        )
+        assert clean["registered"]
+
+        rows = db_utils.query_db(
+            data_dir / "crawl-data.sqlite",
+            "SELECT symbol, receiver, arguments FROM javascript "
+            "WHERE symbol = 'Worklet.addModule' ORDER BY id",
+            as_tuple=True,
+        )
+        # "Object" is the call with a wrong ``this``.
+        assert [receiver for _, receiver, _ in rows].count("Object") == 1
+        assert {receiver for _, receiver, _ in rows} == {"AudioWorklet", "Object"}
+        # ``arguments`` is NULL for a call without any.
+        urls = [json.loads(row[2])[0] for row in rows if row[2]]
+        assert urls[:2] == ["stealth_worklet_processor.js"] * 2
+        assert json.loads(urls[2]) == {
+            "href": url.replace(".html", "_processor.js?url")
+        }
+        assert urls[3] == "no_such_module.js"
+        assert len(rows) == 9
 
 
 WEBGL_INTERFACES = ("WebGLRenderingContext", "WebGL2RenderingContext")
