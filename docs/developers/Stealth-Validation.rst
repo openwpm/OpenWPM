@@ -58,7 +58,7 @@ as it does not depend on knowing in advance what a page might look at.
      -
    * - The window's interface key order
      - ``TestStealthNativeParity::test_global_names_differ_only_by_early_resolved_interfaces``
-     - The 18 default-surface interfaces in ``RESOLVED_BEFORE_PAGE_SCRIPT`` are
+     - The 20 default-surface interfaces in ``RESOLVED_BEFORE_PAGE_SCRIPT`` are
        resolved before the first page script (issue
        `#1240 <https://github.com/openwpm/OpenWPM/issues/1240>`_)
    * - Error message of a failed argument conversion
@@ -218,6 +218,11 @@ as it does not depend on knowing in advance what a page might look at.
        ``TestStealthDefaultSurface``, ``TestStealthWindowName``
      - ``navigator.sendBeacon`` is not wrapped; workers and worklets are not
        instrumented (only window globals are)
+   * - WebGL members missing
+     - ``TestStealthWebGL::test_members_are_recorded_without_a_context``,
+       ``test_fingerprinting_script`` (also clean == stealth; skipped where
+       Firefox creates no WebGL context)
+     - Return values need ``logCallResults``
    * - A custom surface silently does not apply
      - ``TestStealthConfigurability::test_custom_settings_take_effect``,
        ``test_empty_settings_instrument_nothing``,

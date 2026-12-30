@@ -104,6 +104,7 @@ PDF_FRAME_PAGE = "/stealth_pdf_frame.html"
 SANDBOXED_FRAME_PAGE = "/stealth_sandboxed_frame.html"
 WINDOW_NAME_PAGE = "/stealth_window_name.html"
 HOST_OBJECTS_PAGE = "/stealth_host_objects.html"
+WEBGL_PAGE = "/stealth_webgl.html"
 # Provokes errors THROUGH instrumented methods (a native DOMException, a built-in
 # TypeError, a page custom Error subclass, and an async rejection) and
 # self-reports each observed error's identity and shape, so a stealth run can be
@@ -784,6 +785,8 @@ RESOLVED_BEFORE_PAGE_SCRIPT = {
     "Storage",
     "Navigator",
     "CanvasRenderingContext2D",
+    "WebGLRenderingContext",
+    "WebGL2RenderingContext",
     "Screen",
 }
 
@@ -2620,6 +2623,117 @@ class TestStealthDefaultSurface:
         }
         assert expected <= rows, sorted(rows)
         assert all(receiver for _, _, receiver in rows), sorted(rows)
+
+
+WEBGL_INTERFACES = ("WebGLRenderingContext", "WebGL2RenderingContext")
+
+
+def _with_webgl(
+    params: Tuple[ManagerParams, List[BrowserParams]],
+) -> Tuple[ManagerParams, List[BrowserParams]]:
+    """Software rendering: needs Mesa, not a GPU. Headless Firefox has no GL."""
+    params[1][0].display_mode = "xvfb"
+    params[1][0].prefs["webgl.force-enabled"] = True
+    return params
+
+
+@pytest.mark.usefixtures("xpi", "server")
+class TestStealthWebGL:
+    """The default surface records WebGL fingerprinting, unnoticed."""
+
+    @staticmethod
+    def _rows(db_path: Path, value_is_empty: bool = True) -> List[Tuple]:
+        rows = db_utils.query_db(
+            db_path,
+            "SELECT symbol, receiver, operation, value, arguments FROM javascript "
+            "WHERE symbol LIKE 'WebGL%' ORDER BY id",
+            as_tuple=True,
+        )
+        assert all(op == "call" for _, _, op, _, _ in rows)
+        if value_is_empty:
+            assert all(value == "" for _, _, _, value, _ in rows)
+        # ``arguments`` is NULL for a call without any.
+        return [(s, receiver, json.loads(a or "[]")) for s, receiver, _, _, a in rows]
+
+    def test_members_are_recorded_without_a_context(
+        self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls
+    ) -> None:
+        db_path = _run_page(
+            _stealth_params(tmp_path_factory.mktemp("webgl_members")),
+            _page_url(server, WEBGL_PAGE),
+        )
+        calls = [row for row in self._rows(db_path) if row[1] == "Object"]
+        assert calls == [
+            (f"{interface}.{member}", "Object", [37446])
+            for interface in WEBGL_INTERFACES
+            for member in (
+                "getParameter",
+                "getExtension",
+                "getSupportedExtensions",
+                "getContextAttributes",
+                "getShaderPrecisionFormat",
+                "readPixels",
+                "shaderSource",
+            )
+        ]
+
+    @pytest.mark.parametrize(
+        "call_results", [False, True], ids=["default", "call_results"]
+    )
+    def test_fingerprinting_script(
+        self,
+        tmp_path_factory: pytest.TempPathFactory,
+        server: ServerUrls,
+        call_results: bool,
+    ) -> None:
+        url = _page_url(server, WEBGL_PAGE)
+        clean = _collect_results(
+            _with_webgl(_uninstrumented_params(tmp_path_factory.mktemp("webgl_clean"))),
+            url,
+        )
+        assert clean, "the WebGL probe did not report"
+        contexts = [key for key, seen in clean.items() if "no_context" not in seen]
+        if len(contexts) < 4:
+            pytest.skip(f"no WebGL context: {clean}")
+        data_dir = tmp_path_factory.mktemp("webgl_stealth")
+        params = _with_webgl(_stealth_params(data_dir))
+        if call_results:
+            params[1][
+                0
+            ].stealth_js_instrument_settings = _default_surface_with_call_results()
+        stealth = _collect_results(params, url)
+        assert stealth == clean
+        assert all(clean[key]["red"] for key in contexts)
+
+        db_path = data_dir / "crawl-data.sqlite"
+        rows = self._rows(db_path, value_is_empty=not call_results)
+        if call_results:
+            values = db_utils.query_db(
+                db_path,
+                "SELECT value FROM javascript WHERE symbol LIKE 'WebGL%'",
+                as_tuple=True,
+            )
+            renderer = clean[contexts[0]]["renderer"]
+            assert (renderer,) in values
+        for interface in WEBGL_INTERFACES:
+            # Once on a canvas, once on an OffscreenCanvas.
+            calls = [
+                (symbol.partition(".")[2], arguments)
+                for symbol, receiver, arguments in rows
+                if receiver == interface and symbol.startswith(interface + ".")
+            ]
+            for expected in (
+                ("getExtension", ["WEBGL_debug_renderer_info"]),
+                ("getParameter", [37445]),
+                ("getParameter", [37446]),
+                ("getSupportedExtensions", []),
+                ("getContextAttributes", []),
+                ("getShaderPrecisionFormat", [35632, 36338]),
+                ("readPixels", [0, 0, 1, 1, 6408, 5121, '{"0":0,"1":0,"2":0,"3":0}']),
+            ):
+                assert calls.count(expected) >= 2, (interface, expected, calls)
+            sources = [args[1] for name, args in calls if name == "shaderSource"]
+            assert sum("gl_FragColor" in str(source) for source in sources) == 2
 
 
 # --------------------------------------------------------------------------- #
@@ -6242,9 +6356,8 @@ class TestStealthCallResults:
 
     def test_webgl_results(self, tmp_path: Path, server: ServerUrls) -> None:
         params = _params_with(tmp_path, _call_results_settings(True))
-        params[1][0].display_mode = "xvfb"  # headless has no WebGL
         db_path = _run_page(
-            params, _page_url(server, "/stealth_call_results_webgl.html")
+            _with_webgl(params), _page_url(server, "/stealth_call_results_webgl.html")
         )
         results = [(row[0], row[2]) for row in _calls(db_path)]
         if results == [("HTMLCanvasElement.getContext", "null")]:

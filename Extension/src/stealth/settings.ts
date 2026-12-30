@@ -249,6 +249,54 @@ export const jsInstrumentationSettings: StealthJSInstrumentSettings = [
     },
   },
 
+  // What identifies the GPU or the rendered scene. The other members (draw
+  // calls, state, buffers) run many times per frame and add nothing to that.
+  {
+    object: "WebGLRenderingContext",
+    instrumentedName: "WebGLRenderingContext",
+    depth: 0,
+    logSettings: {
+      propertiesToInstrument: [
+        "getParameter",
+        "getExtension",
+        "getSupportedExtensions",
+        "getContextAttributes",
+        "getShaderPrecisionFormat",
+        "readPixels",
+        "shaderSource",
+      ],
+      nonExistingPropertiesToInstrument: [],
+      excludedProperties: [],
+      overwrittenProperties: [],
+      logCallStack: false,
+      logFunctionsAsStrings: false,
+      logFunctionGets: false,
+    },
+  },
+
+  {
+    object: "WebGL2RenderingContext",
+    instrumentedName: "WebGL2RenderingContext",
+    depth: 0,
+    logSettings: {
+      propertiesToInstrument: [
+        "getParameter",
+        "getExtension",
+        "getSupportedExtensions",
+        "getContextAttributes",
+        "getShaderPrecisionFormat",
+        "readPixels",
+        "shaderSource",
+      ],
+      nonExistingPropertiesToInstrument: [],
+      excludedProperties: [],
+      overwrittenProperties: [],
+      logCallStack: false,
+      logFunctionsAsStrings: false,
+      logFunctionGets: false,
+    },
+  },
+
   {
     object: "Screen",
     instrumentedName: "window.screen",

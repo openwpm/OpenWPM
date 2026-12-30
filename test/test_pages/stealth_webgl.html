@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>OpenWPM Stealth — WebGL fingerprinting probe</title>
+</head>
+<body>
+    <div id="results"></div>
+    <script>
+    // The calls FingerprintJS and CreepJS make, on a canvas and an
+    // OffscreenCanvas. Reports what the page observed, or why it got no context,
+    // per context type and canvas kind.
+    const VERTEX = "attribute vec2 p; void main() { gl_Position = vec4(p, 0, 1); }";
+    const FRAGMENT = "precision mediump float; void main() { gl_FragColor = vec4(1, 0, 0, 1); }";
+
+    // Recorded even where no context is available.
+    for (const { prototype } of [WebGLRenderingContext, WebGL2RenderingContext]) {
+        for (const member of ["getParameter", "getExtension", "getSupportedExtensions",
+            "getContextAttributes", "getShaderPrecisionFormat", "readPixels", "shaderSource"]) {
+            try { prototype[member].call({}, 37446); } catch (e) { /* wrong receiver */ }
+        }
+    }
+
+    function draw(gl) {
+        const program = gl.createProgram();
+        for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
+            const shader = gl.createShader(type);
+            gl.shaderSource(shader, source);
+            gl.compileShader(shader);
+            gl.attachShader(program, shader);
+        }
+        gl.linkProgram(program);
+        gl.useProgram(program);
+        gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+        gl.enableVertexAttribArray(0);
+        gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+
+    function thrown(fn) {
+        try { return String(fn()); } catch (e) {
+            return [e instanceof TypeError, e.name, e.message, e.stack].join("|");
+        }
+    }
+
+    function fingerprint(gl) {
+        const info = gl.getExtension("WEBGL_debug_renderer_info");
+        const precision = gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT);
+        draw(gl);
+        const pixels = new Uint8Array(4);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        return {
+            vendor: gl.getParameter(info.UNMASKED_VENDOR_WEBGL),
+            renderer: gl.getParameter(info.UNMASKED_RENDERER_WEBGL),
+            viewport: Array.from(gl.getParameter(gl.MAX_VIEWPORT_DIMS)),
+            viewport_realm: gl.getParameter(gl.MAX_VIEWPORT_DIMS) instanceof Int32Array,
+            extensions: gl.getSupportedExtensions(),
+            extensions_realm: gl.getSupportedExtensions() instanceof Array,
+            same_extension: gl.getExtension("WEBGL_debug_renderer_info") === info,
+            unknown_extension: gl.getExtension("no_such_extension"),
+            attributes: gl.getContextAttributes(),
+            precision: [precision.rangeMin, precision.rangeMax, precision.precision],
+            // Channel values may carry the fingerprinting protection's noise.
+            red: pixels[0] > 200 && pixels[1] < 50 && pixels[2] < 50 && pixels[3] === 255,
+            source: gl.getShaderSource(gl.getAttachedShaders(gl.getParameter(gl.CURRENT_PROGRAM))[0]),
+            bad_parameter: gl.getParameter(1),
+            bad_parameter_error: gl.getError(),
+            no_argument: thrown(() => gl.getParameter()),
+            bad_shader: thrown(() => gl.shaderSource({}, "x")),
+            other_receiver: thrown(() => (gl instanceof WebGLRenderingContext
+                ? WebGL2RenderingContext : WebGLRenderingContext).prototype.getParameter.call(gl, 1)),
+        };
+    }
+
+    const results = {};
+    for (const type of ["webgl", "webgl2"]) {
+        for (const canvas of [document.createElement("canvas"), new OffscreenCanvas(16, 16)]) {
+            const key = type + ":" + canvas.constructor.name;
+            let status = "getContext returned null";
+            canvas.addEventListener("webglcontextcreationerror",
+                (e) => { status = e.statusMessage || status; });
+            const gl = canvas.getContext(type);
+            if (gl) {
+                results[key] = fingerprint(gl);
+            } else {
+                results[key] = { no_context: status };
+            }
+        }
+    }
+    document.getElementById("results").setAttribute("data-results", JSON.stringify(results));
+    </script>
+</body>
+</html>
