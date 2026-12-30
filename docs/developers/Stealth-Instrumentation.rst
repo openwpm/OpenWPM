@@ -348,12 +348,16 @@ surface that needs it must include it.
 ``navigator.sendBeacon``
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-Not wrapped by the default: wrapping it drops beacons a page sends from
-``pagehide`` while its process shuts down (a closed tab or popup, a removed or
-cross-process-navigated frame), which the site can notice. Firefox stops such a
-script at its next interrupt check, and through any JavaScript wrapper that
-check comes before the native, so wrapping any native that runs in
-``pagehide`` during process teardown loses the call the same way. Only at the end
+A beacon sent from ``pagehide`` while the document's process shuts down (a
+closed tab or popup, a removed or cross-process-navigated frame) can be lost,
+also in an uninstrumented Firefox: Firefox stops the handler at its next
+interrupt check. Through a JavaScript wrapper that check can come before the
+native, so a wrapped member called in such a handler can cost the beacon. On a
+machine with free cores the stealth actor's own ``pagehide`` listener prevents
+most of that loss, and without it nearly all beacons behind such a call are
+lost; on busy cores little of that remains. ``sendBeacon`` is not wrapped by the
+default, because wrapping it can drop further beacons, which the site can
+notice. Only at the end
 of a visit does OpenWPM delay the teardown, by 1 to 2 seconds, so that handlers
 of the pages and popups still open can finish. Instead of wrapping it,
 enable ``http_instrument`` to record the beacon request including its body
