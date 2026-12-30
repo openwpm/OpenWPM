@@ -106,6 +106,7 @@ SANDBOXED_FRAME_PAGE = "/stealth_sandboxed_frame.html"
 WINDOW_NAME_PAGE = "/stealth_window_name.html"
 HOST_OBJECTS_PAGE = "/stealth_host_objects.html"
 WEBGL_PAGE = "/stealth_webgl.html"
+AUDIO_READBACK_PAGE = "/stealth_audio_readback.html"
 # Provokes errors THROUGH instrumented methods (a native DOMException, a built-in
 # TypeError, a page custom Error subclass, and an async rejection) and
 # self-reports each observed error's identity and shape, so a stealth run can be
@@ -777,6 +778,7 @@ NATIVE_PARITY_SECTIONS = [
 RESOLVED_BEFORE_PAGE_SCRIPT = {
     # The default surface (settings.ts) and the interfaces it inherits from.
     "AudioNode",
+    "AudioBuffer",
     "ScriptProcessorNode",
     "AudioWorkletNode",
     "GainNode",
@@ -2686,6 +2688,35 @@ class TestStealthDefaultSurface:
         }
         assert expected <= rows, sorted(rows)
         assert all(receiver for _, _, receiver in rows), sorted(rows)
+
+
+@pytest.mark.usefixtures("xpi", "server")
+class TestStealthAudioReadback:
+    """The default surface records reading ``AudioBuffer`` samples, unnoticed."""
+
+    def test_recorded_and_native(
+        self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls
+    ) -> None:
+        url = _page_url(server, AUDIO_READBACK_PAGE)
+        clean = _collect_results(
+            _uninstrumented_params(tmp_path_factory.mktemp("audio_clean")), url
+        )
+        data_dir = tmp_path_factory.mktemp("audio_stealth")
+        stealth = _collect_results(_stealth_params(data_dir), url)
+        assert clean and stealth == clean
+        assert clean["sum"] > 0 and clean["copied"] != [0, 0, 0, 0]
+
+        rows = db_utils.query_db(
+            data_dir / "crawl-data.sqlite",
+            "SELECT symbol, operation, receiver, arguments FROM javascript "
+            "WHERE symbol LIKE 'AudioBuffer.%' ORDER BY id",
+            as_tuple=True,
+        )
+        assert [row[:3] for row in rows] == [
+            (f"AudioBuffer.{member}", "call", "AudioBuffer")
+            for member in ("getChannelData", "getChannelData", "copyFromChannel")
+        ]
+        assert [json.loads(row[3])[0] for row in rows[:2]] == [0, 0]
 
 
 WEBGL_INTERFACES = ("WebGLRenderingContext", "WebGL2RenderingContext")

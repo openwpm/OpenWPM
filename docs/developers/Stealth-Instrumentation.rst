@@ -257,7 +257,8 @@ as CanvasBlocker.
   (`#1245 <https://github.com/openwpm/OpenWPM/issues/1245>`_).
   ``navigator.webdriver`` is not exposed in workers.
 - **Recorded values.** Arguments are read before the call, so a ``readPixels``
-  row holds the buffer as it was, not the pixels. Only plain objects, arrays and typed arrays are copied
+  or ``copyFromChannel`` row holds the array as it was, not what the call read.
+  Only plain objects, arrays and typed arrays are copied
   (own data properties; typed arrays up to the value cap). Any other object is
   recorded as its brand (``[object Storage]``, ``[object Date]``), a ``Proxy``
   as ``[object Proxy]``: reading a host object's named properties can change
@@ -294,7 +295,7 @@ the receiver's interface; both grow with the instrumented surface.
 Each ``getParameter`` call costs about 8 to 24 µs, also past the 500-row limit,
 so a page calling it thousands of times per frame slows down and could notice.
 Sprite-heavy pages on an ``OffscreenCanvas`` slow down as with a normal canvas
-(4,500 recorded calls per frame: 59 to 20 fps).
+(4,500 instrumented operations per frame: 59 to 20 fps).
 
 The data path across the Xray membrane:
 

@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>OpenWPM Stealth audio readback probe</title>
+</head>
+<body>
+<div id="results"></div>
+<script>
+/* Compared with a pristine Firefox and against the recorded rows
+ * (TestStealthAudioReadback). */
+(async () => {
+    const audio = new OfflineAudioContext(1, 5000, 44100);
+    const oscillator = audio.createOscillator();
+    oscillator.type = "triangle";
+    oscillator.frequency.value = 10000;
+    const compressor = audio.createDynamicsCompressor();
+    oscillator.connect(compressor);
+    compressor.connect(audio.destination);
+    oscillator.start(0);
+    const buffer = await audio.startRendering();
+    const samples = buffer.getChannelData(0);
+    const R = {};
+    R.sameArray = buffer.getChannelData(0) === samples;
+    R.sum = samples.reduce((sum, x) => sum + Math.abs(x), 0);
+    const copied = new Float32Array(4);
+    buffer.copyFromChannel(copied, 0, 4500);
+    R.copied = Array.from(copied);
+    document.getElementById("results").setAttribute("data-results", JSON.stringify(R));
+})();
+</script>
+</body>
+</html>

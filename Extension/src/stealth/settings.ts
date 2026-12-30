@@ -129,6 +129,22 @@ export const jsInstrumentationSettings: StealthJSInstrumentSettings = [
     },
   },
 
+  // The readback of rendered audio.
+  {
+    object: "AudioBuffer",
+    instrumentedName: "AudioBuffer",
+    depth: 0,
+    logSettings: {
+      propertiesToInstrument: ["getChannelData", "copyFromChannel"],
+      nonExistingPropertiesToInstrument: [],
+      excludedProperties: [],
+      overwrittenProperties: [],
+      logCallStack: false,
+      logFunctionsAsStrings: false,
+      logFunctionGets: false,
+    },
+  },
+
   {
     object: "OfflineAudioContext",
     instrumentedName: "OfflineAudioContext",
