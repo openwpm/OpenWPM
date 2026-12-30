@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"></head>
+<body>
+<script>
+/* Leaves right after a call: by closing, then by navigating
+ * (TestStealthCallResults). */
+const call = (label) => localStorage.getItem(label);
+if (location.search === "?popup") {
+    addEventListener("pagehide", () => call("popup_pagehide"));
+    call("before_close");
+    window.close();
+} else if (!location.search) {
+    for (const label of ["popup_pagehide", "before_close", "before_navigation", "pagehide"]) {
+        localStorage.setItem(label, label + "_value");
+    }
+    window.open("?popup", "popup", "width=100,height=100");
+    addEventListener("load", () => {
+        setTimeout(() => {
+            addEventListener("pagehide", () => call("pagehide"));
+            call("before_navigation");
+            location.search = "?gone";
+        }, 500);
+    });
+}
+</script>
+</body>
+</html>

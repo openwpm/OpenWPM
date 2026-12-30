@@ -439,6 +439,9 @@ entry, and validation rejects any other. The stealth instrument
      - For a member hooked once on a shared prototype, the receiver interfaces
        (at least one) whose calls, gets and sets are recorded; absent means all
        (`Interface-attributed shared-prototype capture`_).
+   * - ``logSettings.logCallResults``
+     - What a call returned is recorded in ``value`` (`Call results`_); default
+       off.
 
 The default leaves ``logFunctionGets`` and
 ``nonExistingPropertiesToInstrument`` off; a custom surface can enable them. A
@@ -455,6 +458,32 @@ Decoy names from ``nonExistingPropertiesToInstrument`` are page-observable by
 design: they look native, so they do not identify OpenWPM, but a page that
 knows a name should not exist on a real Firefox object can notice it. The names
 are study-chosen rather than an OpenWPM signature, and the default has none.
+
+Call results
+~~~~~~~~~~~~
+
+With ``logCallResults``, ``value`` of a ``call`` row holds what the call
+returned, serialized as for a get: ``undefined`` for undefined, and a promise
+as ``"[object Promise]"``, not what it resolves to. The default surface does not
+set it. A custom surface that does records, for example, what
+``localStorage.getItem`` and ``key``, ``HTMLCanvasElement.toDataURL`` or
+``WebGLRenderingContext.getParameter`` returned.
+
+- ``value`` is NULL if the call threw or no result arrived within 2 seconds:
+  the call still ran, a page's process crashed or Firefox stopped the script. A
+  returned ``""`` is stored as such.
+- A browser that is killed loses the rows of calls that have not returned.
+- Strings are cut to 65,536 characters plus ``TRUNCATED``, ``toDataURL``
+  results too. Inside an object or array, ``NaN`` and ``Infinity`` are
+  ``null``, as for gets.
+- Serializing a big argument or result costs time (9 ms for an element with
+  20,000 siblings, 1 ms for a 2 MB string), so a page can detect it by timing.
+- The row is stored once the result is known, so rows can reach storage out of
+  call order; ``event_ordinal`` keeps it.
+
+Only calls have results. A read such as ``localStorage.foo`` calls no method, so
+the value read is not recorded. ``storage_instrument`` records what was written
+(``storage_changes``).
 
 .. _stealth-disruptability:
 

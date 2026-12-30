@@ -25,6 +25,7 @@ The log settings object.
 | [logCallStack](#logcallstack)                                           | `boolean` | Required | cannot be null | [Stealth JS Instrument Settings](stealth_js_instrument_settings-settings-objects-properties-log-settings-properties-log-call-stack.md "http://example.com/stealth-js-instrument-settings.schema#/items/properties/logSettings/properties/logCallStack")                                             |
 | [logFunctionsAsStrings](#logfunctionsasstrings)                         | `boolean` | Required | cannot be null | [Stealth JS Instrument Settings](stealth_js_instrument_settings-settings-objects-properties-log-settings-properties-log-functions-as-strings.md "http://example.com/stealth-js-instrument-settings.schema#/items/properties/logSettings/properties/logFunctionsAsStrings")                          |
 | [logFunctionGets](#logfunctiongets)                                     | `boolean` | Required | cannot be null | [Stealth JS Instrument Settings](stealth_js_instrument_settings-settings-objects-properties-log-settings-properties-log-function-gets.md "http://example.com/stealth-js-instrument-settings.schema#/items/properties/logSettings/properties/logFunctionGets")                                       |
+| [logCallResults](#logcallresults)                                       | `boolean` | Optional | cannot be null | [Stealth JS Instrument Settings](stealth_js_instrument_settings-settings-objects-properties-log-settings-properties-log-call-results.md "http://example.com/stealth-js-instrument-settings.schema#/items/properties/logSettings/properties/logCallResults")                                         |
 | [receiverInterfaces](#receiverinterfaces)                               | `array`   | Optional | cannot be null | [Stealth JS Instrument Settings](stealth_js_instrument_settings-settings-objects-properties-log-settings-properties-receiver-interfaces-of-interest.md "http://example.com/stealth-js-instrument-settings.schema#/items/properties/logSettings/properties/receiverInterfaces")                      |
 
 ## propertiesToInstrument
@@ -202,6 +203,32 @@ Set true to log get requests to properties that are functions. If true when a ca
 `boolean` ([Log function gets?](stealth_js_instrument_settings-settings-objects-properties-log-settings-properties-log-function-gets.md))
 
 ### logFunctionGets Default Value
+
+The default value is:
+
+```json
+false
+```
+
+## logCallResults
+
+Set to true to save what a call returned in `value`, serialized as for a get: `undefined` for undefined, a promise as `"[object Promise]"`. `value` is NULL if the call throws or no result arrives within 2 seconds. If false, `value` of a call is empty.
+
+`logCallResults`
+
+* is optional
+
+* Type: `boolean` ([Log call results?](stealth_js_instrument_settings-settings-objects-properties-log-settings-properties-log-call-results.md))
+
+* cannot be null
+
+* defined in: [Stealth JS Instrument Settings](stealth_js_instrument_settings-settings-objects-properties-log-settings-properties-log-call-results.md "http://example.com/stealth-js-instrument-settings.schema#/items/properties/logSettings/properties/logCallResults")
+
+### logCallResults Type
+
+`boolean` ([Log call results?](stealth_js_instrument_settings-settings-objects-properties-log-settings-properties-log-call-results.md))
+
+### logCallResults Default Value
 
 The default value is:
 

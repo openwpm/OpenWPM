@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"></head>
+<body>
+<div id="target"></div>
+<script>
+/* A call that returns only after the milliseconds in the query
+ * (TestStealthCallResults). */
+const target = document.getElementById("target");
+target.addEventListener("probe", () => {
+    const end = performance.now() + Number(location.search.slice(1));
+    while (performance.now() < end) {}
+});
+addEventListener("load", () => {
+    setTimeout(() => target.dispatchEvent(new Event("probe")), 0);
+});
+</script>
+</body>
+</html>
