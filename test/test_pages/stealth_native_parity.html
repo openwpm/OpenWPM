@@ -320,7 +320,49 @@ function crossRealm(label, other) {
         rec("xrealm." + label + ":there_on_there:" + k, () => other.Function.prototype.toString.call(get(other)));
     }
 }
+// ---- keyorder: `name` and `length` resolve lazily, in the order first read ----
+const KEY_ORDER_TARGETS = {
+    method: (w) => w.CanvasRenderingContext2D.prototype.fillText,
+    getter: (w) => w.Object.getOwnPropertyDescriptor(w.Screen.prototype, "width").get,
+    setter: (w) => w.Object.getOwnPropertyDescriptor(w.CanvasRenderingContext2D.prototype, "font").set,
+};
+const KEY_ORDER_READS = {
+    none: () => {},
+    name: (f) => f.name,
+    length: (f) => f.length,
+    name_length: (f) => [f.name, f.length],
+    length_name: (f) => [f.length, f.name],
+    descriptor_name: (f) => Object.getOwnPropertyDescriptor(f, "name"),
+    descriptor_length: (f) => Object.getOwnPropertyDescriptor(f, "length"),
+};
+function frameWindow() {
+    return anchor.appendChild(document.createElement("iframe")).contentWindow;
+}
+function keyOrder() {
+    for (const [read, fn] of Object.entries(KEY_ORDER_READS)) {
+        const w = frameWindow();
+        for (const [kind, get] of Object.entries(KEY_ORDER_TARGETS)) {
+            rec("keyorder." + kind + ":" + read, () => {
+                const f = get(w);
+                fn(f);
+                return Reflect.ownKeys(f).join();
+            });
+        }
+    }
+    // After about 10 reads in a loop, Firefox's inline cache leaves a method's
+    // name unresolved, but still resolves a native accessor's.
+    rec("keyorder_hot.accessor_names", () => {
+        let order = "";
+        for (let i = 0; i < 30; i++) {
+            const f = KEY_ORDER_TARGETS.getter(frameWindow());
+            void f.name;
+            order += Reflect.ownKeys(f)[0][0];
+        }
+        return order;
+    });
+}
 function finish() {
+    keyOrder();
     R["globals.at_first_script"] = GLOBAL_NAMES_AT_FIRST_SCRIPT.join(",");
     document.getElementById("results").setAttribute("data-results", JSON.stringify(R));
 }

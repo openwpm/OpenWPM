@@ -756,6 +756,13 @@ NATIVE_PARITY_SECTIONS = [
     "xrealm",
     "realm",
     "framehooks",
+    "keyorder",
+    pytest.param(
+        "keyorder_hot",
+        marks=pytest.mark.xfail(
+            strict=True, reason="known tell: hot read of an accessor's name"
+        ),
+    ),
 ]
 
 
