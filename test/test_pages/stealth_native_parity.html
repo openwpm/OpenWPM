@@ -135,6 +135,7 @@ const FUNCS = {
     getContext: () => HTMLCanvasElement.prototype.getContext,
     fillText: () => CanvasRenderingContext2D.prototype.fillText,
     getItem: () => Storage.prototype.getItem,
+    addEventListener: () => EventTarget.prototype.addEventListener,
     appendChild: () => Node.prototype.appendChild,
     append: () => Element.prototype.append,
     write: () => Document.prototype.write,
@@ -185,6 +186,11 @@ rec("errors.primitive_identity", () => {
 });
 const ERROR_CASES = {
     toDataURL_wrong_this: () => HTMLCanvasElement.prototype.toDataURL.call({}),
+    addEventListener_wrong_this: () => EventTarget.prototype.addEventListener.call({}, "x", () => {}),
+    addEventListener_null_this: () => EventTarget.prototype.addEventListener.call(null),
+    addEventListener_one_arg: () => anchor.addEventListener("x"),
+    addEventListener_string_listener: () => window.addEventListener("x", "y"),
+    addEventListener_bad_signal: () => canvas.addEventListener("x", () => {}, { signal: 1 }),
     getItem_wrong_this: () => Storage.prototype.getItem.call({}, "x"),
     userAgent_wrong_this: () => Object.getOwnPropertyDescriptor(Navigator.prototype, "userAgent").get.call({}),
     name_set_wrong_this: () => Object.getOwnPropertyDescriptor(window, "name").set.call({}, "x"),
@@ -218,6 +224,45 @@ for (const member of AUDIO_BUFFER_MEMBERS) {
 for (const [k, fn] of Object.entries(ERROR_CASES)) {
     rec("errors.shape:" + k, () => { fn(); return "nothrow"; });
 }
+
+// ---- listeners: registration keeps the page's callback and default receiver ----
+for (const [k, target] of Object.entries({ canvas, anchor, document, window })) {
+    rec("listeners.semantics:" + k, () => {
+        const seen = [];
+        function listener(e) { seen.push(this === target, e.isTrusted, new Error().stack); }
+        const dispatch = () => target.dispatchEvent(new Event("parity"));
+        target.addEventListener("parity", listener);
+        target.addEventListener("parity", listener);
+        dispatch();
+        target.removeEventListener("parity", listener);
+        dispatch();
+        target.addEventListener("parity", listener, { once: true });
+        dispatch();
+        dispatch();
+        target.addEventListener("parity", listener, true);
+        target.removeEventListener("parity", listener);
+        dispatch();
+        target.removeEventListener("parity", listener, true);
+        dispatch();
+        return seen.join();
+    });
+}
+rec("listeners.object", () => {
+    let lookups = 0, hits = 0;
+    const listener = { get handleEvent() { lookups++; return () => hits++; } };
+    canvas.addEventListener("parity_object", listener);
+    canvas.dispatchEvent(new Event("parity_object"));
+    canvas.removeEventListener("parity_object", listener);
+    canvas.dispatchEvent(new Event("parity_object"));
+    return [lookups, hits].join();
+});
+rec("listeners.no_this", () => {
+    let hits = 0;
+    const { addEventListener } = EventTarget.prototype;
+    addEventListener("parity_bare", () => hits++, { once: true });
+    window.dispatchEvent(new Event("parity_bare"));
+    return hits;
+});
 
 // ---- serialization: recording arguments runs no page code ----
 function counting() {
@@ -302,6 +347,7 @@ const REALM_TARGETS = {
     name_get: (w) => w.Object.getOwnPropertyDescriptor(w, "name").get,
     name_set: (w) => w.Object.getOwnPropertyDescriptor(w, "name").set,
     localStorage_get: (w) => w.Object.getOwnPropertyDescriptor(w, "localStorage").get,
+    addEventListener: (w) => w.EventTarget.prototype.addEventListener,
     toDataURL: (w) => w.HTMLCanvasElement.prototype.toDataURL,
     getItem: (w) => w.Storage.prototype.getItem,
     appendChild: (w) => w.Node.prototype.appendChild,
@@ -333,6 +379,7 @@ const XREALM_TARGETS = {
     write: (w) => w.Document.prototype.write,
     open: (w) => w.open,
     contentWindow_get: (w) => Object.getOwnPropertyDescriptor(w.HTMLIFrameElement.prototype, "contentWindow").get,
+    addEventListener: (w) => w.EventTarget.prototype.addEventListener,
     toDataURL: (w) => w.HTMLCanvasElement.prototype.toDataURL,
     userAgent_get: (w) => Object.getOwnPropertyDescriptor(w.Navigator.prototype, "userAgent").get,
     webgl_getParameter: (w) => w.WebGLRenderingContext.prototype.getParameter,

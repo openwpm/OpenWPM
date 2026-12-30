@@ -766,6 +766,7 @@ NATIVE_PARITY_SECTIONS = [
             strict=True, reason="known tell: hot read of an accessor's name"
         ),
     ),
+    "listeners",
 ]
 
 
@@ -2697,6 +2698,22 @@ class TestStealthDefaultSurface:
         }
         assert expected <= rows, sorted(rows)
         assert all(receiver for _, _, receiver in rows), sorted(rows)
+        listeners = db_utils.query_db(
+            db_path,
+            "SELECT symbol, operation, receiver, arguments FROM javascript "
+            "WHERE symbol LIKE '%addEventListener' ORDER BY id",
+            as_tuple=True,
+        )
+        assert [(s, o, r, json.loads(a)) for s, o, r, a in listeners] == [
+            ("EventTarget.addEventListener", "call", receiver, [event, "FUNCTION"])
+            for receiver, event in (
+                ("HTMLCanvasElement", "on_canvas"),
+                ("OffscreenCanvas", "on_offscreen"),
+                ("GainNode", "on_gain"),
+                ("RTCPeerConnection", "on_peer"),
+                ("AudioWorkletNode", "on_worklet"),
+            )
+        ]
 
 
 @pytest.mark.usefixtures("xpi", "server")

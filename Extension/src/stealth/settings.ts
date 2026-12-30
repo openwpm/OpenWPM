@@ -238,6 +238,35 @@ export const jsInstrumentationSettings: StealthJSInstrumentSettings = [
     },
   },
 
+  // Listeners on the objects legacy records them on, and on the successors.
+  // The canvas is for the criteria of Englehardt & Narayanan (CCS 2016, 6.1).
+  {
+    object: "EventTarget",
+    instrumentedName: "EventTarget",
+    depth: 0,
+    logSettings: {
+      propertiesToInstrument: ["addEventListener"],
+      nonExistingPropertiesToInstrument: [],
+      excludedProperties: [],
+      overwrittenProperties: [],
+      logCallStack: false,
+      logFunctionsAsStrings: false,
+      logFunctionGets: false,
+      receiverInterfaces: [
+        "AnalyserNode",
+        "AudioContext",
+        "AudioWorkletNode",
+        "GainNode",
+        "HTMLCanvasElement",
+        "OffscreenCanvas",
+        "OfflineAudioContext",
+        "OscillatorNode",
+        "RTCPeerConnection",
+        "ScriptProcessorNode",
+      ],
+    },
+  },
+
   {
     object: "Storage",
     instrumentedName: "Storage",

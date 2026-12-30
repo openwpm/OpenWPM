@@ -41,6 +41,7 @@ safe(() => {
   ctx.fillText("probe", 2, 10);
   void canvas.toDataURL();
   void ctx.getImageData(0, 0, 10, 10);
+  canvas.addEventListener("click", () => {});
 });
 
 // AudioContext + nodes (offline to avoid needing a sink)
@@ -56,6 +57,8 @@ safe(() => {
   analyser.getFloatFrequencyData(data);
   void ac.sampleRate;
   void ac.currentTime;
+  ac.addEventListener("complete", () => {});
+  analyser.addEventListener("x", () => {});
   osc.disconnect();
 });
 
@@ -72,6 +75,7 @@ safe(() => {
 safe(() => {
   const pc = new RTCPeerConnection();
   pc.createDataChannel("probe");
+  pc.addEventListener("icecandidate", () => {});
   void pc.createOffer();
   pc.close();
 });
