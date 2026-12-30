@@ -253,21 +253,24 @@ as CanvasBlocker.
 - **Uninstrumented realms and surface.** Workers and worklets are not window
   globals, so their APIs are not instrumented and a page can fingerprint there
   unrecorded, ``OffscreenCanvas`` used in a worker included.
+  ``Worklet.addModule`` records the URL as passed, not the code: a ``blob:``
+  worklet gives only the blob address.
   Fingerprinting counts are lower bounds
   (`#1245 <https://github.com/openwpm/OpenWPM/issues/1245>`_).
   ``navigator.webdriver`` is not exposed in workers.
 - **Recorded values.** Arguments are read before the call, so a ``readPixels``
   or ``copyFromChannel`` row holds the array as it was, not what the call read.
   Only plain objects, arrays and typed arrays are copied
-  (own data properties; typed arrays up to the value cap). Any other object is
+  (own data properties; typed arrays up to the value cap). Of host objects,
+  ``URL``, ``RTCSessionDescription`` and ``PluginArray`` are read through their
+  native getters. Any other object is
   recorded as its brand (``[object Storage]``, ``[object Date]``), a ``Proxy``
   as ``[object Proxy]``: reading a host object's named properties can change
   its state (enumerating a ``Storage`` opens its database), and a ``Proxy``'s
   contents are reachable only through its traps. Legacy serializes in the page,
   running getters, ``toJSON`` and ``Proxy`` traps, and records their contents,
   so in the default surface stealth does not record the store contents legacy
-  recorded on ``window.localStorage``/``sessionStorage`` gets, nor the SDP of
-  ``RTCPeerConnection.localDescription``
+  recorded on ``window.localStorage``/``sessionStorage`` gets
   (`#1246 <https://github.com/openwpm/OpenWPM/issues/1246>`_).
   Xrays show only own data properties with plain-data values, so inside an
   object or array, function-, accessor- and ``Proxy``-valued entries are left
