@@ -24,6 +24,8 @@ update the description of the field here.
 
 `nullable` in the column tables is that of the Parquet output.
 
+Older Parquet files lack `start_time` and `dtg`: when reading them together with newer ones, pass `schema=PQ_SCHEMAS[...]`, otherwise the column can be dropped.
+
 ## task
 
 <!-- begin task: generated from openwpm/storage/schema.py -->
@@ -31,6 +33,7 @@ update the description of the field here.
 | Column Name     | Type   | nullable | Description |
 | --------------- | ------ | -------- | ----------- |
 | task_id         | int64  | False    | |
+| start_time      | string |          | When the row was stored, UTC, `YYYY-MM-DD HH:MM:SS` |
 | manager_params  | string | False    | |
 | openwpm_version | string | False    | |
 | browser_version | string | False    | |
@@ -46,6 +49,7 @@ update the description of the field here.
 | browser_id     | uint32 | False    | |
 | task_id        | int64  | False    | |
 | browser_params | string | False    | |
+| start_time     | string |          | When the row was stored, UTC, `YYYY-MM-DD HH:MM:SS` |
 
 <!-- end crawl -->
 
@@ -77,6 +81,7 @@ update the description of the field here.
 | error          | string |          | |
 | traceback      | string |          | |
 | duration       | int64  |          | A timer that logs how long a command took (in milliseconds) |
+| dtg            | string |          | UTC time at which storage received the command's outcome, `YYYY-MM-DD HH:MM:SS` |
 
 <!-- end crawl_history -->
 

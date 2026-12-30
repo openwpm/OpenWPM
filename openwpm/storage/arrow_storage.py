@@ -1,6 +1,7 @@
 import asyncio
 import inspect
 import logging
+import time
 import uuid
 from abc import abstractmethod
 from asyncio import Task
@@ -15,6 +16,7 @@ from pyarrow import Table
 from openwpm.types import VisitId
 
 from .parquet_schema import PQ_SCHEMAS
+from .schema import TABLES
 from .storage_providers import (
     INCOMPLETE_VISITS,
     VISIT_EVENTS,
@@ -33,6 +35,12 @@ EVENTS_SHUTDOWN_LIMIT = 10  # seconds
 
 # A string column of a batch holds at most 2 GiB, and a character has up to 4 bytes.
 MAX_BATCH_CHARACTERS = 2**29
+
+# The columns that default to CURRENT_TIMESTAMP in SQLite
+_TIMESTAMPED = {
+    t.name: [c.name for c in t.columns if "CURRENT_TIMESTAMP" in (c.default or "")]
+    for t in TABLES
+}
 
 
 def _split(records: List[Dict[str, Any]]) -> Iterator[List[Dict[str, Any]]]:
@@ -112,6 +120,9 @@ class ArrowProvider(StructuredStorageProvider):
                     table,
                     field,
                 )
+        # As SQLite does: UTC, when storage gets the row, unless the record has one
+        for column in _TIMESTAMPED.get(table, []):
+            record.setdefault(column, time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()))
         # Add nulls
         for item in schema.names:
             if item not in record:

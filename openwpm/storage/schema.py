@@ -127,7 +127,12 @@ TABLES: Tuple[Table, ...] = (
         "task",
         (
             Column("task_id", INT64, primary_key=True, autoincrement=True),
-            Column("start_time", TIMESTAMP, default="CURRENT_TIMESTAMP", sql_only=True),
+            Column(
+                "start_time",
+                TIMESTAMP,
+                default="CURRENT_TIMESTAMP",
+                description="When the row was stored, UTC, `YYYY-MM-DD HH:MM:SS`",
+            ),
             Column("manager_params", TEXT, nullable=False),
             Column("openwpm_version", TEXT, nullable=False),
             Column("browser_version", TEXT, nullable=False),
@@ -139,7 +144,12 @@ TABLES: Tuple[Table, ...] = (
             Column("browser_id", UINT32, primary_key=True),
             Column("task_id", INT64, nullable=False, references="task(task_id)"),
             Column("browser_params", TEXT, nullable=False),
-            Column("start_time", TIMESTAMP, default="CURRENT_TIMESTAMP", sql_only=True),
+            Column(
+                "start_time",
+                TIMESTAMP,
+                default="CURRENT_TIMESTAMP",
+                description="When the row was stored, UTC, `YYYY-MM-DD HH:MM:SS`",
+            ),
         ),
     ),
     Table(
@@ -174,7 +184,12 @@ TABLES: Tuple[Table, ...] = (
                 INT64,
                 description="A timer that logs how long a command took (in milliseconds)",
             ),
-            Column("dtg", TIMESTAMP, default="(CURRENT_TIMESTAMP)", sql_only=True),
+            Column(
+                "dtg",
+                TIMESTAMP,
+                default="(CURRENT_TIMESTAMP)",
+                description="UTC time at which storage received the command's outcome, `YYYY-MM-DD HH:MM:SS`",
+            ),
         ),
     ),
     Table(
