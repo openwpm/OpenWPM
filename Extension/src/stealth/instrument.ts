@@ -514,6 +514,8 @@ interface LogRecord extends CallContext {
   args?: unknown[];
   ordinal?: number;
   timeStamp?: string;
+  /** A "callResult" record follows. */
+  awaitsResult?: boolean;
 }
 
 function deliver(
@@ -521,16 +523,16 @@ function deliver(
   scriptUrl: string,
   symbol: string,
   build: () => LogRecord,
-) {
+): number | undefined {
   resetCountersOnNewDocument();
-  if (!updateCounterAndCheckIfOver(scriptUrl, symbol)) {
-    send(type, build());
-  }
+  return updateCounterAndCheckIfOver(scriptUrl, symbol)
+    ? undefined
+    : send(type, build());
 }
 
 function send(type: string, msg: LogRecord) {
   msg.ordinal = ordinal++;
-  notify(type, msg);
+  return notify(type, msg);
 }
 
 // For gets, sets, etc. on a single value
@@ -609,15 +611,16 @@ function selectReceiver(
   return name !== null && receiverInterfaces.includes(name) ? () => name : null;
 }
 
-// For functions
+// For functions. Returns the id for logCallResult if the row awaits a result.
 function logCall(
   instrumentedFunctionName: string,
   args: Iterable<unknown>,
   callContext: CallContext,
   logFunctionsAsStrings: boolean,
   receiverName: ReceiverName,
-) {
-  deliver("logCall", callContext.scriptUrl, instrumentedFunctionName, () => {
+  awaitsResult: boolean,
+): number | undefined {
+  const build = (): LogRecord => {
     // One budget for all arguments, however many the page passes.
     const state = newSerializationState();
     const serialArgs = [];
@@ -636,8 +639,26 @@ function logCall(
       funcName: callContext.funcName,
       scriptLocEval: callContext.scriptLocEval,
       callStack: callContext.callStack,
+      awaitsResult,
     };
-  });
+  };
+  const id = deliver(
+    "logCall",
+    callContext.scriptUrl,
+    instrumentedFunctionName,
+    build,
+  );
+  return awaitsResult ? id : undefined;
+}
+
+/** Without a ``serialize``, for a call that threw. */
+function logCallResult(callId: number, serialize?: () => unknown) {
+  try {
+    const value = serialize && String(serialize());
+    getHost().send("callResult", { callId, value });
+  } catch {
+    // The row is stored without a result.
+  }
 }
 
 /** Members of the object that is `depth` prototypes up from an entry's. */
@@ -792,7 +813,7 @@ function getObjectProperties(
 
 function notify(type: string, content: LogRecord) {
   content.timeStamp = new Date().toISOString();
-  getHost().send(type, content);
+  return getHost().send(type, content);
 }
 
 function filterPropertiesPerDepth<T>(
@@ -1103,23 +1124,34 @@ function functionGenerator(
   const invoke = pinNative(original)!;
   /* eslint-disable prefer-rest-params -- the page-visible arity comes from makeArityForwarder; `arguments` forwards the variadic call. */
   function temp(this: Receiver) {
+    let callId: number | undefined;
     try {
       const receiverName = selectReceiver(logSettings.receiverInterfaces, this);
       if (receiverName) {
-        logCall(
+        callId = logCall(
           identifier,
           arguments,
           getOriginatingScriptContext(Boolean(logSettings.logCallStack)),
           Boolean(logSettings.logFunctionsAsStrings),
           receiverName,
+          Boolean(logSettings.logCallResults),
         );
       }
     } catch {
       // never surface instrumentation failures
     }
     try {
-      return invoke(this, arguments);
+      const result = invoke(this, arguments);
+      if (callId !== undefined) {
+        logCallResult(callId, () =>
+          serializeObject(result, Boolean(logSettings.logFunctionsAsStrings)),
+        );
+      }
+      return result;
     } catch (error) {
+      if (callId !== undefined) {
+        logCallResult(callId);
+      }
       throw toPageError(error);
     }
   }
@@ -1390,7 +1422,12 @@ function mergeClaim(
       ...added.receiverInterfaces.filter((name) => !receivers.includes(name)),
     ];
   const conflicts = (
-    ["logCallStack", "logFunctionsAsStrings", "logFunctionGets"] as const
+    [
+      "logCallStack",
+      "logFunctionsAsStrings",
+      "logFunctionGets",
+      "logCallResults",
+    ] as const
   ).filter((flag) => Boolean(kept[flag]) !== Boolean(added[flag]));
   if (conflicts.length) {
     getHost().reportError(

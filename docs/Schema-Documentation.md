@@ -201,7 +201,7 @@ A response that started has a row even if it was cut off, e.g. because its tab c
 | symbol                    | string |          | |
 | receiver                  | string |          | Stealth only: interface of the object the member was called, read or set on (`GainNode` for `AudioNode.connect`). `openwpm.utilities.db_utils.legacy_symbol` maps `symbol` and `receiver` to legacy's `symbol`. |
 | operation                 | string |          | |
-| value                     | string |          | Lone surrogates are written as `\uXXXX`. |
+| value                     | string |          | For a `call`, what it returned, only with stealth's `logCallResults`. Lone surrogates are written as `\uXXXX`. |
 | arguments                 | string |          | |
 | time_stamp                | string | False    | |
 

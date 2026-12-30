@@ -315,11 +315,16 @@ this.stealthInstrument = class extends ExtensionAPI {
                 console.error("OpenWPM: unparseable stealth record", error);
                 return;
               }
-              const sender = resolveSender(
-                data,
-                message.target.osPid,
-                context.extension,
-              );
+              const pid = message.target.osPid;
+              if (data.type === "callResult") {
+                fire.async({
+                  type: data.type,
+                  callKey: `${pid}:${payload.callId}`,
+                  value: payload.value,
+                });
+                return;
+              }
+              const sender = resolveSender(data, pid, context.extension);
               if (!sender) {
                 console.error(
                   "OpenWPM: dropped a stealth record whose window global is " +
@@ -327,12 +332,27 @@ this.stealthInstrument = class extends ExtensionAPI {
                 );
                 return;
               }
-              fire.async({ type: data.type, data: payload, sender });
+              const callKey = payload.awaitsResult && `${pid}:${data.callId}`;
+              fire.async({ type: data.type, data: payload, sender, callKey });
             };
+            // Under geckodriver the browser quits once a content process
+            // crashes, so no held row can wait any longer.
+            const crashListener = (subject) => {
+              if (
+                subject.QueryInterface(Ci.nsIPropertyBag2).hasKey("abnormal")
+              ) {
+                fire.async({ type: "processCrashed" });
+              }
+            };
+            Services.obs.addObserver(crashListener, "ipc:content-shutdown");
             const { tabTracker } = ExtensionParent.apiManager.global;
             tabTracker.on("tab-removed", rememberClosedTab);
             Services.ppmm.addMessageListener(RECORD_MESSAGE, listener);
             return () => {
+              Services.obs.removeObserver(
+                crashListener,
+                "ipc:content-shutdown",
+              );
               tabTracker.off("tab-removed", rememberClosedTab);
               Services.ppmm.removeMessageListener(RECORD_MESSAGE, listener);
             };

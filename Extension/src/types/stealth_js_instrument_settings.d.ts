@@ -74,6 +74,10 @@ export type LogFunctionsAsStrings = boolean;
  */
 export type LogFunctionGets = boolean;
 /**
+ * Set to true to save what a call returned in `value`, serialized as for a get: `undefined` for undefined, a promise as `"[object Promise]"`. `value` is NULL if the call throws or no result arrives within 2 seconds. If false, `value` of a call is empty.
+ */
+export type LogCallResults = boolean;
+/**
  * For members hooked once on a shared prototype (e.g. `addEventListener` on `EventTarget`): the receiver interfaces whose calls, gets and sets are recorded; when absent, all are. Names match exactly: `HTMLElement` selects no canvas or div. When several entries list a member, the receivers of all of them are recorded. `symbol` stays `<owner>.<member>`. The `receiver` column holds the receiver's interface for every record either way, read from its `constructor.name` through the Xray, so the page cannot spoof it.
  *
  * @minItems 1
@@ -101,5 +105,6 @@ export interface LogSettings {
   logCallStack: LogCallStack;
   logFunctionsAsStrings: LogFunctionsAsStrings;
   logFunctionGets: LogFunctionGets;
+  logCallResults?: LogCallResults;
   receiverInterfaces?: ReceiverInterfacesOfInterest;
 }

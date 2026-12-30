@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"></head>
+<body>
+<div id="target"></div>
+<script>
+/* A cross-site frame, so another process, returns from many calls while the
+ * page's one call still runs (TestStealthCallResults). */
+if (window === top) {
+    const frame = document.createElement("iframe");
+    frame.src = "http://127.0.0.1:" + location.port + location.pathname;
+    frame.onload = () => {
+        const target = document.getElementById("target");
+        target.addEventListener("probe", () => {
+            const end = performance.now() + 1500;
+            while (performance.now() < end) {}
+        });
+        frame.contentWindow.postMessage("call", "*");
+        target.dispatchEvent(new Event("probe"));
+    };
+    document.body.appendChild(frame);
+} else {
+    addEventListener("message", () => {
+        setTimeout(() => {
+            for (let i = 0; i < 200; i++) {
+                localStorage.getItem("missing");
+            }
+        }, 300);
+    });
+}
+</script>
+</body>
+</html>

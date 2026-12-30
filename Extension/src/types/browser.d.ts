@@ -47,7 +47,7 @@ declare namespace browser.sockets {
  * See ``bundled/privileged/stealthInstrument/``. ``enable`` registers the window
  * actor (and the ``resource://openwpm/`` substitution it needs) and rejects if
  * it cannot; ``onRecord`` delivers each instrumentation record, with the
- * tab/frame identity resolved in the parent process.
+ * tab/frame identity resolved in the parent process, and the results of calls.
  */
 declare namespace browser.stealthInstrument {
   export function enable(settings?: unknown): Promise<void>;

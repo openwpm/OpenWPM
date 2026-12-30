@@ -324,7 +324,9 @@ TABLES: Tuple[Table, ...] = (
             ),
             Column("operation", TEXT),
             Column(
-                "value", TEXT, description=r"Lone surrogates are written as `\uXXXX`."
+                "value",
+                TEXT,
+                description=r"For a `call`, what it returned, only with stealth's `logCallResults`. Lone surrogates are written as `\uXXXX`.",
             ),
             Column("arguments", TEXT),
             Column("time_stamp", TIMESTAMP, nullable=False),

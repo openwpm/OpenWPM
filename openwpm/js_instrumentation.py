@@ -232,7 +232,7 @@ def _reject_stealth_only_settings(settings: List[Dict[str, Any]]) -> None:
         log_settings = setting["logSettings"]
         stealth_only = [
             k
-            for k in ("overwrittenProperties", "receiverInterfaces")
+            for k in ("overwrittenProperties", "receiverInterfaces", "logCallResults")
             if k in log_settings
         ]
         if any(

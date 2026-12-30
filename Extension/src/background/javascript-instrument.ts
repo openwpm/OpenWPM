@@ -1,5 +1,5 @@
 import MessageSender = browser.runtime.MessageSender;
-import { DataReceiver } from "../lib/data-receiver";
+import { DataReceiver, trackHandler } from "../lib/data-receiver";
 import { incrementedEventOrdinal } from "../lib/extension-session-event-ordinal";
 import { extensionSessionUuid } from "../lib/extension-session-uuid";
 import { escapeString, escapeUrl } from "../lib/string-utils";
@@ -65,6 +65,12 @@ const firstSenderOf = ({
 
 const MAX_FIRST_SENDERS = 20000;
 
+/**
+ * How long a row waits for the result of its call (`logCallResults`). The call
+ * may never return, as when Firefox stops the script.
+ */
+const RESULT_TIMEOUT_MS = 2000;
+
 const urlOrigin = (url: string | undefined) => URL.parse(url ?? "")?.origin;
 
 /** One record as delivered by the privileged stealth actor. */
@@ -72,6 +78,19 @@ interface StealthRecord {
   type: string;
   data: JSLogMessageContent & { timeStamp: string };
   sender: RecordSender;
+  /** Of a call whose result follows. */
+  callKey?: string;
+}
+
+interface StealthCallResult {
+  type: "callResult";
+  callKey: string;
+  /** Absent if the call threw. */
+  value?: string;
+}
+
+interface StealthProcessCrash {
+  type: "processCrashed";
 }
 
 export class JavascriptInstrument {
@@ -143,6 +162,11 @@ export class JavascriptInstrument {
   private readonly failures = new Map<number, InstrumentFailure>();
   /** By document key */
   private readonly firstSenders = new Map<string, FirstSender>();
+  /** By call key */
+  private readonly awaitedResults = new Map<
+    string,
+    (value: string | undefined) => void
+  >();
 
   constructor(dataReceiver: DataReceiver, legacy: boolean = true) {
     this.dataReceiver = dataReceiver;
@@ -216,9 +240,33 @@ export class JavascriptInstrument {
     );
   }
 
+  /**
+   * Saves `update` once the result of its call is here, without a `value` if
+   * none comes. A running handler, so the visit does not end before.
+   */
+  private saveWithResult(update: JavascriptOperation, callKey: string) {
+    const visitId = this.dataReceiver.getVisitId();
+    const result = new Promise<string | undefined>((resolve) => {
+      const timer = setTimeout(resolve, RESULT_TIMEOUT_MS);
+      this.awaitedResults.set(callKey, (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      });
+    });
+    const save = async () => {
+      const value = await result;
+      this.awaitedResults.delete(callKey);
+      // NULL, as "" is a result
+      update.value = value === undefined ? undefined : escapeString(value);
+      this.dataReceiver.saveRecord("javascript", update, visitId);
+    };
+    trackHandler(this.dataReceiver, "call result", save());
+  }
+
   public handleJsInstrumentationMessage(
     message: JsInstrumentationMessage,
     sender: RecordSender,
+    callKey?: string,
   ) {
     switch (message.type) {
       case "logCall":
@@ -233,7 +281,11 @@ export class JavascriptInstrument {
           message.topLevelUrl,
         );
         update.browser_id = this.crawlID;
-        this.dataReceiver.saveRecord("javascript", update);
+        if (callKey) {
+          this.saveWithResult(update, callKey);
+        } else {
+          this.dataReceiver.saveRecord("javascript", update);
+        }
         break;
       }
     }
@@ -248,11 +300,23 @@ export class JavascriptInstrument {
     jsInstrumentationSettings?: JSInstrumentRequest[],
   ) {
     if (!this.legacy) {
-      const onRecord = (record: StealthRecord) => {
-        this.handleJsInstrumentationMessage(
-          { namespace: "javascript-instrumentation", ...record },
-          record.sender,
-        );
+      const onRecord = (
+        record: StealthRecord | StealthCallResult | StealthProcessCrash,
+      ) => {
+        if (record.type === "processCrashed") {
+          for (const settle of this.awaitedResults.values()) {
+            settle(undefined);
+          }
+        } else if ("data" in record) {
+          this.handleJsInstrumentationMessage(
+            { namespace: "javascript-instrumentation", ...record },
+            record.sender,
+            record.callKey,
+          );
+        } else {
+          const { callKey, value } = record as StealthCallResult;
+          this.awaitedResults.get(callKey)?.(value);
+        }
       };
       browser.stealthInstrument.onRecord.addListener(onRecord);
       // Rejects if the actor could not be set up, which fails the browser's

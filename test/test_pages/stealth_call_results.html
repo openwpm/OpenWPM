@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"></head>
+<body>
+<div id="target"></div>
+<script>
+/* Calls with every kind of result (TestStealthCallResults), in the top
+ * document and in a frame. */
+localStorage.setItem("key", "stored");
+localStorage.getItem("key");
+localStorage.getItem("missing");
+localStorage.key(0);
+try {
+    localStorage.key();
+} catch (e) {}
+document.createElement("canvas").toDataURL();
+localStorage.setItem("empty", "");
+localStorage.getItem("empty");
+localStorage.removeItem("empty"); // for key(0) in the frame
+document.createElement("canvas").getContext("2d").measureText("text");
+new OfflineAudioContext(1, 128, 44100).startRendering();
+const target = document.getElementById("target");
+target.addEventListener("probe", () => localStorage.getItem("key"));
+target.dispatchEvent(new Event("probe"));
+if (window === top) {
+    const frame = document.createElement("iframe");
+    frame.src = location.pathname + "?frame";
+    document.body.appendChild(frame);
+}
+</script>
+</body>
+</html>

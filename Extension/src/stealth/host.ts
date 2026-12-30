@@ -6,8 +6,11 @@
 import { StealthJSInstrumentSettings } from "../types/stealth_js_instrument_settings";
 
 export interface StealthHost {
-  /** Deliver one instrumentation record to the collector. */
-  send(type: string, data: any): void;
+  /**
+   * Deliver one instrumentation record to the collector. Its id is what a
+   * "callResult" record refers to.
+   */
+  send(type: string, data: any): number | undefined;
 
   /** Log a failure of the instrument, out of the page's sight. Never throws. */
   reportError(message: string, error?: unknown): void;

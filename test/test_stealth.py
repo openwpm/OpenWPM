@@ -23,8 +23,11 @@ import base64
 import copy
 import json
 import logging
+import os
 import re
+import signal
 import sqlite3
+import subprocess
 import time
 import typing
 from pathlib import Path
@@ -237,6 +240,21 @@ def _attribution_stealth_params(
     manager_params, browser_params = _stealth_params(data_dir)
     browser_params[0].stealth_js_instrument_settings = ATTRIBUTION_STEALTH_SETTINGS
     return manager_params, browser_params
+
+
+def _default_surface_with_call_results() -> List[Dict]:
+    """The bundled settings.ts, as built, with logCallResults set."""
+    script = (
+        "process.stdout.write(JSON.stringify("
+        "require('./build/main/stealth/settings.js').jsInstrumentationSettings))"
+    )
+    extension = Path(__file__).parents[1] / "Extension"
+    settings = json.loads(
+        subprocess.check_output(["node", "-e", script], cwd=extension)
+    )
+    for entry in settings:
+        entry["logSettings"]["logCallResults"] = True
+    return settings
 
 
 # --------------------------------------------------------------------------- #
@@ -628,14 +646,22 @@ class TestStealthDetectability:
     legacy instrument)" in ``docs/developers/Stealth-Instrumentation.rst``.
     """
 
-    @pytest.fixture(scope="class")
+    @pytest.fixture(
+        scope="class", params=[False, True], ids=["default", "call_results"]
+    )
     def stealth_results(
-        self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls
+        self,
+        request: pytest.FixtureRequest,
+        tmp_path_factory: pytest.TempPathFactory,
+        server: ServerUrls,
     ) -> Dict:
         data_dir = tmp_path_factory.mktemp("stealth_detect")
-        results = _collect_detection(
-            _stealth_params(data_dir), _page_url(server, DETECTION_PAGE)
-        )
+        params = _stealth_params(data_dir)
+        if request.param:
+            params[1][
+                0
+            ].stealth_js_instrument_settings = _default_surface_with_call_results()
+        results = _collect_detection(params, _page_url(server, DETECTION_PAGE))
         assert results, "no stealth detection results collected"
         return results
 
@@ -771,17 +797,25 @@ class TestStealthNativeParity:
     probe page makes is compared verbatim against the uninstrumented baseline.
     """
 
-    @pytest.fixture(scope="class")
+    @pytest.fixture(
+        scope="class", params=[False, True], ids=["default", "call_results"]
+    )
     def observations(
-        self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls
+        self,
+        request: pytest.FixtureRequest,
+        tmp_path_factory: pytest.TempPathFactory,
+        server: ServerUrls,
     ) -> Tuple[Dict, Dict]:
         url = _page_url(server, NATIVE_PARITY_PAGE)
         clean = _collect_results(
             _uninstrumented_params(tmp_path_factory.mktemp("parity_clean")), url
         )
-        stealth = _collect_results(
-            _stealth_params(tmp_path_factory.mktemp("parity_stealth")), url
-        )
+        params = _stealth_params(tmp_path_factory.mktemp("parity_stealth"))
+        if request.param:
+            params[1][
+                0
+            ].stealth_js_instrument_settings = _default_surface_with_call_results()
+        stealth = _collect_results(params, url)
         assert clean and stealth, "the parity probe did not report"
         return clean, stealth
 
@@ -6101,3 +6135,226 @@ def test_migration_never_widens_an_emptied_member_list(
     with caplog.at_level(logging.WARNING, logger="openwpm"):
         assert clean_stealth_js_instrumentation_settings(settings) == settings
     assert "sendBeacon" not in caplog.text
+
+
+def _call_results_settings(enabled: bool) -> List[Dict]:
+    members = {
+        "Storage": ["getItem", "key", "setItem"],
+        "HTMLCanvasElement": ["toDataURL", "getContext"],
+        "CanvasRenderingContext2D": ["measureText"],
+        "WebGLRenderingContext": ["getParameter", "getExtension"],
+        "OfflineAudioContext": ["startRendering"],
+        "EventTarget": ["dispatchEvent"],
+    }
+    return [
+        {
+            "object": name,
+            "instrumentedName": name,
+            "depth": 0,
+            "logSettings": _log_settings(
+                propertiesToInstrument=names, logCallResults=enabled
+            ),
+        }
+        for name, names in members.items()
+    ]
+
+
+def _calls(db_path: Path) -> List[Tuple]:
+    return db_utils.query_db(
+        db_path,
+        "SELECT symbol, arguments, value, frame_id != 0, visit_id, event_ordinal "
+        "FROM javascript WHERE operation = 'call' ORDER BY event_ordinal",
+        as_tuple=True,
+    )
+
+
+@pytest.mark.usefixtures("xpi", "server")
+class TestStealthCallResults:
+    """``logCallResults``, specified in the "Call results" section of
+    ``docs/developers/Stealth-Instrumentation.rst``."""
+
+    @pytest.mark.parametrize("enabled", [False, True])
+    def test_value_is_what_the_call_returned(
+        self, tmp_path: Path, server: ServerUrls, enabled: bool
+    ) -> None:
+        db_path = _run_page(
+            _params_with(tmp_path, _call_results_settings(enabled)),
+            _page_url(server, "/stealth_call_results.html"),
+        )
+        rows = _calls(db_path)
+        expected = [
+            ("Storage.setItem", "undefined"),
+            ("Storage.getItem", "stored"),
+            ("Storage.getItem", "null"),
+            ("Storage.key", "key"),
+            ("Storage.key", None),  # throws
+            ("HTMLCanvasElement.toDataURL", "data:image/png;base64,"),
+            ("Storage.setItem", "undefined"),
+            ("Storage.getItem", ""),
+            ("HTMLCanvasElement.getContext", '"[object CanvasRenderingContext2D]"'),
+            ("CanvasRenderingContext2D.measureText", '"[object TextMetrics]"'),
+            ("OfflineAudioContext.startRendering", '"[object Promise]"'),
+            ("EventTarget.dispatchEvent", "true"),
+            # Inside dispatchEvent, so after it in call order
+            ("Storage.getItem", "stored"),
+        ]
+        for in_frame in (0, 1):
+            seen = [row for row in rows if row[3] == in_frame]
+            assert [row[0] for row in seen] == [symbol for symbol, _ in expected]
+            for row, (symbol, value) in zip(seen, expected, strict=True):
+                if not enabled:
+                    assert row[2] == "", symbol
+                elif symbol == "HTMLCanvasElement.toDataURL":
+                    assert row[2].startswith(value)
+                else:
+                    assert row[2] == value, symbol
+
+    def test_row_of_a_throwing_call_does_not_wait(
+        self, tmp_path: Path, server: ServerUrls
+    ) -> None:
+        db_path = _run_page(
+            _params_with(tmp_path, _call_results_settings(True)),
+            _page_url(server, "/stealth_call_results.html"),
+        )
+        stored = db_utils.query_db(
+            db_path,
+            "SELECT symbol FROM javascript WHERE frame_id = 0 AND operation = 'call' "
+            "ORDER BY id",
+            as_tuple=True,
+        )
+        symbols = [symbol for (symbol,) in stored]
+        # The second Storage.key throws; a row that waits is stored after later ones
+        assert symbols.index("HTMLCanvasElement.toDataURL") == 5
+
+    def test_results_of_two_processes_stay_apart(
+        self, tmp_path: Path, server: ServerUrls
+    ) -> None:
+        """Each process numbers its records from 1."""
+        db_path = _run_page(
+            _params_with(tmp_path, _call_results_settings(True)),
+            _page_url(server, "/stealth_call_results_two_processes.html"),
+        )
+        rows = _calls(db_path)
+        assert [row[2] for row in rows if row[0] == "EventTarget.dispatchEvent"] == [
+            "true"
+        ]
+        assert [row[2] for row in rows if row[0] == "Storage.getItem"] == ["null"] * 200
+
+    def test_webgl_results(self, tmp_path: Path, server: ServerUrls) -> None:
+        params = _params_with(tmp_path, _call_results_settings(True))
+        params[1][0].display_mode = "xvfb"  # headless has no WebGL
+        db_path = _run_page(
+            params, _page_url(server, "/stealth_call_results_webgl.html")
+        )
+        results = [(row[0], row[2]) for row in _calls(db_path)]
+        if results == [("HTMLCanvasElement.getContext", "null")]:
+            pytest.skip("this host cannot create a WebGL context")
+        assert results[1:] == [
+            ("WebGLRenderingContext.getParameter", "WebGL 1.0"),
+            ("WebGLRenderingContext.getParameter", '{"0":0,"1":0,"2":300,"3":150}'),
+            ("WebGLRenderingContext.getExtension", '"[object WEBGL_lose_context]"'),
+            ("WebGLRenderingContext.getExtension", "null"),
+        ]
+
+    def test_call_right_before_the_page_leaves(
+        self, tmp_path: Path, server: ServerUrls
+    ) -> None:
+        db_path = _run_page(
+            _params_with(tmp_path, _call_results_settings(True)),
+            _page_url(server, "/stealth_call_results_leaving.html"),
+        )
+        results = sorted(
+            (row[1], row[2]) for row in _calls(db_path) if row[0] == "Storage.getItem"
+        )
+        labels = ["before_close", "before_navigation", "pagehide", "popup_pagehide"]
+        assert results == [(f'["{label}"]', label + "_value") for label in labels]
+
+    @pytest.mark.parametrize("busy_ms,value", [(500, "true"), (3000, None)])
+    def test_row_waits_at_most_2_seconds(
+        self, tmp_path: Path, server: ServerUrls, busy_ms: int, value: str
+    ) -> None:
+        manager_params, browser_params = _params_with(
+            tmp_path, _call_results_settings(True)
+        )
+        db_path = tmp_path / "crawl-data.sqlite"
+        manager = TaskManager(
+            manager_params, browser_params, SQLiteStorageProvider(db_path), None
+        )
+        cs = CommandSequence(
+            _page_url(server, f"/stealth_call_results_slow.html?{busy_ms}")
+        )
+        cs.get(sleep=5)
+        manager.execute_command_sequence(cs)
+        manager.close()
+        assert [(row[0], row[2]) for row in _calls(db_path)] == [
+            ("EventTarget.dispatchEvent", value)
+        ]
+
+    def test_row_of_a_call_that_never_returns(
+        self, tmp_path: Path, server: ServerUrls
+    ) -> None:
+        """The visit, and so the browser, does not end before the row is stored."""
+        entry = {
+            "object": "Array",
+            "instrumentedName": "Array",
+            "depth": 0,
+            "logSettings": _log_settings(
+                propertiesToInstrument=["forEach"], logCallResults=True
+            ),
+        }
+        manager_params, browser_params = _params_with(tmp_path, [entry])
+        db_path = tmp_path / "crawl-data.sqlite"
+        manager = TaskManager(
+            manager_params, browser_params, SQLiteStorageProvider(db_path), None
+        )
+        cs = CommandSequence(_page_url(server, "/stealth_call_results_stopped.html"))
+        cs.get(sleep=0)
+        manager.execute_command_sequence(cs)
+        manager.close()
+        assert [(row[0], row[2]) for row in _calls(db_path)] == [
+            ("Array.forEach", None)
+        ]
+
+    @pytest.mark.parametrize("enabled,value", [(False, ""), (True, None)])
+    def test_row_of_a_crashed_page_is_kept(
+        self, tmp_path: Path, server: ServerUrls, enabled: bool, value: Optional[str]
+    ) -> None:
+        """Under geckodriver the browser quits with the process of a page."""
+        manager_params, browser_params = _params_with(
+            tmp_path, _call_results_settings(enabled)
+        )
+        db_path = tmp_path / "crawl-data.sqlite"
+        manager = TaskManager(
+            manager_params, browser_params, SQLiteStorageProvider(db_path), None
+        )
+        cs = CommandSequence(_page_url(server, "/stealth_call_results_slow.html?60000"))
+        cs.get(sleep=0)
+        cs.append_command(KillPageProcess())
+        manager.execute_command_sequence(cs)
+        manager.close()
+        assert [(row[0], row[2]) for row in _calls(db_path)] == [
+            ("EventTarget.dispatchEvent", value)
+        ]
+
+
+class KillPageProcess(BaseCommand):
+    """Kill the content process of the page."""
+
+    def __repr__(self) -> str:
+        return "KillPageProcess"
+
+    def execute(
+        self,
+        webdriver: Firefox,
+        browser_params: BrowserParams,
+        manager_params: ManagerParamsInternal,
+        extension_socket: ClientSocket,
+    ) -> None:
+        time.sleep(0.5)  # until the page is in its call
+        with webdriver.context(webdriver.CONTEXT_CHROME):
+            pid = webdriver.execute_script(
+                "return gBrowser.selectedBrowser.browsingContext"
+                ".currentWindowGlobal.osPid;"
+            )
+        os.kill(pid, signal.SIGKILL)
+        time.sleep(1)

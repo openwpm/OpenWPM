@@ -38,6 +38,9 @@ const reports = new Map();
  */
 const seen = new WeakSet();
 
+/** The id of the last record sent, per process. */
+let lastRecordId = 0;
+
 /**
  * The realm script, compiled once per process. Until the compile resolves --
  * the bootstrap imports this module as its process starts, so normally before
@@ -134,9 +137,10 @@ export class OpenWPMStealthChild extends JSWindowActorChild {
     // `Cu.exportFunction`, not a plain assignment: the sandbox is deliberately
     // NOT system (see `sandboxPrincipal`), so a chrome function assigned onto
     // it would be handed back through a security wrapper the sandbox cannot
-    // call. Both arguments are strings, so nothing but primitives crosses.
+    // call. Nothing but primitives crosses.
     Cu.exportFunction(
       (type, payload) => {
+        const callId = ++lastRecordId;
         try {
           // Over the process message manager, not the actor: the actor dies
           // with its window global, and a page keeps calling members it took
@@ -145,6 +149,7 @@ export class OpenWPMStealthChild extends JSWindowActorChild {
           Services.cpmm.sendAsyncMessage(RECORD_MESSAGE, {
             type,
             payload,
+            callId,
             browsingContextId: realm.browsingContextId,
             topBrowsingContextId: realm.topBrowsingContextId,
             topInnerWindowId: realm.topInnerWindowId,
@@ -154,6 +159,7 @@ export class OpenWPMStealthChild extends JSWindowActorChild {
         } catch (error) {
           console.error("OpenWPM: could not deliver a stealth record", error);
         }
+        return callId;
       },
       sandbox,
       { defineAs: "openwpmSend" },

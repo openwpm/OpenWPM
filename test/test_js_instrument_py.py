@@ -369,6 +369,7 @@ def test_complete_pass():
     [
         {"overwrittenProperties": [{"key": "webdriver", "value": False}]},
         {"receiverInterfaces": ["HTMLDivElement"]},
+        {"logCallResults": True},
         {"propertiesToInstrument": [{"depth": 0, "propertyNames": ["userAgent"]}]},
     ],
 )

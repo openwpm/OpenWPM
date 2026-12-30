@@ -12,7 +12,7 @@ import { startInstrument } from "./instrument";
 import { StealthJSInstrumentSettings } from "../types/stealth_js_instrument_settings";
 
 // Defined on the sandbox by the actor child before this script is loaded.
-declare const openwpmSend: (type: string, payload: string) => void;
+declare const openwpmSend: (type: string, payload: string) => number;
 declare const openwpmReportError: (message: string, error?: unknown) => void;
 declare const openwpmSettings: string;
 declare const openwpmPin: (original: unknown) => unknown;
@@ -48,9 +48,9 @@ setHost({
       payload = JSON.stringify(data);
     } catch (error) {
       reportError("unserialisable record", error);
-      return;
+      return undefined;
     }
-    openwpmSend(type, payload);
+    return openwpmSend(type, payload);
   },
   reportError,
   pinNative: (original: unknown) => openwpmPin(original),
