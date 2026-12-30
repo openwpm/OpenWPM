@@ -1,0 +1,54 @@
+Changes to the frozen analysis. First freeze: 2026-12-26 16:11:47 UTC, b2aed507f1a153fd5596ae93ca1823d9807eff6afe9a8472e860e97b0332b988 (copy in frozen-1/).
+
+2026-12-26 18:25 UTC: second version. Changes 1 to 15 made between 17:35 and then. No data of RN-10k, SN-10k, NN-1k (or RM-10k, which does not exist yet) had been read; common.py refuses to.
+The margins (margins.json) are unchanged. Reason for 1 to 13, unless given: the adversarial review regression-r1.md; each finding was checked first.
+
+ 1. M1, PLAN.md: "Qualified" needs NO LOSS everywhere and lists every exception, also new ones. Before, a new exception ruled it out although exceptions were certain.
+ 2. M2, run_all.sh: coverage in stage first compares N alone. SL-10k-A is another build and would have hidden what only N lacks.
+ 3. M3, PLAN.md rule 9, internal.py: a LOSS is no longer reworded to "the pages loaded other content"; Holm over the 10 checks per arm, not over all arms.
+ 4. M4, PLAN.md, compare.py: "gains cannot hide a loss" was wrong; both halves of the anchored loss are printed; the row rules' blind spot (about 10 % of repeated rows) is stated.
+ 5. M5, PLAN.md: E9, contents of localStorage and sessionStorage on reads, first exception; what storage_changes can and cannot rebuild.
+ 6. M6, PLAN.md: evidence for cookies is the test, not a comparison of the conversion with itself; limits of legacy_symbol.
+ 7. M7, compare.py, sweep.py: derived sendBeacon rows out of groups and columns, cookie setter out of groups; both follow from the conversion or from more JavaScript rows.
+ 8. M8, freeze.py (compares hashes, not names), arms.py (checks the commit), outcomes.py (crash if no site is only in one arm), extract.py (6 processes), compare.py (all lost groups printed), run_all.sh (unknown stage refused); PLAN.md: which rules are applied by hand.
+ 9. M9, run_all.sh: RL-10k-A against RN-10k-A (RL-RN-drift); PLAN.md rule 1: a loss below the margin must exceed it.
+10. M10, PLAN.md: about 7,300 compared sites; trial10k named with its LOSS; xvfb is what was used; detection limits and when they were written; wording of the claim.
+11. lib.py, compare.py, PLAN.md: net and anchored loss of JavaScript have intervals 2.5 times as wide or more, row ratios by the factor measured in the crawl. The review found this for net loss (2.3); own check: up to 2.46, and anchored loss is affected as well.
+12. compare.py: the line with the 255 left-out pairs is named so and stands under the main one.
+13. convert.py, extract.py: an interrupted run can be started again without deleting anything (overwrites its own .partial; the file that marks a shard as done appears whole).
+14. exceptions.py, lib.py, compare.py, coverage.py, overwritten.py (new), run_all.sh, PLAN.md: set(failed), set(prevented) and pages replacing a method are "accepted changes", outside every verdict, with counts. Reason: decision of the maintainer; the old behaviour
+    was a workaround to keep pages from removing the listeners. Calls lost after a method was replaced are a separate loss (E10) and stay in the measures. get(failed) is E6b, constants of Node are E5b.
+15. Planned RM-10k: exceptions.py, arms.py, common.py, run_all.sh, PLAN.md: planned comparison with the migrated settings; E4 and E5 are worded "not in the default settings". Reason: extra run ordered by the coordinator, for users who turn on everything relevant.
+A freeze at 17:58:39 UTC (3715d033...) was replaced to add one sentence to PLAN.md (E9, the replay check); the code is the same.
+
+sha256 of the changed files:
+382fd895a6b5d8eb7050f327f5d2e9f71be62970d08015311fd4d8e3b92d194c  PLAN.md
+21407978c0aed95712ac8b24d4af3dbecb2be16692e1cb2f057461124dcda295  arms.py
+0cfd89e9afe76c4d3a176488ed98df5af146d87784b39267c1a7a098bfe0b97a  common.py
+e1b50dc93a800464e8840c4c497d3ff9262c02c5311354c24f6517dceec3d549  compare.py
+46474d3fd5766774004d18d4f8914f247dc43c9934ee35efc2a6946c2d6c0b41  convert.py
+f7e7974b4a21f880b4836c69f8efe3a7d7d35f467de5e7eb11b2e39d8ac70eb7  coverage.py
+8b8fa0a8b9123af30fe992a5af8f756fdd05668d11a6574e02e8f80bcdd749b2  exceptions.py
+bfa35d8af232059a0872b4afe757aa354fbc4d562b993579192983d6d6fff227  extract.py
+7983e2e5d9f05604d1f59ba4f45db1a6cc6c98f8ce75e9676352fc5b66879a36  freeze.py
+7eaead08afc0da2db5f25496f0dc2d4a4db3d21656834b6dae5948ef4b1bb884  internal.py
+c6cfd81622781c48dc03d48a27957ec92348be8afa07e7f17f4a296e5d043c95  lib.py
+458f6cc7ecf0e1f73dba4374f4ef9a836b8a0de65f58b6e1967bfd8640e35285  outcomes.py
+e3d88f41bd165921365c66ce8119b8556f9e094d8c0830f15a54ae0e6251c506  overwritten.py
+bf12353adc6e4c544a47fa5b394dcb21a7b6f11ac9440ae867855b778cd07af3  run_all.sh
+509491a8eecbec00767ef42980a19037ce28850ab4a08ffe4f74b67de9c8eb59  sweep.py
+
+THIRD FREEZE, MADE AFTER RN-10k WAS READ (extraction 19:15 to 19:22 UTC, results reported) and before SN-10k, NN-1k or RM-10k was read. Confirmed by the coordinator.
+Freeze: 2026-12-26 23:05:03 UTC 149ec9efdf0845214cffdbe12e5c7ce6d0afd0a83101185be53014215d655090. The second one (6f038edd...) is in frozen-2/. Plan, margins, exceptions, measures and rules are unchanged.
+16. extract.py, line 18: _domain comes from utils-a9d9233/, a copy of openwpm-utils at commit a9d9233, no longer from the live checkout ../openwpm-utils. Reason: a7cfa52 there renamed records.py, so the import failed.
+    The function and its suffix list setup are the same in every commit from 03ec7c2 to 6b0bc7f. Proof (post/proof.py): shard 07.0 of RN-10k-A and RN-10k-B extracted again, all 18 files byte-identical to those of the run.
+17. freeze.py: the freeze now also covers that copy, two package files of master-src that are imported, and the versions of Python, SQLite, numpy, pandas, pyarrow, tldextract (with its suffix list), tabulate and plyvel.
+    Reason: the conda environment is shared. If one of them changes, run_all.sh stops.
+
+sha256 of the changed files:
+eda7e1c061f793ec725d98c0335dcd642a7eb00334025a1e6e072bbdf81a154a  extract.py
+0361955a585fc2ce5353dc1ad1542b9f5dc82011c618d70d180537e88a305a60  freeze.py
+
+2026-12-26 23:37 UTC, after RN-10k was read, before SN-10k or NN-1k was read:
+18. PLAN.md: one dated line says that RM-10k is postponed, before any data of it existed. Nothing else changed; not refrozen.
+d180148df5877341f25dd2b6d8ce8c18c6dcdeede619da2e92b97ea18ffe6e0a  PLAN.md

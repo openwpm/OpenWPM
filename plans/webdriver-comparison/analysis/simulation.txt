@@ -1,0 +1,23 @@
+300 repetitions per row, seeds fixed
+| situation | (a) rejects | (b) rejects | (b) equivalent | "no change found" | interference shown |
+|---|---|---|---|---|---|
+| no effect | 0.02 | 0.01 | 1.00 | 0.96 | 0.00 |
+| vendors react in random directions, mean 0 over vendors | 0.03 | 0.15 | 0.99 | 0.81 | 0.00 |
+| shift at margin | 0.06 | 1.00 | 0.05 | 0.00 | 0.00 |
+| shift at half margin | 0.03 | 0.76 | 0.89 | 0.22 | 0.00 |
+| shift 1 % | 0.04 | 0.40 | 0.99 | 0.56 | 0.00 |
+| no effect, spread x1.5 | 0.02 | 0.04 | 0.97 | 0.89 | 0.00 |
+| no effect, 300 control sites | 0.04 | 0.04 | 1.00 | 0.90 | 0.00 |
+| shift at margin, spread x1.5 | 0.05 | 0.95 | 0.06 | 0.03 | 0.00 |
+| 3 extra hosts on 2 % of sites | 0.85 | 0.05 | 0.99 | 0.15 | 0.00 |
+| 3 extra hosts on 10 % of sites | 1.00 | 0.04 | 1.00 | 0.00 | 0.00 |
+| 3 % refuse visible, 403 | 1.00 | 1.00 | 0.00 | 0.00 | 0.00 |
+| 3 % refuse visible, reset | 1.00 | 1.00 | 0.00 | 0.00 | 0.00 |
+| 3 % reset visible half the time | 1.00 | 1.00 | 0.04 | 0.00 | 0.00 |
+| 3 % reset, spoils the address | 0.03 | 0.03 | 0.00 | 0.00 | 1.00 |
+| 10 % reset, spoils the address | 0.01 | 0.02 | 0.00 | 0.00 | 1.00 |
+| 1 % reset, spoils the address | 0.04 | 0.02 | 0.63 | 0.07 | 0.37 |
+| no effect, 1 round (minimum tier) | 0.03 | 0.01 | 1.00 | 0.91 | 0.00 |
+| shift at margin, 1 round | 0.06 | 1.00 | 0.06 | 0.00 | 0.00 |
+| no effect, 750 sites | 0.02 | 0.02 | 0.00 | 0.00 | 0.00 |
+| shift at margin, 750 sites | 0.06 | 0.96 | 0.00 | 0.00 | 0.00 |
