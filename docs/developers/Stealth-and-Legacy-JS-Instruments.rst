@@ -76,6 +76,7 @@ entries is ``window.navigator``, ``window.screen`` and ``window.document``
 requires every legacy ``symbol`` among the mapped stealth ones.
 
 - **Captured identically:** RTCPeerConnection, HTMLCanvasElement,
+  ``addEventListener`` on these two and the audio interfaces legacy lists,
   CanvasRenderingContext2D, Storage (``getItem``/``setItem``/…),
   ``window.navigator.*`` (``userAgent``, ``platform``, ``languages``,
   ``webdriver``, …), ``window.screen.*`` (``colorDepth``, ``pixelDepth``),
@@ -86,7 +87,8 @@ requires every legacy ``symbol`` among the mapped stealth ones.
   ``AudioContext.close``).
 - **Additionally by stealth:** ``AudioWorkletNode`` (the modern replacement
   legacy lacks) and ``Worklet.addModule``; ``AudioBuffer.getChannelData`` and ``copyFromChannel``;
-  ``OffscreenCanvas`` and ``OffscreenCanvasRenderingContext2D``; all ``Screen``
+  ``OffscreenCanvas`` and ``OffscreenCanvasRenderingContext2D``; ``addEventListener``
+  on ``AudioWorkletNode`` and ``OffscreenCanvas``; all ``Screen``
   properties (legacy: only ``colorDepth``/``pixelDepth``); ``getParameter``, ``getExtension``,
   ``getSupportedExtensions``, ``getContextAttributes``,
   ``getShaderPrecisionFormat``, ``readPixels`` and ``shaderSource`` of
@@ -95,7 +97,9 @@ requires every legacy ``symbol`` among the mapped stealth ones.
   object each call, get or set was made on (:ref:`stealth-receiver`), which
   legacy leaves NULL.
 - **By legacy only:** ``window.navigator.sendBeacon``, left to
-  ``http_instrument`` (:ref:`stealth-send-beacon`).
+  ``http_instrument`` (:ref:`stealth-send-beacon`); the members a canvas inherits
+  from ``HTMLElement``, ``Element`` and ``Node``; ``removeEventListener`` and
+  ``dispatchEvent`` on the canvas, audio and RTC interfaces.
 - **Calls made while recording.** Legacy does not record what a page does in its
   own ``toJSON`` or getters while the instrument serializes a value, so a page
   can hide calls there. Stealth runs no page code while recording.

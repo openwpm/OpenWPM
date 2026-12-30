@@ -5,13 +5,29 @@
 </head>
 <body>
     <script>
-    // A call, a set and a get on members the default surface hooks on a
-    // shared prototype (AudioNode, BaseAudioContext).
+    // Members the default surface hooks on a shared prototype (AudioNode,
+    // BaseAudioContext, EventTarget: recorded for the listed receivers only).
     const ac = new OfflineAudioContext(1, 128, 44100);
     const gain = ac.createGain();
     gain.channelCount = 1;
     gain.connect(ac.destination);
     ac.createConstantSource().start();
+    const targets = {
+        canvas: document.createElement("canvas"),
+        offscreen: new OffscreenCanvas(1, 1),
+        gain,
+        peer: new RTCPeerConnection(),
+        div: document.createElement("div"),
+        document,
+        window,
+    };
+    for (const [name, target] of Object.entries(targets)) {
+        target.addEventListener("on_" + name, () => {});
+    }
+    addEventListener("on_no_receiver", () => {});
+    const processor = "registerProcessor('p', class extends AudioWorkletProcessor { process() {} });";
+    ac.audioWorklet.addModule(URL.createObjectURL(new Blob([processor], { type: "text/javascript" })))
+        .then(() => new AudioWorkletNode(ac, "p").addEventListener("on_worklet", () => {}));
     document.title = "receiver-done:" + ac.sampleRate;
     </script>
 </body>

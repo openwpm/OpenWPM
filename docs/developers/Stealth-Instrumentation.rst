@@ -228,6 +228,12 @@ as CanvasBlocker.
   ``arguments.callee.caller`` is ``null``; uninstrumented it is the page
   caller. SpiderMonkey hides the forwarder, a function of another compartment,
   as ``null`` (``CallerGetterImpl``, ``js/src/vm/JSFunction.cpp``).
+- **Bound callbacks.** A bound ``postMessage`` registered through another
+  frame's instrumented member (``addEventListener``, ``toBlob``) reports that
+  frame as ``event.source``.
+- **Bare calls after a navigation.** A frame's ``addEventListener`` called
+  without a receiver after that frame navigated acts on its new window, or throws
+  ``SecurityError`` if cross-site; natively nothing happens.
 - **Stack depth.** The forwarder adds frames, so the deepest recursion that
   succeeds through an instrumented call is slightly lower. Near the stack limit
   a call can fail where it succeeds uninstrumented; the error is then a
@@ -299,6 +305,8 @@ Each ``getParameter`` call costs about 8 to 24 µs, also past the 500-row limit,
 so a page calling it thousands of times per frame slows down and could notice.
 Sprite-heavy pages on an ``OffscreenCanvas`` slow down as with a normal canvas
 (4,500 instrumented operations per frame: 59 to 20 fps).
+An ``addEventListener`` call costs about 3 to 5 µs (native: 0.2 to 1.4), a
+recorded one 32 to 88 µs, or 9 to 12 µs past the 500-row limit.
 
 The data path across the Xray membrane:
 
@@ -358,7 +366,11 @@ interrupt check. Through a JavaScript wrapper that check can come before the
 native, so a wrapped member called in such a handler can cost the beacon. On a
 machine with free cores the stealth actor's own ``pagehide`` listener prevents
 most of that loss, and without it nearly all beacons behind such a call are
-lost; on busy cores little of that remains. ``sendBeacon`` is not wrapped by the
+lost; on busy cores little of that remains. The default
+wraps ``addEventListener``: with free cores, closing frames and popups whose
+handler called it first delivered 217 of 240 beacons (uninstrumented: 240), and
+on busy cores a removed frame's handler that registers on a canvas delivered 29
+of 60 (60 without the wrapper). ``sendBeacon`` is not wrapped by the
 default, because wrapping it can drop further beacons, which the site can
 notice. Only at the end
 of a visit does OpenWPM delay the teardown, by 1 to 2 seconds, so that handlers

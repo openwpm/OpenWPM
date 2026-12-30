@@ -35,8 +35,9 @@ as it does not depend on knowing in advance what a page might look at.
        identity and stacks, cross-realm ``toString``, frame-creation members
      - ``test_stealth.py::TestStealthNativeParity::test_section_matches_uninstrumented``
        (sections ``hooks``, ``ctor``, ``construct``, ``errors``,
-       ``serialization``, ``xrealm``, ``realm``, ``framehooks``: clean ==
-       stealth, including exact ``toString``, ``length`` and ``name``);
+       ``serialization``, ``xrealm``, ``realm``, ``framehooks``,
+       ``listeners``: clean == stealth, including exact ``toString``,
+       ``length`` and ``name``);
        ``TestStealthErrorDrift`` (error identity, subclasses,
        ``DOMException``, async rejections, stacks)
      -
