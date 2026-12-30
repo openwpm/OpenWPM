@@ -49,7 +49,9 @@ const OFFSCREEN_MEMBERS = {
     OffscreenCanvas: ["getContext", "convertToBlob", "transferToImageBitmap"],
     OffscreenCanvasRenderingContext2D: ["fillText", "measureText", "getImageData"],
 };
+const AUDIO_BUFFER_MEMBERS = ["getChannelData", "copyFromChannel"];
 const DESCRIBED_MEMBERS = {
+    AudioBuffer: AUDIO_BUFFER_MEMBERS,
     ...Object.fromEntries(WEBGL_INTERFACES.map((name) => [name, WEBGL_MEMBERS])),
     ...OFFSCREEN_MEMBERS,
 };
@@ -115,7 +117,7 @@ for (const name of ["wrappedJSObject", "toJSON", "then", "length"]) {
 // ---- ctor: non-instrumented own properties keep their identity ----
 for (const name of ["Navigator", "Screen", "Storage", "HTMLCanvasElement",
     "HTMLElement", "CanvasRenderingContext2D", "RTCPeerConnection",
-    "AudioContext", "OscillatorNode", "Node", "Element", "Document",
+    "AudioContext", "AudioBuffer", "OscillatorNode", "Node", "Element", "Document",
     ...WEBGL_INTERFACES, ...Object.keys(OFFSCREEN_MEMBERS)]) {
     rec("ctor.identity:" + name,
         () => window[name].prototype.constructor === window[name]);
@@ -204,6 +206,13 @@ for (const [name, members] of Object.entries(OFFSCREEN_MEMBERS)) {
         ERROR_CASES[name + "." + member + "_wrong_this"] =
             () => window[name].prototype[member].call({});
     }
+}
+for (const member of AUDIO_BUFFER_MEMBERS) {
+    ERROR_CASES["AudioBuffer." + member + "_wrong_this"] =
+        () => AudioBuffer.prototype[member].call({}, 0);
+    ERROR_CASES["AudioBuffer." + member + "_bad_channel"] =
+        () => new AudioBuffer({ length: 4, sampleRate: 44100 })[member](
+            ...(member === "getChannelData" ? [9] : [new Float32Array(4), 9]));
 }
 for (const [k, fn] of Object.entries(ERROR_CASES)) {
     rec("errors.shape:" + k, () => { fn(); return "nothrow"; });
@@ -301,6 +310,7 @@ const REALM_TARGETS = {
     webgl_getParameter: (w) => w.WebGLRenderingContext.prototype.getParameter,
     webgl2_getParameter: (w) => w.WebGL2RenderingContext.prototype.getParameter,
     convertToBlob: (w) => w.OffscreenCanvas.prototype.convertToBlob,
+    getChannelData: (w) => w.AudioBuffer.prototype.getChannelData,
 };
 function realmOf(label, w) {
     for (const [k, get] of Object.entries(REALM_TARGETS)) {
@@ -327,6 +337,7 @@ const XREALM_TARGETS = {
     webgl_getParameter: (w) => w.WebGLRenderingContext.prototype.getParameter,
     webgl2_getParameter: (w) => w.WebGL2RenderingContext.prototype.getParameter,
     convertToBlob: (w) => w.OffscreenCanvas.prototype.convertToBlob,
+    getChannelData: (w) => w.AudioBuffer.prototype.getChannelData,
 };
 function crossRealm(label, other) {
     for (const [k, get] of Object.entries(XREALM_TARGETS)) {
