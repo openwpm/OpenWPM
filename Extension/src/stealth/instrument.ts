@@ -506,7 +506,7 @@ function getOriginatingScriptContext(getCallStack: boolean) {
 
 type CallContext = ReturnType<typeof getOriginatingScriptContext>;
 
-/** One record. `send` adds the last two. */
+/** One record. `send` adds `ordinal`. */
 interface LogRecord extends CallContext {
   operation: string;
   symbol: string;
@@ -514,7 +514,6 @@ interface LogRecord extends CallContext {
   value: unknown;
   args?: unknown[];
   ordinal?: number;
-  timeStamp?: string;
   /** A "callResult" record follows. */
   awaitsResult?: boolean;
 }
@@ -533,7 +532,7 @@ function deliver(
 
 function send(type: string, msg: LogRecord) {
   msg.ordinal = ordinal++;
-  return notify(type, msg);
+  return getHost().send(type, msg);
 }
 
 // For gets, sets, etc. on a single value
@@ -810,11 +809,6 @@ function getObjectProperties(
     propertyList.object = pageObjectAt(propertyList.depth);
   });
   return propertiesToInstrument;
-}
-
-function notify(type: string, content: LogRecord) {
-  content.timeStamp = new Date().toISOString();
-  return getHost().send(type, content);
 }
 
 function filterPropertiesPerDepth<T>(
