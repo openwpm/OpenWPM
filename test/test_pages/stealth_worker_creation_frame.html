@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>OpenWPM Stealth worker creation probe: frame</title>
+    <script>
+        if (location.search === "?csp") {
+            const meta = document.createElement("meta");
+            meta.httpEquiv = "Content-Security-Policy";
+            meta.content = "worker-src 'none'";
+            document.head.appendChild(meta);
+        }
+        const worker = new Worker("stealth_worker_creation.js" + location.search);
+        worker.onmessage = (e) => parent.postMessage(e.data, "*");
+        worker.onerror = () => parent.postMessage("error event", "*");
+    </script>
+</head>
+</html>

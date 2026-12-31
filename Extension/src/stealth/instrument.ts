@@ -424,20 +424,21 @@ function getPathToDomElement(element: PathNode): string | undefined {
 const URL_START =
   /@(https?|blob|data|javascript|about|file|moz-extension|resource|chrome):/;
 
+/** The context of a record without a caller, or after an error. */
+const EMPTY_CONTEXT = {
+  scriptUrl: "",
+  scriptLine: "",
+  scriptCol: "",
+  funcName: "",
+  scriptLocEval: "",
+  callStack: "",
+};
+
 function getOriginatingScriptContext(getCallStack: boolean) {
   const trace = getStackTrace().trim().split("\n");
   const traceStart = getBeginOfScriptCalls(trace);
-  // return a context object even if there is an error
-  const empty_context = {
-    scriptUrl: "",
-    scriptLine: "",
-    scriptCol: "",
-    funcName: "",
-    scriptLocEval: "",
-    callStack: "",
-  };
   if (trace.length < 4) {
-    return empty_context;
+    return EMPTY_CONTEXT;
   }
 
   if (traceStart === -1) {
@@ -446,11 +447,11 @@ function getOriginatingScriptContext(getCallStack: boolean) {
     // There is no honest page attribution, so emit a blank context rather
     // than guessing a fixed offset — guessing would slice extension frames
     // into the recorded call_stack and re-leak moz-extension:// URLs.
-    return empty_context;
+    return EMPTY_CONTEXT;
   }
   const callSite: string | null = trace[traceStart];
   if (!callSite) {
-    return empty_context;
+    return EMPTY_CONTEXT;
   }
   /*
    * Stack frame format is simply: FUNC_NAME@FILENAME:LINE_NO:COLUMN_NO
@@ -471,7 +472,7 @@ function getOriginatingScriptContext(getCallStack: boolean) {
     const beforeUrl = location.search(URL_START);
     const at = beforeUrl === -1 ? location.indexOf("@") : beforeUrl;
     if (at === -1) {
-      return empty_context;
+      return EMPTY_CONTEXT;
     }
     const funcName = location.slice(0, at);
     const scriptFileName = location.slice(at + 1);
@@ -503,7 +504,7 @@ function getOriginatingScriptContext(getCallStack: boolean) {
     return callContext;
   } catch (e) {
     getHost().reportError("Error parsing the script context", e);
-    return empty_context;
+    return EMPTY_CONTEXT;
   }
 }
 
@@ -1460,11 +1461,85 @@ function pageObjectsOf(
   };
 }
 
+/**
+ * ``new Worker`` is recorded from the actor's report, not by a wrapper. Returns
+ * the entry without that ``constructor``, or null if it asks for nothing else.
+ */
+function observeWorkerCreation(item: SettingsObjects): SettingsObjects | null {
+  if (item.object !== "Worker") {
+    return item;
+  }
+  const { propertiesToInstrument, excludedProperties } = item.logSettings;
+  const groups = propertiesToInstrument.map((entry) =>
+    typeof entry === "string" ? { depth: 0, propertyNames: [entry] } : entry,
+  );
+  const isCreation = (depth: number, name: string) =>
+    depth === 0 && name === "constructor";
+  if (
+    !groups.some(({ depth, propertyNames }) =>
+      propertyNames.some((name) => isCreation(depth, name)),
+    )
+  ) {
+    return item;
+  }
+  if (!excludedProperties.includes("constructor")) {
+    getHost().onWorker((url, name, nested) => {
+      try {
+        logCall(
+          item.instrumentedName,
+          name ? [url, { name }] : [url],
+          // A nested worker's caller is on its parent's thread.
+          nested
+            ? EMPTY_CONTEXT
+            : getOriginatingScriptContext(
+                Boolean(item.logSettings.logCallStack),
+              ),
+          false,
+          () => null,
+          false,
+        );
+      } catch {
+        // never surface instrumentation failures
+      }
+    });
+  }
+  const rest = groups
+    .map(({ depth, propertyNames }) => ({
+      depth,
+      propertyNames: propertyNames.filter((name) => !isCreation(depth, name)),
+    }))
+    .filter(({ propertyNames }) => propertyNames.length);
+  const { nonExistingPropertiesToInstrument, overwrittenProperties } =
+    item.logSettings;
+  if (
+    !rest.length &&
+    !nonExistingPropertiesToInstrument.length &&
+    !overwrittenProperties?.length
+  ) {
+    return null;
+  }
+  return {
+    ...item,
+    logSettings: {
+      ...item.logSettings,
+      // Not [], which means every member.
+      propertiesToInstrument: rest.length
+        ? rest
+        : [{ depth: 0, propertyNames: [] }],
+    },
+  };
+}
+
 function startInstrument(context: PageWindow) {
   pageGlobal = context.wrappedJSObject;
   realmWindow = context;
   realmGlobal = context.Object;
-  for (const item of resolveInstrumentationSettings()) {
+  for (const entry of resolveInstrumentationSettings()) {
+    // Before the interface is resolved, which the page could see.
+    const item = observeWorkerCreation(entry);
+    if (!item) {
+      continue;
+    }
     const pageObjectAt = pageObjectsOf(context, item);
     // retrieve Object properties along the chain
     let propertyCollection;

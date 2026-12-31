@@ -18,6 +18,9 @@ declare const openwpmSettings: string;
 declare const openwpmPin: (original: unknown) => unknown;
 declare const openwpmIsPinnerError: (error: unknown) => boolean;
 declare const openwpmIsProxy: (value: object) => boolean;
+declare const openwpmOnWorker: (
+  record: (url: string, name: string, nested: boolean) => void,
+) => void;
 
 function reportError(message: string, error?: unknown): void {
   try {
@@ -58,6 +61,7 @@ setHost({
   isProxy: (value: object) => openwpmIsProxy(value),
   exportFunction: (func: any, targetScope: any, options: any) =>
     (globalThis as any).exportFunction(func, targetScope, options),
+  onWorker: (record) => openwpmOnWorker(record),
   settings: () => settings,
   // The instrument's own frames come from resource://openwpm/.
   ownFramePrefixes: () => ["moz-extension://", "resource://openwpm/"],

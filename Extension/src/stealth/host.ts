@@ -30,6 +30,9 @@ export interface StealthHost {
   /** The sandbox's ``exportFunction``. */
   exportFunction(func: any, targetScope: any, options: any): any;
 
+  /** Calls ``record`` for each dedicated worker this window creates. */
+  onWorker(record: (url: string, name: string, nested: boolean) => void): void;
+
   /** The study's instrumentation surface, if it configured one. */
   settings(): StealthJSInstrumentSettings | undefined;
 

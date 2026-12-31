@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>OpenWPM Stealth worker creation: back</title></head>
+<body>
+<script>
+addEventListener("pageshow", (e) => {
+    if (e.persisted) document.title = "restored";
+});
+const worker = new Worker("stealth_worker_creation.js?nested");
+worker.onmessage = () => (document.title = "ready");
+</script>
+</body>
+</html>

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>OpenWPM Stealth worker creation probe</title>
+</head>
+<body>
+<div id="results"></div>
+<script>
+/* Compared with a pristine Firefox and against the recorded rows
+ * (TestStealthWorkerCreation). */
+(async () => {
+    const R = {};
+    const script = "stealth_worker_creation.js";
+    async function outcome(key, create) {
+        try {
+            const worker = create();
+            R[key] = await new Promise((resolve) => {
+                worker.onmessage = (e) => resolve(String(e.data));
+                worker.onerror = () => resolve("error event");
+            });
+        } catch (e) {
+            R[key] = [e.constructor.name, e.name].join("|");
+        }
+    }
+    function frame(url) {
+        return new Promise((resolve) => {
+            const f = document.createElement("iframe");
+            window.addEventListener("message", (e) => {
+                if (e.source === f.contentWindow) resolve(e.data);
+            });
+            f.src = url;
+            document.body.appendChild(f);
+        });
+    }
+    R.shape = [Worker.name, Worker.length, String(Worker),
+        Reflect.ownKeys(Worker).join(), Worker.prototype.constructor === Worker].join("|");
+    class Sub extends Worker {}
+    await outcome("classic", () => new Worker(script + "?classic", { name: "named" }));
+    await outcome("blob", () => new Worker(URL.createObjectURL(
+        new Blob(["postMessage('blob')"], { type: "text/javascript" }))));
+    await outcome("module", () => new Worker(script + "?module", { type: "module" }));
+    await outcome("subclass", () => new Sub(script + "?subclass"));
+    await outcome("nested", () => new Worker(script + "?nested"));
+    await outcome("bad_url", () => new Worker("http://["));
+    R.cross_site = await frame(location.protocol + "//127.0.0.1:" + location.port +
+        "/test_pages/stealth_worker_creation_frame.html?xsite");
+    R.csp = await frame("stealth_worker_creation_frame.html?csp");
+    // Not recorded; its script request is.
+    await new Promise((resolve) => {
+        const shared = new SharedWorker(script + "?shared");
+        shared.port.onmessage = resolve;
+    });
+    document.getElementById("results").setAttribute("data-results", JSON.stringify(R));
+})();
+</script>
+</body>
+</html>

@@ -25,6 +25,7 @@ const ROOT_PREF = "extensions.openwpm.rootURI";
 const SETTINGS_KEY = "openwpm-stealth-settings";
 const ROOT_KEY = "openwpm-root-uri";
 const RECORD_MESSAGE = "openwpm-stealth-record";
+const SHUTDOWN_MESSAGE = "openwpm-stealth-shutdown";
 
 let BOOTSTRAP_URL = null;
 
@@ -366,6 +367,7 @@ this.stealthInstrument = class extends ExtensionAPI {
 
   onShutdown() {
     ChromeUtils.unregisterWindowActor(ACTOR_NAME);
+    Services.ppmm.broadcastAsyncMessage(SHUTDOWN_MESSAGE);
     if (BOOTSTRAP_URL) {
       Services.ppmm.removeDelayedProcessScript(BOOTSTRAP_URL);
     }
