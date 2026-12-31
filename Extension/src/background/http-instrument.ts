@@ -442,7 +442,7 @@ export class HttpInstrument {
       }
       const respBody = await responseBodyListener.getResponseBody();
       const contentHash = await responseBodyListener.getContentHash();
-      this.dataReceiver.saveContent(respBody, escapeString(contentHash));
+      await this.dataReceiver.saveContent(respBody, escapeString(contentHash));
       update.content_hash = contentHash;
       this.dataReceiver.saveRecord("http_responses", update, visitId);
     } catch (err) {
