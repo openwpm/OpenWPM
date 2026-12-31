@@ -22,6 +22,7 @@ function host_url(a, b) { canvas.toDataURL("image/png", a, b); }
 function host_no_budget(plugins) { canvas.toDataURL("image/png", Array(126).fill(0), plugins); }
 function host_low_budget(plugins) { canvas.toDataURL("image/png", Array(123).fill(0), plugins); }
 function host_invented(object) { canvas.toDataURL("image/png", object); }
+function host_trusted(url) { canvas.toDataURL("image/png", url); }
 
 async function probe() {
     const pc = new RTCPeerConnection();
@@ -54,7 +55,12 @@ async function probe() {
     }
     accessor(URL.prototype, Symbol.toStringTag);
 
+    const trusted = trustedTypes.createPolicy("probe", { createScriptURL: (s) => s })
+        .createScriptURL("trusted.js");
+    [TrustedScriptURL.prototype, trusted].forEach((o) => method(o, "toString"));
+
     host_url(url, subclassed);
+    host_trusted(trusted);
     host_description(pc);
     host_plugins();
     host_no_budget(navigator.plugins);

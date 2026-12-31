@@ -1464,7 +1464,7 @@ def test_stealth_top_level_url_after_a_cross_site_navigation(
 
 @pytest.mark.usefixtures("xpi", "server")
 class TestStealthHostObjects:
-    """The contents of an RTCSessionDescription or PluginArray are recorded
+    """The contents of host objects such as PluginArray are recorded
     without running page code."""
 
     @pytest.fixture(scope="class")
@@ -1479,7 +1479,7 @@ class TestStealthHostObjects:
             "WHERE func_name LIKE 'host_%'",
             as_tuple=True,
         )
-        assert len({r[0] for r in rows}) == len(rows) == 6, rows
+        assert len({r[0] for r in rows}) == len(rows) == 7, rows
         return results, {name: (value, args) for name, value, args in rows}
 
     def test_no_page_code_runs(self, run: Tuple[Dict, Dict]) -> None:
@@ -1492,6 +1492,10 @@ class TestStealthHostObjects:
             {"href": "https://example.com/a/x.js?q#f"},
             {"href": "https://example.com/sub"},
         ]
+
+    def test_trusted_script_url(self, run: Tuple[Dict, Dict]) -> None:
+        args = json.loads(run[1]["host_trusted"][1])
+        assert json.loads(args[1]) == {"href": "trusted.js"}
 
     def test_session_description(self, run: Tuple[Dict, Dict]) -> None:
         results, rows = run
