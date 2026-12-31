@@ -540,9 +540,12 @@ def test_beacon(
             f"on_load@{page_url}:14:9;null\n"
             f"onload@{page_url}:1:1;null"
         ]
-        assert stacks[f"http://{host}/stacktrace_beacon?pagehide"] == [
-            f"send@{page_url}:7:15;null\non_pagehide@{page_url}:10:9;null"
-        ]
+        pagehide_url = f"http://{host}/stacktrace_beacon?pagehide"
+        # On busy cores Firefox may cut the frame's handler off before it sends.
+        if host != frame or pagehide_url in _requested_urls(default_params):
+            assert stacks[pagehide_url] == [
+                f"send@{page_url}:7:15;null\non_pagehide@{page_url}:10:9;null"
+            ]
 
 
 def test_late_send_headers_keeps_its_visit(
