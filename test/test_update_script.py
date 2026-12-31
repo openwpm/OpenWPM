@@ -403,3 +403,17 @@ def test_query_conda_versions_parses_subprocess_output(update_module, monkeypatc
         "openwpm",
         "--json",
     ]
+
+
+def test_check_firefox_prefs_probes_a_fresh_install(update_module, monkeypatch):
+    """firefox-bin/ still holds the release from before the bump."""
+    installs, probes = [], []
+    monkeypatch.setattr(update_module, "run", lambda *cmd, cwd: installs.append(cwd))
+    monkeypatch.setattr(update_module, "conda_run", lambda *cmd: probes.append(cmd))
+
+    update_module.check_firefox_prefs()
+
+    [dest], [(_, script, binary)] = installs, probes
+    assert Path(script).is_file()
+    assert Path(binary).is_relative_to(dest)
+    assert not dest.is_relative_to(update_module.ROOT)

@@ -8,6 +8,7 @@ Steps
 4. Update Extension npm dependencies to latest, resolving peer dep conflicts
 5. Rebuild the extension
 6. Check hg.mozilla.org for a newer Firefox and update install-firefox.sh if found
+7. Warn about default prefs that the pinned Firefox does not know
 
 Run from the project root:
     python scripts/update.py
@@ -17,6 +18,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import tomlkit
@@ -414,6 +416,19 @@ def bump_version_if_behind() -> None:
     version_file.write_text(target + "\n")
 
 
+def check_firefox_prefs() -> None:
+    print("\n=== Checking the default prefs against the pinned Firefox ===")
+    # firefox-bin/ still holds the previous release.
+    with tempfile.TemporaryDirectory() as tmp:
+        run(str(SCRIPTS / "install-firefox.sh"), cwd=Path(tmp))
+        binary = (
+            "Nightly.app/Contents/MacOS/firefox"
+            if sys.platform == "darwin"
+            else "firefox-bin/firefox-bin"
+        )
+        conda_run("python", str(SCRIPTS / "unknown_prefs.py"), str(Path(tmp, binary)))
+
+
 def main() -> None:
     # Repin the conda environment from unpinned sources
     run("./repin.sh", cwd=SCRIPTS)
@@ -442,6 +457,8 @@ def main() -> None:
     import firefox_version
 
     firefox_version.update_if_needed()
+
+    check_firefox_prefs()
 
 
 if __name__ == "__main__":
