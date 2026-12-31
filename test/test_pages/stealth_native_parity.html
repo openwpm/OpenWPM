@@ -448,6 +448,18 @@ function finish() {
     R["globals.at_first_script"] = GLOBAL_NAMES_AT_FIRST_SCRIPT.join(",");
     document.getElementById("results").setAttribute("data-results", JSON.stringify(R));
 }
+for (const host of ["openwpm", "no-such-host"]) {
+    for (const name of ["Worker", "SharedWorker"]) {
+        rec("resource." + name + ":" + host, () => {
+            try {
+                new window[name]("resource://" + host + "/x.js");
+                return "constructed";
+            } catch (e) {
+                return e.name + ": " + e.message;
+            }
+        });
+    }
+}
 document.addEventListener("DOMContentLoaded", () => {
     const a = document.createElement("iframe");
     anchor.appendChild(a);

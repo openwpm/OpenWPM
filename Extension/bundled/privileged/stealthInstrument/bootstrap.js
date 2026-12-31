@@ -13,8 +13,9 @@
  * alive at install time cannot read the XPI at all, not even this script.
  *
  * The `setSubstitution` repeats the parent's, which already reaches every
- * process; harmless. The root URI is read from `sharedData`, which a process
- * receives at launch, with the pref the parent also sets as the fallback.
+ * process; harmless. The host name and root URI are read from `sharedData`,
+ * which a process receives at launch; for the root URI, the pref the parent also
+ * sets is the fallback.
  */
 
 "use strict";
@@ -22,6 +23,7 @@
 (function () {
   const ROOT_PREF = "extensions.openwpm.rootURI";
   const ROOT_KEY = "openwpm-root-uri";
+  const HOST_KEY = "openwpm-resource-host";
 
   try {
     // A pref set at runtime in the parent does not reliably reach a content
@@ -31,13 +33,14 @@
       shared?.sharedData?.get(ROOT_KEY) ||
       Services.prefs.getStringPref(ROOT_PREF, "");
     if (root) {
+      const host = shared.sharedData.get(HOST_KEY);
       Services.io
         .getProtocolHandler("resource")
         .QueryInterface(Ci.nsIResProtocolHandler)
-        .setSubstitution("openwpm", Services.io.newURI(root));
+        .setSubstitution(host, Services.io.newURI(root));
       // Starts compiling the realm script now, not at the first page.
       ChromeUtils.importESModule(
-        "resource://openwpm/privileged/stealthInstrument/OpenWPMStealthChild.sys.mjs",
+        `resource://${host}/privileged/stealthInstrument/OpenWPMStealthChild.sys.mjs`,
       );
     }
     if (
@@ -51,6 +54,6 @@
       );
     }
   } catch (error) {
-    console.error("OpenWPM: failed to register resource://openwpm/", error);
+    console.error("OpenWPM: failed to register the resource: host", error);
   }
 })();

@@ -172,11 +172,9 @@ integrity_typed_array_arg();
 
 // Script URLs and function names that mention an extension scheme are still
 // page frames.
-for (const [tag, u] of [["mozext", "moz-extension://abcdef/x.js"], ["resource", "resource://openwpm/x.js"]]) {
-    const s = document.createElement("script");
-    s.src = "stealth_attribution_tracker.js?tag=" + tag + "&u=" + u;
-    document.body.appendChild(s);
-}
+const tracker = document.createElement("script");
+tracker.src = "stealth_attribution_tracker.js?tag=mozext&u=moz-extension://abcdef/x.js";
+document.body.appendChild(tracker);
 const named = { ["integrity_named@moz-extension://abcdef/x.js"]() { localStorage.getItem("integrity_named"); } };
 named["integrity_named@moz-extension://abcdef/x.js"]();
 

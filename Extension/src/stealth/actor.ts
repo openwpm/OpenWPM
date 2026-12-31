@@ -15,6 +15,7 @@ import { StealthJSInstrumentSettings } from "../types/stealth_js_instrument_sett
 declare const openwpmSend: (type: string, payload: string) => number;
 declare const openwpmReportError: (message: string, error?: unknown) => void;
 declare const openwpmSettings: string;
+declare const openwpmResourceRoot: string;
 declare const openwpmPin: (original: unknown) => unknown;
 declare const openwpmIsPinnerError: (error: unknown) => boolean;
 declare const openwpmIsProxy: (value: object) => boolean;
@@ -59,8 +60,8 @@ setHost({
   exportFunction: (func: any, targetScope: any, options: any) =>
     (globalThis as any).exportFunction(func, targetScope, options),
   settings: () => settings,
-  // The instrument's own frames come from resource://openwpm/.
-  ownFramePrefixes: () => ["moz-extension://", "resource://openwpm/"],
+  // The instrument's own frames come from the resource: root.
+  ownFramePrefixes: () => ["moz-extension://", openwpmResourceRoot],
 });
 
 try {
