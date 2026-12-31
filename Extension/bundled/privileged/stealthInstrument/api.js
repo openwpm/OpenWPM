@@ -264,7 +264,7 @@ async function enable(context, settings) {
       // including the uncommitted initial about:blank that content
       // scripts skip.
       observers: ["content-document-global-created"],
-      // With free cores, also saves most beacons sent from a closing frame's handler.
+      // Also saves many beacons sent from a closing frame's handler.
       events: { pagehide: { capture: true, createActor: false } },
     },
     allFrames: true,
@@ -334,6 +334,7 @@ this.stealthInstrument = class extends ExtensionAPI {
                 return;
               }
               const callKey = payload.awaitsResult && `${pid}:${data.callId}`;
+              payload.timeStamp = data.timeStamp;
               fire.async({ type: data.type, data: payload, sender, callKey });
             };
             // Under geckodriver the browser quits once a content process

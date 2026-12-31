@@ -150,6 +150,9 @@ export class OpenWPMStealthChild extends JSWindowActorChild {
             type,
             payload,
             callId,
+            // Not taken in the page's realm: a process's first clock read
+            // there is slow enough to cost a closing frame's beacons.
+            timeStamp: new Date().toISOString(),
             browsingContextId: realm.browsingContextId,
             topBrowsingContextId: realm.topBrowsingContextId,
             topInnerWindowId: realm.topInnerWindowId,

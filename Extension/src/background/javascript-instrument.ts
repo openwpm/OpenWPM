@@ -13,8 +13,8 @@ import {
 
 /**
  * Message forwarded from the content script to the background page for each
- * instrumented call/value observation. The content script formats `timeStamp`
- * before forwarding, so it is always present here.
+ * instrumented call/value observation. Its sender sets `timeStamp`, so it is
+ * always present here.
  */
 interface JsInstrumentationMessage {
   namespace?: string;

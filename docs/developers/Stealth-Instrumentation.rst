@@ -363,24 +363,21 @@ A beacon sent from ``pagehide`` while the document's process shuts down (a
 closed tab or popup, a removed or cross-process-navigated frame) can be lost,
 also in an uninstrumented Firefox: Firefox stops the handler at its next
 interrupt check. Through a JavaScript wrapper that check can come before the
-native, so a wrapped member called in such a handler can cost the beacon. On a
-machine with free cores the stealth actor's own ``pagehide`` listener prevents
-most of that loss, and without it nearly all beacons behind such a call are
-lost; on busy cores little of that remains. The default
-wraps ``addEventListener``: with free cores, closing frames and popups whose
-handler called it first delivered 217 of 240 beacons (uninstrumented: 240), and
-on busy cores a removed frame's handler that registers on a canvas delivered 29
-of 60 (60 without the wrapper). ``sendBeacon`` is not wrapped by the
-default, because wrapping it can drop further beacons, which the site can
-notice. Only at the end
-of a visit does OpenWPM delay the teardown, by 1 to 2 seconds, so that handlers
-of the pages and popups still open can finish. Instead of wrapping it,
-enable ``http_instrument`` to record the beacon request including its body
-(resource type ``beacon``), and ``callstack_instrument`` for its JavaScript
-origin, captured at the network level without a wrapper. To wrap it anyway, list
-``sendBeacon`` in a custom surface and accept the loss. Validation warns when a
-custom surface wraps it, and the settings migrator reports it as untranslated,
-both with the reason in ``STEALTH_UNWRAPPED_MEMBERS``
+native, so a wrapped member called in such a handler can cost the beacon. The
+stealth actor's own ``pagehide`` listener prevents much of that loss. On two
+busy cores, removed frames whose handler first read ``navigator.userAgent`` or
+registered on a canvas delivered 54 to 58 of 60 beacons (without the listener:
+46 and 47; uninstrumented: 59). ``sendBeacon`` is not wrapped by the default,
+because wrapping it can drop further beacons, which the site can notice. Only
+at the end of a visit does OpenWPM delay the teardown, by 1 to 2 seconds, so
+that handlers of the pages and popups still open can finish. Instead of
+wrapping it, enable ``http_instrument`` to record the beacon request including
+its body (resource type ``beacon``), and ``callstack_instrument`` for its
+JavaScript origin, captured at the network level without a wrapper. To wrap it
+anyway, list ``sendBeacon`` in a custom surface and accept the loss. Validation
+warns when a custom surface wraps it, and the settings migrator reports it as
+untranslated, both
+with the reason in ``STEALTH_UNWRAPPED_MEMBERS``
 (``openwpm/js_instrumentation.py``).
 
 .. _stealth-object-naming:
