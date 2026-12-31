@@ -12,6 +12,7 @@
 
 const REALM_SCRIPT = "resource://openwpm/privileged/stealthInstrument/realm.js";
 const RECORD_MESSAGE = "openwpm-stealth-record";
+const SHUTDOWN_MESSAGE = "openwpm-stealth-shutdown";
 const SETTINGS_KEY = "openwpm-stealth-settings";
 const EXTENSION_ID = "openwpm@mozilla.org";
 /**
@@ -55,6 +56,63 @@ ChromeUtils.compileScript(REALM_SCRIPT)
   .catch((error) =>
     console.error("OpenWPM: could not compile " + REALM_SCRIPT, error),
   );
+
+/**
+ * Window global, keyed like `seen`, to its realm's recorder of new workers and
+ * the ids (random UUIDs) of those reported: a page leaving the back/forward
+ * cache registers its live workers again. Only instrumented content windows are
+ * in it, so workers of the browser and of extensions' own documents are not
+ * recorded.
+ */
+const workerRecorders = new WeakMap();
+let workerListener = null;
+
+/**
+ * Observes dedicated workers through the worker debugger manager, which leaves
+ * nothing in the page. `onRegister` runs inside `new Worker()`, with the
+ * caller's frames still on the stack -- except for a nested worker, which is
+ * registered for its top window while its parent's thread waits; whatever is on
+ * the stack then (a synchronous XHR or `alert` spins the loop) is unrelated.
+ * SharedWorkers are registered in their own process, without a window or a
+ * caller.
+ */
+function recordWorkers(global, record) {
+  // The first entry that lists the constructor wins, as for other members.
+  if (!workerRecorders.has(global)) {
+    workerRecorders.set(global, { record, reported: new Set() });
+  }
+  if (workerListener) {
+    return;
+  }
+  const manager = Cc[
+    "@mozilla.org/dom/workers/workerdebuggermanager;1"
+  ].getService(Ci.nsIWorkerDebuggerManager);
+  workerListener = {
+    onRegister(dbg) {
+      try {
+        if (dbg.type !== Ci.nsIWorkerDebugger.TYPE_DEDICATED || dbg.isChrome) {
+          return;
+        }
+        const win = dbg.window;
+        const state = win && workerRecorders.get(win.Object);
+        if (state && !state.reported.has(dbg.id)) {
+          state.reported.add(dbg.id);
+          state.record(dbg.url, dbg.name, Boolean(dbg.parent));
+        }
+      } catch (error) {
+        console.error("OpenWPM: could not record a worker", error);
+      }
+    },
+    onUnregister() {},
+  };
+  manager.addListener(workerListener);
+  const stop = () => {
+    Services.cpmm.removeMessageListener(SHUTDOWN_MESSAGE, stop);
+    manager.removeListener(workerListener);
+    workerListener = null;
+  };
+  Services.cpmm.addMessageListener(SHUTDOWN_MESSAGE, stop);
+}
 
 export class OpenWPMStealthChild extends JSWindowActorChild {
   #realm = null;
@@ -166,6 +224,12 @@ export class OpenWPMStealthChild extends JSWindowActorChild {
       },
       sandbox,
       { defineAs: "openwpmSend" },
+    );
+
+    Cu.exportFunction(
+      (record) => recordWorkers(realm.global, record),
+      sandbox,
+      { defineAs: "openwpmOnWorker", allowCrossOriginArguments: true },
     );
 
     Cu.exportFunction(

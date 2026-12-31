@@ -377,6 +377,23 @@ export const jsInstrumentationSettings: StealthJSInstrumentSettings = [
     },
   },
 
+  // Dedicated worker creation. `constructor` is not wrapped: the actor sees
+  // new workers from outside the page.
+  {
+    object: "Worker",
+    instrumentedName: "Worker",
+    depth: 0,
+    logSettings: {
+      propertiesToInstrument: ["constructor"],
+      nonExistingPropertiesToInstrument: [],
+      excludedProperties: [],
+      overwrittenProperties: [],
+      logCallStack: false,
+      logFunctionsAsStrings: false,
+      logFunctionGets: false,
+    },
+  },
+
   // Records which script becomes a service worker, not what it does there.
   {
     object: "ServiceWorkerContainer",

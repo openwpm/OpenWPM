@@ -262,9 +262,8 @@ as CanvasBlocker.
   ``Worklet.addModule`` records the URL as passed, not the code: a ``blob:``
   worklet gives only the blob address. Constructors cannot be wrapped, so a
   ``FontFace.load`` row does not name the font; ``FontFace.family`` rows do, for
-  the faces a script reads it from. Of workers, only
-  ``ServiceWorkerContainer.register`` is recorded; ``new Worker`` and
-  ``new SharedWorker`` are not.
+  the faces a script reads it from. Of workers, only their
+  creation is recorded (:ref:`stealth-worker-creation`).
   Fingerprinting counts are lower bounds
   (`#1245 <https://github.com/openwpm/OpenWPM/issues/1245>`_).
   ``navigator.webdriver`` is not exposed in workers.
@@ -311,6 +310,8 @@ Sprite-heavy pages on an ``OffscreenCanvas`` slow down as with a normal canvas
 (4,500 instrumented operations per frame: 59 to 20 fps).
 An ``addEventListener`` call costs about 3 to 5 µs (native: 0.2 to 1.4), a
 recorded one 32 to 88 µs, or 9 to 12 µs past the 500-row limit.
+
+A ``new Worker`` takes about 0.4 ms recorded against 0.2 (mean of 200).
 
 A ``FontFaceSet.check`` call costs about 65 to 75 µs recorded and 14 µs past the
 500-row limit (native: 2 to 4), so probing 500 fonts takes about 35 ms.
@@ -360,6 +361,33 @@ handed to every content process through ``sharedData``
 uses it when present, else the bundled default. The override that makes
 ``navigator.webdriver`` read ``false`` lives in the default; a custom
 surface that needs it must include it.
+
+.. _stealth-worker-creation:
+
+Worker creation
+~~~~~~~~~~~~~~~
+
+``new Worker`` gives a ``javascript`` row with ``symbol`` ``Worker``,
+``operation`` ``call``, the URL as passed and ``{"name": ...}`` if the worker is
+named, and the caller's script, line and column. It is on through the default
+entry that lists ``constructor`` of ``Worker``; a custom surface records it only
+with such an entry. No wrapper is installed: the actor observes new workers with
+``nsIWorkerDebuggerManager``, so nothing in the page changes except the time a
+call takes.
+
+- The ``type`` and ``credentials`` options are not recorded.
+- A row does not say whether the worker's script then loaded; a blocked (CSP)
+  or missing script gives a row too, a constructor that throws gives none.
+- A worker created by a worker is recorded for the document that owns them, with
+  an empty ``script_url``, line and column: its caller runs on another thread.
+- A call in the ``pagehide`` handler of a closing cross-site frame can be
+  missing.
+- ``new SharedWorker`` is **not** recorded: Firefox registers a shared worker in
+  its own process, without the creating window or its caller. With
+  ``http_instrument``, the request for its script is in ``http_requests``; a
+  ``blob:`` or ``data:`` shared worker makes none.
+- ``ServiceWorkerContainer.register`` is a wrapped method, recorded like any
+  other.
 
 .. _stealth-send-beacon:
 

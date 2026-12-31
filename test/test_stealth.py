@@ -36,6 +36,7 @@ from urllib.parse import quote
 
 import pytest
 from selenium.webdriver import Firefox
+from selenium.webdriver.support.expected_conditions import title_is
 from selenium.webdriver.support.ui import WebDriverWait
 
 from openwpm.command_sequence import CommandSequence
@@ -109,6 +110,10 @@ WEBGL_PAGE = "/stealth_webgl.html"
 AUDIO_READBACK_PAGE = "/stealth_audio_readback.html"
 WORKLET_PAGE = "/stealth_worklet.html"
 SERVICE_WORKER_PAGE = "/stealth_service_worker.html"
+WORKER_CREATION_PAGE = "/stealth_worker_creation.html"
+WORKER_CAP_PAGE = "/stealth_worker_creation_many.html"
+WORKER_BACK_PAGE = "/stealth_worker_creation_back.html"
+WORKER_SETTINGS_PAGE = "/stealth_worker_creation_settings.html"
 AUDIO_PROPERTIES_PAGE = "/stealth_audio_properties.html"
 FONT_PROBE_PAGE = "/stealth_font_probe.html"
 # Provokes errors THROUGH instrumented methods (a native DOMException, a built-in
@@ -2882,6 +2887,190 @@ class TestStealthServiceWorker:
         assert json.loads(args[-1][0]) == {"href": script + "?trusted"}
         assert [r for r, _, _ in rows].count("Object") == 1
         assert len(rows) == 14
+
+
+class LeaveAndReturn(BaseCommand):
+    """Restores the page from the back/forward cache."""
+
+    def __repr__(self) -> str:
+        return "LeaveAndReturn"
+
+    def execute(
+        self,
+        webdriver: Firefox,
+        browser_params: BrowserParams,
+        manager_params: ManagerParamsInternal,
+        extension_socket: ClientSocket,
+    ) -> None:
+        WebDriverWait(webdriver, 10).until(title_is("ready"))
+        webdriver.get("about:blank")
+        webdriver.back()
+        WebDriverWait(webdriver, 10).until(title_is("restored"))
+        time.sleep(1)
+
+
+@pytest.mark.usefixtures("xpi", "server")
+class TestStealthWorkerCreation:
+    """The default surface records creating dedicated workers, from outside
+    the page."""
+
+    def test_recorded_and_native(
+        self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls
+    ) -> None:
+        url = _page_url(server, WORKER_CREATION_PAGE)
+        clean = _collect_results(
+            _uninstrumented_params(tmp_path_factory.mktemp("worker_clean")), url
+        )
+        data_dir = tmp_path_factory.mktemp("worker_stealth")
+        params = _stealth_params(data_dir)
+        params[1][0].http_instrument = True
+        stealth = _collect_results(params, url)
+        assert clean and stealth == clean
+        assert clean["classic"] == "?classic"
+        assert clean["nested"] == "nested ?inner"
+        assert clean["cross_site"] == "?xsite"
+        assert clean["csp"] == "error event"
+
+        db = data_dir / "crawl-data.sqlite"
+        rows = db_utils.query_db(
+            db,
+            "SELECT operation, arguments, script_url, script_line, document_url, "
+            "top_level_url, visit_id FROM javascript WHERE symbol = 'Worker' "
+            "ORDER BY id",
+            as_tuple=True,
+        )
+        assert {row[0] for row in rows} == {"call"}
+        assert len({row[6] for row in rows}) == 1
+        assert {row[5] for row in rows} == {url}
+        by_url = {json.loads(row[1])[0]: row for row in rows}
+        script = "stealth_worker_creation.js"
+        blob = next(u for u in by_url if u.startswith("blob:"))
+        assert sorted(by_url) == sorted(
+            [blob]
+            + [
+                f"{script}?{query}"
+                for query in (
+                    "classic",
+                    "module",
+                    "subclass",
+                    "nested",
+                    "inner",
+                    "xsite",
+                    "csp",
+                )
+            ]
+        )
+        assert len(rows) == len(by_url)
+        classic = by_url[f"{script}?classic"]
+        assert json.loads(json.loads(classic[1])[1]) == {"name": "named"}
+        assert (classic[2], classic[4]) == (url, url)
+        assert int(classic[3]) > 0
+        # A nested worker's caller runs on another thread.
+        inner = by_url[f"{script}?inner"]
+        assert (inner[2], inner[4]) == ("", url)
+        frame = by_url[f"{script}?xsite"]
+        assert "127.0.0.1" in frame[2] and frame[2] == frame[4]
+        assert by_url[f"{script}?csp"][4].endswith("frame.html?csp")
+
+        # Of SharedWorker, which gives no row.
+        requests = db_utils.query_db(
+            db,
+            "SELECT visit_id FROM http_requests WHERE url LIKE ?",
+            (f"%{script}?shared",),
+            as_tuple=True,
+        )
+        assert [tuple(r) for r in requests] == [(rows[0][6],)]
+
+    def test_no_row_on_return_to_the_page(
+        self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls
+    ) -> None:
+        manager_params, browser_params = _stealth_params(
+            tmp_path_factory.mktemp("worker_back")
+        )
+        db = manager_params.data_directory / "crawl-data.sqlite"
+        manager = TaskManager(
+            manager_params, browser_params, SQLiteStorageProvider(db), None
+        )
+        sequence = CommandSequence(_page_url(server, WORKER_BACK_PAGE))
+        sequence.get()
+        sequence.append_command(LeaveAndReturn())
+        manager.execute_command_sequence(sequence)
+        manager.close()
+
+        history = db_utils.query_db(db, "SELECT command_status FROM crawl_history")
+        assert {status for status, in history} == {"ok"}
+        rows = db_utils.query_db(
+            db, "SELECT arguments FROM javascript WHERE symbol = 'Worker'"
+        )
+        assert sorted(json.loads(args)[0] for args, in rows) == [
+            "stealth_worker_creation.js?inner",
+            "stealth_worker_creation.js?nested",
+        ]
+
+    def test_row_cap(
+        self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls
+    ) -> None:
+        db_path = _run_page(
+            _stealth_params(tmp_path_factory.mktemp("worker_cap")),
+            _page_url(server, WORKER_CAP_PAGE),
+        )
+        rows = db_utils.query_db(
+            db_path, "SELECT COUNT(*) FROM javascript WHERE symbol = 'Worker'"
+        )
+        assert rows[0][0] == 500
+
+    def test_custom_entries(
+        self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls
+    ) -> None:
+        """The first entry listing ``constructor``, in either form, records
+        creation; the rest of such an entry applies as usual."""
+
+        def entry(name: str, **settings: object) -> Dict:
+            return {
+                "object": "Worker",
+                "instrumentedName": name,
+                "logSettings": _log_settings(**settings),
+            }
+
+        params = _stealth_params(tmp_path_factory.mktemp("worker_custom"))
+        params[1][0].stealth_js_instrument_settings = [
+            entry(
+                "first",
+                propertiesToInstrument=[{"depth": 0, "propertyNames": ["constructor"]}],
+                nonExistingPropertiesToInstrument=["decoy"],
+            ),
+            entry(
+                "second",
+                propertiesToInstrument=["constructor"],
+                overwrittenProperties=[{"key": "onerror", "value": "x"}],
+            ),
+        ]
+        db_path = _run_page(params, _page_url(server, WORKER_SETTINGS_PAGE))
+        rows = db_utils.query_db(
+            db_path, "SELECT symbol, operation FROM javascript", as_tuple=True
+        )
+        assert sorted(tuple(row) for row in rows) == [
+            ("first", "call"),
+            ("first.decoy", "get"),
+            ("second.onerror", "get"),
+        ]
+
+    def test_switched_off(
+        self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls
+    ) -> None:
+        params = _stealth_params(tmp_path_factory.mktemp("worker_off"))
+        params[1][0].stealth_js_instrument_settings = [
+            {
+                "object": "Navigator",
+                "instrumentedName": "window.navigator",
+                "logSettings": _log_settings(propertiesToInstrument=["userAgent"]),
+            }
+        ]
+        db_path = _run_page(params, _page_url(server, WORKER_CAP_PAGE))
+        rows = db_utils.query_db(
+            db_path, "SELECT COUNT(*) FROM javascript WHERE symbol = 'Worker'"
+        )
+        assert rows[0][0] == 0
 
 
 @pytest.mark.usefixtures("xpi", "server")
