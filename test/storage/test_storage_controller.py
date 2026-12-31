@@ -1406,7 +1406,7 @@ def test_disconnect_within_a_message(tmp_path: Path) -> None:
 
     broken.close()
     browser.close()
-    handle.shutdown()
+    assert handle.shutdown() == 0
     assert sorted(handle.get_new_completed_visits()) == [(1, True), (3, False)]
 
 
@@ -1420,5 +1420,5 @@ def test_unreadable_client_name_closes_the_connection(tmp_path: Path) -> None:
     browser = connect(handle, "Browser-1")
     visit(browser, 1)
     browser.close()
-    handle.shutdown()
+    assert handle.shutdown() == 0
     assert handle.get_new_completed_visits() == [(1, True)]
