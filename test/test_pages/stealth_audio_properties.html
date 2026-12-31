@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>OpenWPM Stealth audio property probe</title>
+</head>
+<body>
+<div id="results"></div>
+<script>
+/* Compared with a pristine Firefox and against the recorded rows
+ * (TestStealthAudioProperties). */
+const audio = new OfflineAudioContext(1, 128, 44100);
+const compressor = audio.createDynamicsCompressor();
+const filter = audio.createBiquadFilter();
+const destination = audio.destination;
+const R = { values: {}, shape: {} };
+for (const member of ["threshold", "knee", "ratio", "reduction", "attack", "release"]) {
+    R.values[member] = String(compressor[member]);
+}
+const response = [new Float32Array([100, 1000]), new Float32Array(2), new Float32Array(2)];
+filter.getFrequencyResponse(...response);
+R.values.response = response.map(String);
+R.values.maxChannelCount = destination.maxChannelCount;
+function thrown(fn) {
+    try { fn(); return "nothrow"; } catch (e) { return [e.constructor.name, e.message].join("|"); }
+}
+for (const [name, members] of Object.entries({
+    DynamicsCompressorNode: ["threshold", "knee", "ratio", "reduction", "attack", "release"],
+    AudioDestinationNode: ["maxChannelCount"],
+})) {
+    const proto = window[name].prototype;
+    R.shape[name] = Reflect.ownKeys(proto).map(String).join();
+    for (const member of members) {
+        const { get, set, enumerable, configurable } = Object.getOwnPropertyDescriptor(proto, member);
+        R.shape[name + "." + member] = [get.name, get.length, String(get), String(set),
+            enumerable, configurable, thrown(() => get.call({}))].join("|");
+    }
+}
+document.getElementById("results").setAttribute("data-results", JSON.stringify(R));
+</script>
+</body>
+</html>

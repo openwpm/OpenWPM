@@ -264,9 +264,9 @@ as CanvasBlocker.
   Fingerprinting counts are lower bounds
   (`#1245 <https://github.com/openwpm/OpenWPM/issues/1245>`_).
   ``navigator.webdriver`` is not exposed in workers.
-- **Recorded values.** Arguments are read before the call, so a ``readPixels``
-  or ``copyFromChannel`` row holds the array as it was, not what the call read.
-  Only plain objects, arrays and typed arrays are copied
+- **Recorded values.** Arguments are read before the call, so a ``readPixels``,
+  ``copyFromChannel`` or ``getFrequencyResponse`` row holds the arrays as they
+  were, not what the call wrote into them. Only plain objects, arrays and typed arrays are copied
   (own data properties; typed arrays up to the value cap). Of host objects,
   ``URL``, ``RTCSessionDescription`` and ``PluginArray`` are read through their
   native getters. Any other object is
