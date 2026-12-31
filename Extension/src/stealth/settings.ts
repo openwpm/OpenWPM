@@ -162,6 +162,52 @@ export const jsInstrumentationSettings: StealthJSInstrumentSettings = [
     },
   },
 
+  // Read by audio fingerprinting, next to the rendered samples.
+  {
+    object: "DynamicsCompressorNode",
+    instrumentedName: "DynamicsCompressorNode",
+    depth: 0,
+    logSettings: {
+      propertiesToInstrument: [],
+      nonExistingPropertiesToInstrument: [],
+      excludedProperties: [],
+      overwrittenProperties: [],
+      logCallStack: false,
+      logFunctionsAsStrings: false,
+      logFunctionGets: false,
+    },
+  },
+
+  {
+    object: "BiquadFilterNode",
+    instrumentedName: "BiquadFilterNode",
+    depth: 0,
+    logSettings: {
+      propertiesToInstrument: ["getFrequencyResponse"],
+      nonExistingPropertiesToInstrument: [],
+      excludedProperties: [],
+      overwrittenProperties: [],
+      logCallStack: false,
+      logFunctionsAsStrings: false,
+      logFunctionGets: false,
+    },
+  },
+
+  {
+    object: "AudioDestinationNode",
+    instrumentedName: "AudioDestinationNode",
+    depth: 0,
+    logSettings: {
+      propertiesToInstrument: ["maxChannelCount"],
+      nonExistingPropertiesToInstrument: [],
+      excludedProperties: [],
+      overwrittenProperties: [],
+      logCallStack: false,
+      logFunctionsAsStrings: false,
+      logFunctionGets: false,
+    },
+  },
+
   {
     object: "OfflineAudioContext",
     instrumentedName: "OfflineAudioContext",

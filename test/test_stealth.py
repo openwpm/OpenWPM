@@ -108,6 +108,7 @@ HOST_OBJECTS_PAGE = "/stealth_host_objects.html"
 WEBGL_PAGE = "/stealth_webgl.html"
 AUDIO_READBACK_PAGE = "/stealth_audio_readback.html"
 WORKLET_PAGE = "/stealth_worklet.html"
+AUDIO_PROPERTIES_PAGE = "/stealth_audio_properties.html"
 # Provokes errors THROUGH instrumented methods (a native DOMException, a built-in
 # TypeError, a page custom Error subclass, and an async rejection) and
 # self-reports each observed error's identity and shape, so a stealth run can be
@@ -781,6 +782,9 @@ RESOLVED_BEFORE_PAGE_SCRIPT = {
     # The default surface (settings.ts) and the interfaces it inherits from.
     "AudioNode",
     "AudioBuffer",
+    "DynamicsCompressorNode",
+    "BiquadFilterNode",
+    "AudioDestinationNode",
     "ScriptProcessorNode",
     "AudioWorkletNode",
     "Worklet",
@@ -2743,6 +2747,56 @@ class TestStealthAudioReadback:
             for member in ("getChannelData", "getChannelData", "copyFromChannel")
         ]
         assert [json.loads(row[3])[0] for row in rows[:2]] == [0, 0]
+
+
+@pytest.mark.usefixtures("xpi", "server")
+class TestStealthAudioProperties:
+    """The default surface records the audio values fingerprinting reads."""
+
+    def test_recorded_and_native(
+        self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls
+    ) -> None:
+        url = _page_url(server, AUDIO_PROPERTIES_PAGE)
+        clean = _collect_results(
+            _uninstrumented_params(tmp_path_factory.mktemp("audio_props_clean")), url
+        )
+        data_dir = tmp_path_factory.mktemp("audio_props_stealth")
+        stealth = _collect_results(_stealth_params(data_dir), url)
+        assert clean and stealth == clean
+
+        rows = db_utils.query_db(
+            data_dir / "crawl-data.sqlite",
+            "SELECT symbol, operation, receiver, value FROM javascript "
+            "WHERE symbol LIKE 'DynamicsCompressorNode.%' "
+            "OR symbol LIKE 'BiquadFilterNode.%' "
+            "OR symbol LIKE 'AudioDestinationNode.%' ORDER BY id",
+            as_tuple=True,
+        )
+        param = '"[object AudioParam]"'
+        assert [tuple(row) for row in rows] == [
+            (f"DynamicsCompressorNode.{member}", "get", "DynamicsCompressorNode", value)
+            for member, value in (
+                ("threshold", param),
+                ("knee", param),
+                ("ratio", param),
+                ("reduction", str(clean["values"]["reduction"])),
+                ("attack", param),
+                ("release", param),
+            )
+        ] + [
+            (
+                "BiquadFilterNode.getFrequencyResponse",
+                "call",
+                "BiquadFilterNode",
+                "",
+            ),
+            (
+                "AudioDestinationNode.maxChannelCount",
+                "get",
+                "AudioDestinationNode",
+                str(clean["values"]["maxChannelCount"]),
+            ),
+        ]
 
 
 @pytest.mark.usefixtures("xpi", "server")
