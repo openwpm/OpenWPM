@@ -11,6 +11,7 @@ We aim to release a new version of OpenWPM with each new Firefox release (~1 rel
     - Bump all npm dependencies to their latest compatible versions
     - Rebuild the extension
     - Automatically detect and apply any new Firefox release to `scripts/install-firefox.sh` and pin `applications.gecko.strict_min_version` in `Extension/bundled/manifest.json` to that major (each release ships only with the bundled Firefox, so the floor should match)
+    - Warn about prefs in `configure_firefox.py` that the new Firefox has no default for. Check each against the Firefox source: replace it with its successor, remove it, or add it to `READ_WITHOUT_DEFAULT` in `scripts/unknown_prefs.py`
 2. Run `./scripts/install-firefox.sh` to install the updated Firefox locally and verify the test suite passes.
 3. Increment the version number in [VERSION](../VERSION)
 4. Add a summary of changes since the last version to [CHANGELOG](../CHANGELOG.md)
