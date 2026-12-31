@@ -477,7 +477,6 @@ def test_extension_restart(server: ServerUrls, xpi: None) -> None:
     options.binary_location = get_firefox_binary_path()
     options.add_argument("-headless")
     optimize_prefs(options)
-    options.set_preference("security.allow_unsafe_subscript_loads", True)
     service = Service(
         executable_path=shutil.which("geckodriver"),
         service_args=["--allow-system-access"],
