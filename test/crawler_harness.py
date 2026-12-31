@@ -3,6 +3,7 @@
 Everything observable is printed as one "EVENT <json>" line each.
 """
 
+import atexit
 import json
 import logging
 import os
@@ -24,6 +25,7 @@ SCENARIO = sys.argv[1]
 JOBS = [job.encode() for job in sys.argv[2:]]
 
 real_sleep = time.sleep
+real_wait = threading.Event.wait
 
 
 def event(name: str, **data: Any) -> None:
@@ -33,9 +35,18 @@ def event(name: str, **data: Any) -> None:
 
 
 def sleep(seconds: float) -> None:
-    if threading.current_thread().name == "Lease-Renewal":
-        event("renewal_pause", seconds=seconds)
     real_sleep(0.05)
+
+
+def wait(self: threading.Event, timeout: float | None = None) -> bool:
+    if threading.current_thread().name == "Lease-Renewal" and timeout is not None:
+        event("renewal_pause", seconds=timeout)
+        timeout = 0.05
+    return real_wait(self, timeout)
+
+
+def report_daemons() -> None:
+    event("exit", daemons=[t.name for t in threading.enumerate() if t.daemon])
 
 
 def sigterm_during(moment: str) -> None:
@@ -122,6 +133,8 @@ class FakeManager:
         unstructured: Any,
         **kwargs: Any,
     ) -> None:
+        # Before crawler.py registers its own, so this runs after that
+        atexit.register(report_daemons)
         validate_crawl_configs(manager_params, browser_params)
         event(
             "init",
@@ -175,6 +188,7 @@ with (
     mock.patch("openwpm.task_manager.TaskManager", FakeManager),
     mock.patch("rediswq.RedisWQ", FakeQueue),
     mock.patch("time.sleep", sleep),
+    mock.patch("threading.Event.wait", wait),
     mock.patch("time.monotonic", lambda: FakeManager.monotonic),
 ):
     runpy.run_path(

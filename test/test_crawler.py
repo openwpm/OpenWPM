@@ -127,6 +127,16 @@ def test_job_parsing(crawl: Crawl, site: str, url: str) -> None:
     assert [e["job"] for e in result.named("complete")] == [f"7,{site}"]
 
 
+@pytest.mark.parametrize("scenario, returncode", [("none", 0), ("storage_fails", 1)])
+def test_no_daemon_thread_outlives_the_crawl(
+    crawl: Crawl, scenario: str, returncode: int
+) -> None:
+    """One that writes during interpreter shutdown can abort it."""
+    result = crawl(JOB, scenario=scenario)
+    assert result.returncode == returncode, result.stderr
+    assert [e["daemons"] for e in result.named("exit")] == [[]]
+
+
 def test_closes_after_error(crawl: Crawl) -> None:
     result = crawl("not a job")
     assert result.returncode == 1
