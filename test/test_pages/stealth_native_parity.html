@@ -58,6 +58,7 @@ const DESCRIBED_MEMBERS = {
     ...Object.fromEntries(WEBGL_INTERFACES.map((name) => [name, WEBGL_MEMBERS])),
     ...OFFSCREEN_MEMBERS,
     Worklet: ["addModule"],
+    ServiceWorkerContainer: ["register"],
 };
 
 // Touches a slice of the default surface and the frame-creation members.
@@ -123,7 +124,7 @@ for (const name of ["Navigator", "Screen", "Storage", "HTMLCanvasElement",
     "HTMLElement", "CanvasRenderingContext2D", "RTCPeerConnection",
     "AudioContext", "AudioBuffer", "OscillatorNode",
     "DynamicsCompressorNode", "BiquadFilterNode", "AudioDestinationNode",
-    "FontFaceSet", "FontFace", "Node", "Element", "Document",
+    "FontFaceSet", "FontFace", "ServiceWorkerContainer", "Node", "Element", "Document",
     ...WEBGL_INTERFACES, ...Object.keys(OFFSCREEN_MEMBERS)]) {
     rec("ctor.identity:" + name,
         () => window[name].prototype.constructor === window[name]);
@@ -202,6 +203,7 @@ const ERROR_CASES = {
     appendChild_null: () => anchor.appendChild(null),
     getImageData_zero: () => canvas.getContext("2d").getImageData(0, 0, 0, 0),
     getContext_no_args: () => canvas.getContext(),
+    register_wrong_this: () => ServiceWorkerContainer.prototype.register.call({}, "x"),
 };
 for (const name of WEBGL_INTERFACES) {
     for (const member of WEBGL_MEMBERS) {

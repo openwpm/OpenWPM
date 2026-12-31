@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>OpenWPM Stealth service worker probe</title>
+</head>
+<body>
+<div id="results"></div>
+<script>
+/* Compared with a pristine Firefox and against the recorded rows
+ * (TestStealthServiceWorker). */
+(async () => {
+    const R = {};
+    const container = navigator.serviceWorker;
+    const register = ServiceWorkerContainer.prototype.register;
+    const script = "stealth_service_worker.js";
+    async function outcome(key, call) {
+        try {
+            const promise = call();
+            R[key + ":promise"] = promise instanceof Promise;
+            const registration = await promise;
+            R[key] = registration.scope;
+        } catch (e) {
+            R[key] = [e.constructor.name, e.name, e.message].join("|");
+        }
+    }
+    function frame(url) {
+        return new Promise((resolve) => {
+            const f = document.createElement("iframe");
+            f.onload = () => resolve(f.contentWindow);
+            f.src = url;
+            document.body.appendChild(f);
+        });
+    }
+    await outcome("relative", () => container.register(script));
+    await outcome("options", () => container.register(
+        script + "?options", { scope: "scoped/", type: "module", updateViaCache: "none" }));
+    await outcome("url_object", () => container.register(new URL(script + "?url", location.href)));
+    // Another realm's member resolves a relative URL the same way.
+    const other = await frame("about:blank");
+    const base = other.document.createElement("base");
+    base.href = location.origin + "/elsewhere/";
+    other.document.head.appendChild(base);
+    await outcome("borrowed", () => other.ServiceWorkerContainer.prototype.register.call(
+        container, script + "?borrowed"));
+    await outcome("missing", () => container.register("no_such_worker.js"));
+    await outcome("data_url", () => container.register("data:text/javascript,"));
+    await outcome("bad_url", () => container.register("http://["));
+    await outcome("bad_scope", () => container.register(script, { scope: "/" }));
+    await outcome("bad_type", () => container.register(script, { type: "x" }));
+    await outcome("no_argument", () => container.register());
+    await outcome("wrong_this", () => register.call({}, script));
+    // The CSP of the container's document applies.
+    const csp = await frame("stealth_service_worker_csp.html?worker-src 'none'");
+    await outcome("csp", () => csp.navigator.serviceWorker.register(script + "?csp"));
+    const typed = await frame(
+        "stealth_service_worker_csp.html?require-trusted-types-for 'script'");
+    await outcome("untrusted", () => typed.navigator.serviceWorker.register(script + "?string"));
+    const policy = typed.trustedTypes.createPolicy("probe", { createScriptURL: (s) => s });
+    await outcome("trusted", () => typed.navigator.serviceWorker.register(
+        policy.createScriptURL(script + "?trusted")));
+    document.getElementById("results").setAttribute("data-results", JSON.stringify(R));
+})();
+</script>
+</body>
+</html>

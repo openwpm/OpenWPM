@@ -108,6 +108,7 @@ HOST_OBJECTS_PAGE = "/stealth_host_objects.html"
 WEBGL_PAGE = "/stealth_webgl.html"
 AUDIO_READBACK_PAGE = "/stealth_audio_readback.html"
 WORKLET_PAGE = "/stealth_worklet.html"
+SERVICE_WORKER_PAGE = "/stealth_service_worker.html"
 AUDIO_PROPERTIES_PAGE = "/stealth_audio_properties.html"
 FONT_PROBE_PAGE = "/stealth_font_probe.html"
 # Provokes errors THROUGH instrumented methods (a native DOMException, a built-in
@@ -799,6 +800,7 @@ RESOLVED_BEFORE_PAGE_SCRIPT = {
     "RTCPeerConnection",
     "FontFaceSet",
     "FontFace",
+    "ServiceWorkerContainer",
     "Element",
     "HTMLElement",
     "HTMLCanvasElement",
@@ -2833,6 +2835,49 @@ class TestStealthFontProbe:
             ("FontFace.load", "call", "FontFace", []),
         ]
         assert [row[4] for row in rows if row[0] == "FontFace.family"] == ["probe"]
+
+
+@pytest.mark.usefixtures("xpi", "server")
+class TestStealthServiceWorker:
+    """The default surface records registering a service worker, unnoticed."""
+
+    def test_recorded_and_native(
+        self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls
+    ) -> None:
+        url = _page_url(server, SERVICE_WORKER_PAGE)
+        clean = _collect_results(
+            _uninstrumented_params(tmp_path_factory.mktemp("sw_clean")), url
+        )
+        data_dir = tmp_path_factory.mktemp("sw_stealth")
+        stealth = _collect_results(_stealth_params(data_dir), url)
+        assert clean and stealth == clean
+        assert clean["relative"].endswith("/test_pages/")
+        assert "SecurityError" in clean["csp"]
+        assert "TypeError" in clean["untrusted"]
+        assert clean["trusted"].endswith("/test_pages/")
+
+        rows = db_utils.query_db(
+            data_dir / "crawl-data.sqlite",
+            "SELECT receiver, arguments, script_url FROM javascript "
+            "WHERE symbol = 'ServiceWorkerContainer.register' ORDER BY id",
+            as_tuple=True,
+        )
+        assert {script_url for _, _, script_url in rows} == {url}
+        # ``arguments`` is NULL for a call without any.
+        args = [json.loads(a or "[]") for _, a, _ in rows]
+        script = "stealth_service_worker.js"
+        absolute = url.replace(".html", ".js")
+        assert args[0] == [script]
+        assert args[1][0] == script + "?options"
+        assert json.loads(args[1][1]) == {
+            "scope": "scoped/",
+            "type": "module",
+            "updateViaCache": "none",
+        }
+        assert json.loads(args[2][0]) == {"href": absolute + "?url"}
+        assert json.loads(args[-1][0]) == {"href": script + "?trusted"}
+        assert [r for r, _, _ in rows].count("Object") == 1
+        assert len(rows) == 14
 
 
 @pytest.mark.usefixtures("xpi", "server")

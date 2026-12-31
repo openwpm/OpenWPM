@@ -221,6 +221,9 @@ const HOST_SNAPSHOTS: {
     sdp: readNative(description, "sdp"),
   }),
   "[object URL]": (url) => ({ href: readNative(url, "href") }),
+  "[object TrustedScriptURL]": (url) => ({
+    href: readNative(url, "toString"),
+  }),
   "[object PluginArray]": (plugins) =>
     Array.from({ length: readNative(plugins, "length") as number }, (_, i) => {
       const plugin = readNative(plugins, "item", i) as object;
