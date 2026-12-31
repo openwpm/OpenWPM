@@ -1397,10 +1397,12 @@ def test_disconnect_within_a_message(tmp_path: Path) -> None:
     broken = connect(handle, "Browser-2")
     broken.store_record(TableName("crawl_history"), VisitId(3), {"browser_id": 2})
     broken.socket.sock.sendall(struct.pack(">Lc", 100, b"j") + b"[")
+    broken.socket.sock.settimeout(60)
+    broken.socket.sock.shutdown(socket.SHUT_WR)
+    assert broken.socket.sock.recv(1) == b""  # The controller is done with it
 
     browser = connect(handle, "Browser-1")
     visit(browser, 1)
-    # Answered while the other message is still incomplete
     report = browser.confirm_visit(VisitId(1), BrowserId(1))
     assert report.state is VisitState.SAVED
 
