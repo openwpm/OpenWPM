@@ -1,3 +1,4 @@
+import atexit
 import json
 import logging
 import os
@@ -6,7 +7,7 @@ import sys
 import time
 import typing
 from pathlib import Path
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
 from types import FrameType
 from typing import Callable, List, Literal, Optional
 
@@ -206,6 +207,7 @@ unsaved_jobs_lock = Lock()
 uncompleted_jobs: List[bytes] = list()
 
 shutting_down = False
+crawl_finished = Event()
 
 
 def on_shutdown(signum: int, _: Optional[FrameType]) -> None:
@@ -248,7 +250,8 @@ def renew_leases() -> None:
     while True:
         # A failed round can take a minute. The minimum leaves the lock to others.
         elapsed = time.monotonic() - started
-        time.sleep(max(LEASE_TIME / 4 - elapsed, LEASE_TIME / 20))
+        if crawl_finished.wait(max(LEASE_TIME / 4 - elapsed, LEASE_TIME / 20)):
+            return
         started = time.monotonic()
         reported = hangs
         # Without unsaved jobs, it only waits for other workers
@@ -274,6 +277,12 @@ def renew_leases() -> None:
                 manager.logger.error("Cannot update the queue", exc_info=True)
 
 
+def stop_lease_renewal() -> None:
+    crawl_finished.set()
+    if lease_renewal.is_alive():  # A signal may have come before the start
+        lease_renewal.join()
+
+
 try:
     for sig in [signal.SIGTERM, signal.SIGINT]:
         signal.signal(sig, on_shutdown)
@@ -282,7 +291,11 @@ try:
     manager.logger.info("Initial queue state: empty=%s" % job_queue.empty())
 
     last_progress = time.monotonic()
-    Thread(target=renew_leases, name="Lease-Renewal", daemon=True).start()
+    lease_renewal = Thread(target=renew_leases, name="Lease-Renewal", daemon=True)
+    # A thread that writes while the interpreter shuts down can abort it. Not before
+    # exit, as the manager has to be closed first, also if the crawl is aborted.
+    atexit.register(stop_lease_renewal)
+    lease_renewal.start()
 
     # Crawl sites specified in job queue until empty
     while not job_queue.empty():
