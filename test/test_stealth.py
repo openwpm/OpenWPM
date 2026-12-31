@@ -775,6 +775,7 @@ NATIVE_PARITY_SECTIONS = [
         ),
     ),
     "listeners",
+    "resource",
 ]
 
 
@@ -1168,10 +1169,6 @@ class TestStealthRecordIntegrity:
         "argument,script",
         [
             ("integrity_tracker_mozext", "stealth_attribution_tracker.js?tag=mozext"),
-            (
-                "integrity_tracker_resource",
-                "stealth_attribution_tracker.js?tag=resource",
-            ),
             ("integrity_named", "stealth_record_integrity.html"),
         ],
     )
@@ -1656,8 +1653,9 @@ class DescribeHostileErrors(BaseCommand):
     ) -> None:
         with webdriver.context(webdriver.CONTEXT_CHROME):
             result = webdriver.execute_script(r"""
+                const host = Services.ppmm.sharedData.get("openwpm-resource-host");
                 const { describeError, reportError } = ChromeUtils.importESModule(
-                  "resource://openwpm/privileged/stealthInstrument/OpenWPMStealthChild.sys.mjs");
+                  `resource://${host}/privileged/stealthInstrument/OpenWPMStealthChild.sys.mjs`);
                 const page = Cu.Sandbox("https://hostile.example");
                 const thrown = Cu.evalInSandbox(`
                   var ran = [];
@@ -2003,8 +2001,8 @@ class TestStealthDisruption:
         # The page's second toDataURL interleaves the instrument's frames.
         assert len(rows) == 3, rows
         for _, call_stack in rows:
-            # The instrument's own frames are resource://openwpm/ (actor.ts).
-            for scheme in ("moz-extension://", "resource://openwpm/"):
+            # The instrument's own frames are resource: URLs (actor.ts).
+            for scheme in ("moz-extension://", "resource://"):
                 assert scheme not in (call_stack or ""), (
                     f"stealth leaked a {scheme} frame into call_stack — "
                     "the recorded stack is polluted with extension frames"

@@ -10,7 +10,7 @@
  * export helpers, `window`), so the instrument's module state is per realm.
  */
 
-const REALM_SCRIPT = "resource://openwpm/privileged/stealthInstrument/realm.js";
+const REALM_SCRIPT = new URL("realm.js", import.meta.url).href;
 const RECORD_MESSAGE = "openwpm-stealth-record";
 const SHUTDOWN_MESSAGE = "openwpm-stealth-shutdown";
 const SETTINGS_KEY = "openwpm-stealth-settings";
@@ -186,6 +186,7 @@ export class OpenWPMStealthChild extends JSWindowActorChild {
 
     // The realm script reads these off its global.
     sandbox.openwpmSettings = sharedData().get(SETTINGS_KEY) ?? "";
+    sandbox.openwpmResourceRoot = new URL("/", import.meta.url).href;
     const pinner = nativePinner(win);
     sandbox.openwpmPin = pinner.pin;
     sandbox.openwpmIsPinnerError = pinner.isOwnError;

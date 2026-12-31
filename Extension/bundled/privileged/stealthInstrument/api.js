@@ -19,11 +19,15 @@ const { BrowsingContext, WindowGlobalParent } =
   Cu.getGlobalForObject(WebNavigationFrames);
 
 const ACTOR_NAME = "OpenWPMStealth";
-const RESOURCE_BASE = "resource://openwpm/privileged/stealthInstrument/";
+// Random per browser start: a page can tell a registered resource: host from an
+// unknown one (`new Worker`), so it must not be able to name ours.
+const RESOURCE_HOST = Services.uuid.generateUUID().toString().slice(1, -1);
+const RESOURCE_BASE = `resource://${RESOURCE_HOST}/privileged/stealthInstrument/`;
 const BOOTSTRAP_PATH = "privileged/stealthInstrument/bootstrap.js";
 const ROOT_PREF = "extensions.openwpm.rootURI";
 const SETTINGS_KEY = "openwpm-stealth-settings";
 const ROOT_KEY = "openwpm-root-uri";
+const HOST_KEY = "openwpm-resource-host";
 const RECORD_MESSAGE = "openwpm-stealth-record";
 const SHUTDOWN_MESSAGE = "openwpm-stealth-shutdown";
 
@@ -31,8 +35,9 @@ let BOOTSTRAP_URL = null;
 
 /**
  * The `resource:` handler, used to map this extension's files to
- * `resource://openwpm/` so the actor module can be loaded by URI. Queried as
- * `nsIResProtocolHandler`, as Extension.sys.mjs `resourceProtocol` does.
+ * `resource://<RESOURCE_HOST>/` so the actor module can be loaded by URI.
+ * Queried as `nsIResProtocolHandler`, as Extension.sys.mjs `resourceProtocol`
+ * does.
  */
 function resourceProtocol() {
   return Services.io
@@ -228,8 +233,9 @@ async function enable(context, settings) {
   // accepts for an actor module: moz-extension: and the XPI's own jar: URL
   // are both silently declined. Any failure here rejects, which fails the
   // browser's start rather than letting a crawl run uninstrumented.
-  resourceProtocol().setSubstitution("openwpm", context.extension.rootURI);
+  resourceProtocol().setSubstitution(RESOURCE_HOST, context.extension.rootURI);
   Services.ppmm.sharedData.set(ROOT_KEY, context.extension.rootURI.spec);
+  Services.ppmm.sharedData.set(HOST_KEY, RESOURCE_HOST);
   // Both channels: sharedData is what a late-launched process can
   // actually read back, the pref is kept as the fallback the
   // bootstrap tries second.
