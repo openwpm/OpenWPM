@@ -262,7 +262,9 @@ as CanvasBlocker.
   ``Worklet.addModule`` records the URL as passed, not the code: a ``blob:``
   worklet gives only the blob address. Constructors cannot be wrapped, so a
   ``FontFace.load`` row does not name the font; ``FontFace.family`` rows do, for
-  the faces a script reads it from.
+  the faces a script reads it from. Of workers, only
+  ``ServiceWorkerContainer.register`` is recorded; ``new Worker`` and
+  ``new SharedWorker`` are not.
   Fingerprinting counts are lower bounds
   (`#1245 <https://github.com/openwpm/OpenWPM/issues/1245>`_).
   ``navigator.webdriver`` is not exposed in workers.
@@ -270,8 +272,8 @@ as CanvasBlocker.
   ``copyFromChannel`` or ``getFrequencyResponse`` row holds the arrays as they
   were, not what the call wrote into them. Only plain objects, arrays and typed arrays are copied
   (own data properties; typed arrays up to the value cap). Of host objects,
-  ``URL``, ``RTCSessionDescription`` and ``PluginArray`` are read through their
-  native getters. Any other object is
+  ``URL``, ``TrustedScriptURL``, ``RTCSessionDescription`` and ``PluginArray``
+  are read through their native members. Any other object is
   recorded as its brand (``[object Storage]``, ``[object Date]``), a ``Proxy``
   as ``[object Proxy]``: reading a host object's named properties can change
   its state (enumerating a ``Storage`` opens its database), and a ``Proxy``'s

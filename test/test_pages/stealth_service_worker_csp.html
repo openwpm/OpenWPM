@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>OpenWPM Stealth service worker probe: restricted frame</title>
+    <script>
+        const meta = document.createElement("meta");
+        meta.httpEquiv = "Content-Security-Policy";
+        meta.content = decodeURIComponent(location.search.slice(1));
+        document.head.appendChild(meta);
+    </script>
+</head>
+</html>

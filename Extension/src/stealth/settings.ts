@@ -377,6 +377,22 @@ export const jsInstrumentationSettings: StealthJSInstrumentSettings = [
     },
   },
 
+  // Records which script becomes a service worker, not what it does there.
+  {
+    object: "ServiceWorkerContainer",
+    instrumentedName: "ServiceWorkerContainer",
+    depth: 0,
+    logSettings: {
+      propertiesToInstrument: ["register"],
+      nonExistingPropertiesToInstrument: [],
+      excludedProperties: [],
+      overwrittenProperties: [],
+      logCallStack: false,
+      logFunctionsAsStrings: false,
+      logFunctionGets: false,
+    },
+  },
+
   {
     object: "CanvasRenderingContext2D",
     instrumentedName: "CanvasRenderingContext2D",

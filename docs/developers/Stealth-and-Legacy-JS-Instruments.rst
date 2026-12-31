@@ -86,7 +86,8 @@ requires every legacy ``symbol`` among the mapped stealth ones.
   ``AnalyserNode.frequencyBinCount``, ``AnalyserNode.getFloatFrequencyData``,
   ``AudioContext.close``).
 - **Additionally by stealth:** ``AudioWorkletNode`` (the modern replacement
-  legacy lacks) and ``Worklet.addModule``; ``AudioBuffer.getChannelData`` and ``copyFromChannel``;
+  legacy lacks) and ``Worklet.addModule``;
+  ``ServiceWorkerContainer.register``; ``AudioBuffer.getChannelData`` and ``copyFromChannel``;
   the members of ``DynamicsCompressorNode``, ``BiquadFilterNode.getFrequencyResponse``
   and ``AudioDestinationNode.maxChannelCount``; ``FontFaceSet.check`` and ``load``
   and ``FontFace.load`` and ``family``;
