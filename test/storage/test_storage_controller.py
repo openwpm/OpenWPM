@@ -1367,3 +1367,58 @@ async def test_report_counts_are_dropped_with_the_visit(
         await controller._handle_meta(visit_id, FINALIZE)
     assert list(controller._visits) == [2]
     await shut_down(controller, 2)
+
+
+# Announces a serialization that does not exist
+UNKNOWN_FRAME = struct.pack(">Lc", 3, b"X") + b"abc"
+
+
+def launch(tmp_path: Path) -> StorageControllerHandle:
+    handle = StorageControllerHandle(LocalArrowProvider(tmp_path), None)
+    handle.launch()
+    return handle
+
+
+def connect(handle: StorageControllerHandle, name: str) -> DataSocket:
+    assert handle.listener_address is not None
+    return DataSocket(handle.listener_address, name)
+
+
+def visit(client: DataSocket, visit_id: int) -> None:
+    client.store_record(
+        TableName("crawl_history"), VisitId(visit_id), {"browser_id": 1}
+    )
+    client.finalize_visit_id(VisitId(visit_id), True)
+
+
+@pytest.mark.pyonly
+def test_disconnect_within_a_message(tmp_path: Path) -> None:
+    handle = launch(tmp_path)
+    broken = connect(handle, "Browser-2")
+    broken.store_record(TableName("crawl_history"), VisitId(3), {"browser_id": 2})
+    broken.socket.sock.sendall(struct.pack(">Lc", 100, b"j") + b"[")
+
+    browser = connect(handle, "Browser-1")
+    visit(browser, 1)
+    # Answered while the other message is still incomplete
+    report = browser.confirm_visit(VisitId(1), BrowserId(1))
+    assert report.state is VisitState.SAVED
+
+    broken.close()
+    browser.close()
+    handle.shutdown()
+    assert sorted(handle.get_new_completed_visits()) == [(1, True), (3, False)]
+
+
+@pytest.mark.pyonly
+def test_unreadable_client_name_closes_the_connection(tmp_path: Path) -> None:
+    handle = launch(tmp_path)
+    assert handle.listener_address is not None
+    with socket.create_connection(handle.listener_address, timeout=60) as stranger:
+        stranger.sendall(UNKNOWN_FRAME)
+        assert stranger.recv(1) == b""
+    browser = connect(handle, "Browser-1")
+    visit(browser, 1)
+    browser.close()
+    handle.shutdown()
+    assert handle.get_new_completed_visits() == [(1, True)]
