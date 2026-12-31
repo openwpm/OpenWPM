@@ -313,6 +313,38 @@ export const jsInstrumentationSettings: StealthJSInstrumentSettings = [
     },
   },
 
+  // Font probing without measuring text. A probe by constructor shows as
+  // FontFace.load; only a read of family names the font.
+  {
+    object: "FontFaceSet",
+    instrumentedName: "FontFaceSet",
+    depth: 0,
+    logSettings: {
+      propertiesToInstrument: ["check", "load"],
+      nonExistingPropertiesToInstrument: [],
+      excludedProperties: [],
+      overwrittenProperties: [],
+      logCallStack: false,
+      logFunctionsAsStrings: false,
+      logFunctionGets: false,
+    },
+  },
+
+  {
+    object: "FontFace",
+    instrumentedName: "FontFace",
+    depth: 0,
+    logSettings: {
+      propertiesToInstrument: ["load", "family"],
+      nonExistingPropertiesToInstrument: [],
+      excludedProperties: [],
+      overwrittenProperties: [],
+      logCallStack: false,
+      logFunctionsAsStrings: false,
+      logFunctionGets: false,
+    },
+  },
+
   {
     object: "Storage",
     instrumentedName: "Storage",

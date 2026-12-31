@@ -88,7 +88,8 @@ requires every legacy ``symbol`` among the mapped stealth ones.
 - **Additionally by stealth:** ``AudioWorkletNode`` (the modern replacement
   legacy lacks) and ``Worklet.addModule``; ``AudioBuffer.getChannelData`` and ``copyFromChannel``;
   the members of ``DynamicsCompressorNode``, ``BiquadFilterNode.getFrequencyResponse``
-  and ``AudioDestinationNode.maxChannelCount``;
+  and ``AudioDestinationNode.maxChannelCount``; ``FontFaceSet.check`` and ``load``
+  and ``FontFace.load`` and ``family``;
   ``OffscreenCanvas`` and ``OffscreenCanvasRenderingContext2D``; ``addEventListener``
   on ``AudioWorkletNode`` and ``OffscreenCanvas``; all ``Screen``
   properties (legacy: only ``colorDepth``/``pixelDepth``); ``getParameter``, ``getExtension``,

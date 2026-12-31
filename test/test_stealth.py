@@ -109,6 +109,7 @@ WEBGL_PAGE = "/stealth_webgl.html"
 AUDIO_READBACK_PAGE = "/stealth_audio_readback.html"
 WORKLET_PAGE = "/stealth_worklet.html"
 AUDIO_PROPERTIES_PAGE = "/stealth_audio_properties.html"
+FONT_PROBE_PAGE = "/stealth_font_probe.html"
 # Provokes errors THROUGH instrumented methods (a native DOMException, a built-in
 # TypeError, a page custom Error subclass, and an async rejection) and
 # self-reports each observed error's identity and shape, so a stealth run can be
@@ -796,6 +797,8 @@ RESOLVED_BEFORE_PAGE_SCRIPT = {
     "OfflineAudioContext",
     "AudioContext",
     "RTCPeerConnection",
+    "FontFaceSet",
+    "FontFace",
     "Element",
     "HTMLElement",
     "HTMLCanvasElement",
@@ -2797,6 +2800,39 @@ class TestStealthAudioProperties:
                 str(clean["values"]["maxChannelCount"]),
             ),
         ]
+
+
+@pytest.mark.usefixtures("xpi", "server")
+class TestStealthFontProbe:
+    """The default surface records probing fonts without measuring text."""
+
+    def test_recorded_and_native(
+        self, tmp_path_factory: pytest.TempPathFactory, server: ServerUrls
+    ) -> None:
+        url = _page_url(server, FONT_PROBE_PAGE)
+        clean = _collect_results(
+            _uninstrumented_params(tmp_path_factory.mktemp("font_clean")), url
+        )
+        data_dir = tmp_path_factory.mktemp("font_stealth")
+        stealth = _collect_results(_stealth_params(data_dir), url)
+        assert clean and stealth == clean
+
+        rows = db_utils.query_db(
+            data_dir / "crawl-data.sqlite",
+            "SELECT symbol, operation, receiver, arguments, value FROM javascript "
+            "WHERE symbol LIKE 'FontFace%' ORDER BY id",
+            as_tuple=True,
+        )
+        # ``arguments`` is NULL for a call without any.
+        assert [(s, o, r, json.loads(a or "[]")) for s, o, r, a, _ in rows] == [
+            ("FontFaceSet.check", "call", "FontFaceSet", ['12px "Arial"']),
+            ("FontFaceSet.check", "call", "FontFaceSet", ["12px probe", "abc"]),
+            ("FontFaceSet.load", "call", "FontFaceSet", ['12px "Arial"']),
+            ("FontFace.load", "call", "FontFace", []),
+            ("FontFace.family", "get", "FontFace", []),
+            ("FontFace.load", "call", "FontFace", []),
+        ]
+        assert [row[4] for row in rows if row[0] == "FontFace.family"] == ["probe"]
 
 
 @pytest.mark.usefixtures("xpi", "server")

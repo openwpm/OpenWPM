@@ -260,7 +260,9 @@ as CanvasBlocker.
   globals, so their APIs are not instrumented and a page can fingerprint there
   unrecorded, ``OffscreenCanvas`` used in a worker included.
   ``Worklet.addModule`` records the URL as passed, not the code: a ``blob:``
-  worklet gives only the blob address.
+  worklet gives only the blob address. Constructors cannot be wrapped, so a
+  ``FontFace.load`` row does not name the font; ``FontFace.family`` rows do, for
+  the faces a script reads it from.
   Fingerprinting counts are lower bounds
   (`#1245 <https://github.com/openwpm/OpenWPM/issues/1245>`_).
   ``navigator.webdriver`` is not exposed in workers.
@@ -307,6 +309,9 @@ Sprite-heavy pages on an ``OffscreenCanvas`` slow down as with a normal canvas
 (4,500 instrumented operations per frame: 59 to 20 fps).
 An ``addEventListener`` call costs about 3 to 5 µs (native: 0.2 to 1.4), a
 recorded one 32 to 88 µs, or 9 to 12 µs past the 500-row limit.
+
+A ``FontFaceSet.check`` call costs about 65 to 75 µs recorded and 14 µs past the
+500-row limit (native: 2 to 4), so probing 500 fonts takes about 35 ms.
 
 The data path across the Xray membrane:
 
