@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>OpenWPM Stealth font probe</title>
+</head>
+<body>
+<div id="results"></div>
+<script>
+/* Compared with a pristine Firefox and against the recorded rows
+ * (TestStealthFontProbe). */
+(async () => {
+    const R = {};
+    async function outcome(key, call) {
+        try { R[key] = String(await call()); }
+        catch (e) { R[key] = [e.constructor.name, e.name, e.message].join("|"); }
+    }
+    await outcome("check", () => document.fonts.check('12px "Arial"'));
+    await outcome("check_text", () => document.fonts.check("12px probe", "abc"));
+    await outcome("load", async () => (await document.fonts.load('12px "Arial"')).length);
+    // load() rejects where the host lacks the font; family is read either way.
+    const face = new FontFace("probe", 'local("DejaVu Sans")');
+    await outcome("face_local", async () => (await face.load()).status);
+    R.family = face.family;
+    const { get, set, enumerable, configurable } =
+        Object.getOwnPropertyDescriptor(FontFace.prototype, "family");
+    await outcome("family_shape", () => [get.name, get.length, String(get),
+        set.name, set.length, String(set), enumerable, configurable,
+        Reflect.ownKeys(FontFace.prototype).map(String).join()].join("|"));
+    await outcome("family_wrong_this", () => get.call({}));
+    await outcome("face_missing", async () =>
+        (await new FontFace("missing", 'local("No Such Font")').load()).status);
+    document.getElementById("results").setAttribute("data-results", JSON.stringify(R));
+})();
+</script>
+</body>
+</html>

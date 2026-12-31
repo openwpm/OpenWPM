@@ -53,6 +53,8 @@ const AUDIO_BUFFER_MEMBERS = ["getChannelData", "copyFromChannel"];
 const DESCRIBED_MEMBERS = {
     AudioBuffer: AUDIO_BUFFER_MEMBERS,
     BiquadFilterNode: ["getFrequencyResponse"],
+    FontFaceSet: ["check", "load"],
+    FontFace: ["load"],
     ...Object.fromEntries(WEBGL_INTERFACES.map((name) => [name, WEBGL_MEMBERS])),
     ...OFFSCREEN_MEMBERS,
     Worklet: ["addModule"],
@@ -120,7 +122,8 @@ for (const name of ["wrappedJSObject", "toJSON", "then", "length"]) {
 for (const name of ["Navigator", "Screen", "Storage", "HTMLCanvasElement",
     "HTMLElement", "CanvasRenderingContext2D", "RTCPeerConnection",
     "AudioContext", "AudioBuffer", "OscillatorNode",
-    "DynamicsCompressorNode", "BiquadFilterNode", "AudioDestinationNode", "Node", "Element", "Document",
+    "DynamicsCompressorNode", "BiquadFilterNode", "AudioDestinationNode",
+    "FontFaceSet", "FontFace", "Node", "Element", "Document",
     ...WEBGL_INTERFACES, ...Object.keys(OFFSCREEN_MEMBERS)]) {
     rec("ctor.identity:" + name,
         () => window[name].prototype.constructor === window[name]);
