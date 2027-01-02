@@ -927,9 +927,9 @@ async def test_connection_reset_is_logged_once(
     caplog: pytest.LogCaptureFixture,
     message_fails: bool,
 ) -> None:
-    controller = StorageController(
-        LocalArrowProvider(tmp_path), None, Queue(), Queue(), Queue()
-    )
+    provider = LocalArrowProvider(tmp_path)
+    await provider.init()  # Else its failing tasks log when they are collected
+    controller = StorageController(provider, None, Queue(), Queue(), Queue())
     connection: List[asyncio.StreamWriter] = []
     stored = asyncio.Event()
     ended = asyncio.Event()
