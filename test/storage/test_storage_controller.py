@@ -1424,3 +1424,30 @@ def test_unreadable_client_name_closes_the_connection(tmp_path: Path) -> None:
     browser.close()
     assert handle.shutdown() == 0
     assert handle.get_new_completed_visits() == [(1, True)]
+
+
+@pytest.mark.pyonly
+@pytest.mark.asyncio
+async def test_shutdown_signals_each_file_it_stores(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    provider = LocalArrowProvider(tmp_path)
+    await provider.init()
+    controller = StorageController(provider, None, Queue(), Queue(), Queue())
+    row = {"visit_id": 1, "browser_id": 1}
+    await controller.store_record(TableName("crawl_history"), VisitId(1), {**row})
+    await controller.store_record(TableName("site_visits"), VisitId(1), {**row})
+    await controller._handle_meta(VisitId(1), FINALIZE)  # Writes no file yet
+    write_table = provider.write_table
+    signalled: List[bool] = []
+
+    async def write(table_name: TableName, *args: Any) -> None:
+        signalled.append(controller.progress.is_set())
+        controller.progress.clear()
+        await write_table(table_name, *args)
+
+    monkeypatch.setattr(provider, "write_table", write)
+    await shut_down(controller, 1)
+
+    assert signalled == [False, True]
+    assert controller.progress.is_set()

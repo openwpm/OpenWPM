@@ -8,6 +8,7 @@ from unittest.mock import Mock
 import pytest
 
 from openwpm.storage import storage_controller
+from openwpm.storage.local_storage import LocalArrowProvider
 from openwpm.storage.sql_provider import SQLiteStorageProvider
 from openwpm.storage.storage_controller import StorageControllerHandle
 from openwpm.task_manager import TaskManager
@@ -90,7 +91,7 @@ def test_timeout_at_shutdown_is_reported(
 ) -> None:
     monkeypatch.setattr(storage_controller, "SHUTDOWN_TIMEOUT", 0)
     running.shutdown()
-    assert "did not finish within 0 seconds. Data may be missing" in caplog.text
+    assert "stored nothing for 0 seconds. Data may be missing" in caplog.text
 
 
 def test_dead_storage_controller_is_reported(
@@ -100,3 +101,27 @@ def test_dead_storage_controller_is_reported(
     running.storage_controller.kill()
     running.shutdown()
     assert "exit code -9. Data may be missing" in caplog.text
+
+
+@pytest.mark.parametrize("files, killed", [(5, False), (0, True)])
+def test_shutdown_waits_while_files_are_stored(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, files: int, killed: bool
+) -> None:
+    handle = StorageControllerHandle(LocalArrowProvider(tmp_path), None)
+    now = 0.0
+    monkeypatch.setattr("time.monotonic", lambda: now)
+    process = handle.storage_controller = Mock(spec=Process, exitcode=0)
+    process.is_alive.side_effect = lambda: now < 1250 and not process.kill.called
+
+    def join(timeout: float = 0) -> None:
+        nonlocal now
+        now += timeout
+        if now <= 250 * files and now % 250 == 0:
+            handle.progress.set()
+
+    process.join.side_effect = join
+
+    handle.shutdown()
+
+    assert process.kill.called is killed
+    assert now == (300 if killed else 1250)
