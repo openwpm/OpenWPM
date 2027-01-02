@@ -142,6 +142,7 @@ def test_seed_persistence(default_params, task_manager_creator, server):
             cs = CommandSequence(url=server.base)
             cs.get()
             cs.append_command(AssertConfigSetCommand("test_pref", True))
+            cs.append_command(AssertSeedExtensionRunsCommand(server.base))
             command_sequences.append(cs)
 
         for cs in command_sequences:
@@ -185,8 +186,27 @@ class AssertConfigSetCommand(BaseCommand):
                         return false;
                     }}
                 """)
-        self.logger.error(f"Got result: {result}")
+        self.logger.info(f"Got result: {result}")
         assert result == self.expected_value
+
+
+class AssertSeedExtensionRunsCommand(BaseCommand):
+    """The extension of the seed profile (test/seed_extension) marks every page
+    on localhost, if its background script answers"""
+
+    def __init__(self, base_url: str) -> None:
+        # Not base_url itself, whose history test_profile_recovery checks
+        self.url = f"{base_url}/simple_b.html"
+
+    def execute(self, webdriver, browser_params, manager_params, extension_socket):
+        webdriver.get(self.url)
+        WebDriverWait(webdriver, 10).until(
+            lambda driver: driver.execute_script(
+                "return document.documentElement.dataset.seedExtension"
+            )
+            == "background running",
+            "The extension of the seed profile does not run",
+        )
 
 
 def test_dump_profile_command(default_params, task_manager_creator, server):
@@ -478,6 +498,8 @@ def test_profile_recovery(
     cs = CommandSequence("about:config", reset=not stateful)
     expected_value = True if seed_tar else False
     cs.append_command(AssertConfigSetCommand("test_pref", expected_value))
+    if seed_tar:
+        cs.append_command(AssertSeedExtensionRunsCommand(server.base))
     tar_directory = manager_params.data_directory / "browser_profile"
     tar_path = tar_directory / "profile.tar.gz"
     cs.dump_profile(tar_path, True)
@@ -499,10 +521,11 @@ def test_profile_recovery(
     # Check if seed_tar was loaded on restart
     rows = db_utils.query_db(
         db,
-        "SELECT command_status FROM crawl_history WHERE"
-        " command='AssertConfigSetCommand'",
+        "SELECT command, command_status FROM crawl_history"
+        " WHERE command LIKE 'Assert%'",
     )
-    assert rows[0][0] == "ok"
+    assert len(rows) == (2 if seed_tar else 1)
+    assert all(row["command_status"] == "ok" for row in rows), [tuple(r) for r in rows]
 
 
 def test_copy_profile_keeps_files_as_they_are(tmp_path):
