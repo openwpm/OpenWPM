@@ -1,0 +1,12 @@
+{
+  "manifest_version": 2,
+  "name": "OpenWPM seed profile test",
+  "version": "1.0",
+  "browser_specific_settings": {
+    "gecko": { "id": "seed-profile@openwpm.test" }
+  },
+  "background": { "scripts": ["background.js"] },
+  "content_scripts": [
+    { "matches": ["http://localhost/*"], "js": ["content.js"] }
+  ]
+}

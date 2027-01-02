@@ -85,7 +85,7 @@ TaskManager (orchestrator)
 
 ### Large Test Fixtures (jj users)
 
-`test/profile.tar.gz` (~2.5MB) exceeds jj's default `snapshot.max-new-file-size` (1MB). jj will silently show it as deleted and exclude it from commits. **Do NOT increase the snapshot limit.** If `jj status` shows `D test/profile.tar.gz`, restore it from the parent: `jj restore --from @- test/profile.tar.gz`. This file is a static test fixture and should never be modified unless explicitly requested.
+`test/profile.tar.gz` (~90KB) is a binary fixture written by `scripts/regenerate-test-profile.py`. A profile over jj's default `snapshot.max-new-file-size` (1MB) is silently shown as deleted and left out of commits. **Do NOT increase the snapshot limit.** If `jj status` shows `D test/profile.tar.gz`, restore it from the parent: `jj restore --from @- test/profile.tar.gz`. Never modify it unless explicitly requested.
 
 ### Data Schema
 
