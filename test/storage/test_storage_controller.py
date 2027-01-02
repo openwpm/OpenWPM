@@ -999,18 +999,14 @@ async def test_saved_visit_is_reported_if_the_last_flush_fails(
 
 
 @pytest.mark.pyonly
-def test_interrupt_ends_the_storage_process(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setattr(storage_controller, "STATUS_UPDATE_INTERVAL", 0.1)
+def test_ctrl_c_does_not_end_the_storage_process(tmp_path: Path) -> None:
     handle = StorageControllerHandle(LocalArrowProvider(tmp_path), None)
     handle.launch()
-    handle.get_status()  # From here on it waits for the shutdown signal
     process = handle.storage_controller
     assert isinstance(process, Process)
     process.interrupt()
-    process.join(20)
-    assert process.exitcode == 1
+    handle.shutdown()
+    assert process.exitcode == 0
 
 
 @pytest.mark.pyonly

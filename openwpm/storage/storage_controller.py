@@ -6,6 +6,7 @@ import logging
 import queue
 import random
 import re
+import signal
 import socket
 import struct
 import threading
@@ -962,7 +963,6 @@ class StorageController:
             self.shutdown_queue.get()
             loop.call_soon_threadsafe(received.set)
 
-        # Unlike an executor's thread, a daemon does not block the exit on Ctrl-C
         threading.Thread(target=wait, daemon=True).start()
         await received.wait()
         self.logger.info("Received shutdown signal!")
@@ -1102,6 +1102,8 @@ class StorageController:
         await self.shutdown(update_completion_queue)
 
     def run(self) -> None:
+        # Ctrl-C reaches the whole process group. The parent shuts this one down
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
         logging.getLogger("asyncio").setLevel(logging.WARNING)
         asyncio.run(self._run())
 
