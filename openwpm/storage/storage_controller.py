@@ -6,6 +6,7 @@ import logging
 import queue
 import random
 import re
+import signal
 import socket
 import struct
 import threading
@@ -32,7 +33,7 @@ from typing import (
     Type,
 )
 
-from multiprocess import Queue
+from multiprocess import Event, Queue
 
 from openwpm.utilities.multiprocess_utils import Process
 
@@ -63,7 +64,8 @@ RECORD_TYPE_CREATE = "create_table"
 STATUS_TIMEOUT = 120  # seconds
 SHUTDOWN_SIGNAL = "SHUTDOWN"
 BATCH_COMMIT_TIMEOUT = 30  # commit a batch if no new records for N seconds
-SHUTDOWN_TIMEOUT = 300  # seconds until an unresponsive storage process is killed
+# Seconds of shutdown without a file stored until the storage process is killed
+SHUTDOWN_TIMEOUT = 300
 ACCEPT_TIMEOUT = 60  # seconds to accept the clients still waiting at shutdown
 MAX_UPLOADS = 8  # files stored at once. botocore opens at most 10 connections
 MAX_UNSAVED_BYTES = 64 * 2**20  # of files per client. Above that, it isn't read
@@ -222,6 +224,8 @@ class StorageController:
         self.status_queue = status_queue
         self.completion_queue = completion_queue
         self.shutdown_queue = shutdown_queue
+        self.progress = Event()
+        """Set when a file is stored, and cleared by the handle at shutdown"""
         self.logger = logging.getLogger("openwpm")
         self.store_record_tasks: DefaultDict[VisitId, list[Task[None]]] = defaultdict(
             list
@@ -495,6 +499,7 @@ class StorageController:
     def _report_upload(self, stored: _Upload) -> None:
         """An upload is progress for who waits for it, or has no upload of its own
         running yet. Anything more would hide an upload that hangs."""
+        self.progress.set()
         for waiter in self._waiting:
             browser = self._clients.get(waiter.browser)
             # What the browser sends before it ends the visit delays that
@@ -514,6 +519,7 @@ class StorageController:
 
     def _report_file(self) -> None:
         """A file of records is written, which those who wait for a flush follow"""
+        self.progress.set()
         for waiter in self._waiting:
             if waiter.visit_id in self._flushing:
                 self._send_progress(waiter)
@@ -923,6 +929,8 @@ class StorageController:
                 visit_id, success=visit_id == INVALID_VISIT_ID
             )
 
+        # Also for the files that no finalize writes
+        self.structured_storage.on_file_written = self._report_file
         await self.structured_storage.flush_at_shutdown()
         completion_queue_task.cancel()
         pending = [token for _, token, _ in self.finalize_tasks if token]
@@ -955,7 +963,6 @@ class StorageController:
             self.shutdown_queue.get()
             loop.call_soon_threadsafe(received.set)
 
-        # Unlike an executor's thread, a daemon does not block the exit on Ctrl-C
         threading.Thread(target=wait, daemon=True).start()
         await received.wait()
         self.logger.info("Received shutdown signal!")
@@ -1095,6 +1102,8 @@ class StorageController:
         await self.shutdown(update_completion_queue)
 
     def run(self) -> None:
+        # Ctrl-C reaches the whole process group. The parent shuts this one down
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
         logging.getLogger("asyncio").setLevel(logging.WARNING)
         asyncio.run(self._run())
 
@@ -1239,6 +1248,7 @@ class StorageControllerHandle:
             completion_queue=self.completion_queue,
             shutdown_queue=self.shutdown_queue,
         )
+        self.progress = self.storage_controller.progress
 
     def __enter__(self) -> "StorageControllerHandle":
         self.launch()
@@ -1340,8 +1350,9 @@ class StorageControllerHandle:
         return finished_visit_ids
 
     def shutdown(self) -> Optional[int]:
-        """Let the storage controller process finish, or kill it after
-        SHUTDOWN_TIMEOUT. Either way nothing is stored or reported afterwards.
+        """Let the storage controller process finish, or kill it once it has
+        stored nothing for SHUTDOWN_TIMEOUT. Either way nothing is stored or reported
+        afterwards.
 
         Returns its exit code. Unless that is 0, data may be missing.
         """
@@ -1351,10 +1362,18 @@ class StorageControllerHandle:
         self.logger.debug("Sending the shutdown signal to the Storage Controller...")
         self.shutdown_queue.put(SHUTDOWN_SIGNAL)
         start_time = time.time()
-        self.storage_controller.join(SHUTDOWN_TIMEOUT)
+        deadline = time.monotonic() + SHUTDOWN_TIMEOUT
+        while self.storage_controller.is_alive():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            self.storage_controller.join(min(remaining, 1))
+            if self.progress.is_set():
+                self.progress.clear()
+                deadline = time.monotonic() + SHUTDOWN_TIMEOUT
         if self.storage_controller.is_alive():
             self.logger.critical(
-                "Killing the storage controller, which did not finish within %d "
+                "Killing the storage controller, which stored nothing for %d "
                 "seconds. Data may be missing.",
                 SHUTDOWN_TIMEOUT,
             )
